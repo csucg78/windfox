@@ -19,6 +19,13 @@ const hudCompleteStatsEl = document.getElementById('hud-complete-stats');
 const hudReplayBtnEl = document.getElementById('hud-replay-btn');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
+const levelScreenEl = document.getElementById('level-screen');
+const levelCodeEl = document.getElementById('level-code');
+const levelTitleEl = document.getElementById('level-title');
+const levelSectorEl = document.getElementById('level-sector');
+const levelSummaryEl = document.getElementById('level-summary');
+const levelGoalsEl = document.getElementById('level-goals');
+const levelPromptEl = document.getElementById('level-prompt');
 const cockpitAudio = new WindFoxAudio();
 const tacticalRadar = new TacticalRadar(
   document.getElementById('hud-compass-canvas'),
@@ -214,6 +221,41 @@ const preventedKeys = new Set([
 ]);
 
 let controlsVisible = true;
+let levelStarted = false;
+
+function showLevelBriefing(briefing) {
+  levelStarted = false;
+  keys.clear();
+  mouseFireCannon = false;
+  if (briefing) {
+    if (levelCodeEl) levelCodeEl.textContent = briefing.code || '';
+    if (levelTitleEl) levelTitleEl.textContent = briefing.title || '';
+    if (levelSectorEl) levelSectorEl.textContent = briefing.sector || '';
+    if (levelSummaryEl) levelSummaryEl.textContent = briefing.summary || '';
+    if (levelGoalsEl) {
+      levelGoalsEl.innerHTML = '';
+      for (const goal of briefing.goals || []) {
+        const li = document.createElement('li');
+        li.textContent = goal;
+        levelGoalsEl.appendChild(li);
+      }
+    }
+  }
+  if (levelScreenEl) {
+    levelScreenEl.classList.remove('is-hidden');
+  }
+}
+
+function dismissLevelBriefing() {
+  if (levelStarted) return;
+  levelStarted = true;
+  if (levelScreenEl) {
+    levelScreenEl.classList.add('is-hidden');
+  }
+  cockpitAudio.unlock();
+}
+
+showLevelBriefing(mission.briefing);
 
 function setControlsVisible(visible) {
   controlsVisible = Boolean(visible);
@@ -223,6 +265,11 @@ function setControlsVisible(visible) {
 }
 
 window.addEventListener('keydown', (event) => {
+  if (!levelStarted) {
+    event.preventDefault();
+    dismissLevelBriefing();
+    return;
+  }
   if (preventedKeys.has(event.code)) {
     event.preventDefault();
   }
@@ -236,6 +283,7 @@ window.addEventListener('keydown', (event) => {
       mission.reset();
       chasePos.set(0, 4.2, 13.5);
       chaseTarget.set(0, 2.2, 0);
+      showLevelBriefing(mission.briefing);
     }
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
@@ -252,7 +300,15 @@ window.addEventListener('keydown', (event) => {
   keys.add(event.code);
 });
 
+if (levelScreenEl) {
+  levelScreenEl.addEventListener('pointerdown', (event) => {
+    event.stopPropagation();
+    dismissLevelBriefing();
+  });
+}
+
 window.addEventListener('pointerdown', (event) => {
+  if (!levelStarted) return;
   if (
     (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target)) ||
     (hudReplayBtnEl && hudReplayBtnEl.contains(event.target))
@@ -273,6 +329,7 @@ if (hudReplayBtnEl) {
     mission.reset();
     chasePos.set(0, 4.2, 13.5);
     chaseTarget.set(0, 2.2, 0);
+    showLevelBriefing(mission.briefing);
   });
 }
 
@@ -443,6 +500,7 @@ let lastPointerX = 0;
 let lastPointerY = 0;
 
 canvas.addEventListener('pointerdown', (event) => {
+  if (!levelStarted) return;
   if (event.altKey) {
     isOrbitDragging = true;
     lastPointerX = event.clientX;
@@ -646,24 +704,35 @@ function animate(now) {
   lastTime = now;
 
   const input = readInput();
-  windfox.update(dt, input, desert.getGroundHeight, desert.lair);
-  desert.update(windfox.state.position);
-  cockpitAudio.update(dt, windfox.state, input);
+  if (!levelStarted) {
+    if (levelPromptEl) {
+      const assetsReady = Boolean(windfox.state.modelLoaded && desert.lair.loaded);
+      levelPromptEl.textContent = assetsReady
+        ? 'SYSTEMS ONLINE — PRESS ANY KEY TO START'
+        : 'LOADING AIRFRAME & LAIR — PRESS ANY KEY TO START';
+      levelPromptEl.classList.toggle('is-ready', assetsReady);
+    }
+  } else {
+    windfox.update(dt, input, desert.getGroundHeight, desert.lair);
+    cockpitAudio.update(dt, windfox.state, input);
 
-  // Fire weapons toward center crosshair / locked smuggling truck
-  if (input.fireCannon || input.fireMissile) {
-    windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
-    const locked = mission.getLockedTruck();
-    const aimPt = computeCrosshairAimPoint(locked);
-    if (input.fireCannon) {
-      mission.fireCannon(leftMuzzlePos, rightMuzzlePos, aimPt, windfox.state.position);
+    // Fire weapons toward center crosshair / locked smuggling truck
+    if (input.fireCannon || input.fireMissile) {
+      windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
+      const locked = mission.getLockedTruck();
+      const aimPt = computeCrosshairAimPoint(locked);
+      if (input.fireCannon) {
+        mission.fireCannon(leftMuzzlePos, rightMuzzlePos, aimPt, windfox.state.position);
+      }
+      if (input.fireMissile) {
+        mission.fireMissile(ventralMuzzlePos, aimPt, locked, heliForwardVec);
+      }
     }
-    if (input.fireMissile) {
-      mission.fireMissile(ventralMuzzlePos, aimPt, locked, heliForwardVec);
-    }
+
+    mission.update(dt, windfox.state, camera);
   }
 
-  mission.update(dt, windfox.state, camera);
+  desert.update(windfox.state.position);
   tacticalRadar.update(dt, windfox.state, mission.getRadarContacts());
 
   // Update camera (First-Person Cockpit vs External Chase/Orbit)

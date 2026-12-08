@@ -158,6 +158,24 @@ function createAirwolfLair(scene) {
   workLightB.position.set(14, 3.5, -11);
   lairGroup.add(workLightB);
 
+  const lairInfo = {
+    group: lairGroup,
+    centerX: 0,
+    centerZ: 0,
+    floorY: 0,
+    rimY: LAIR_RIM_Y,
+    outerRadius: LAIR_OUTER_RADIUS,
+    loaded: false,
+    getInnerRadius(y) {
+      if (y <= 10) return 24.0;
+      const t = Math.max(0, Math.min(1, (y - 10) / 14));
+      return 24.0 + (12.4 - 24.0) * t;
+    },
+    isInside(pos) {
+      return Math.hypot(pos.x, pos.z) < 42 && pos.y < 50.0;
+    },
+  };
+
   const gltfLoader = new GLTFLoader();
   gltfLoader.load(
     '/models/airwolf_lair.glb',
@@ -198,29 +216,16 @@ function createAirwolfLair(scene) {
       });
 
       lairGroup.add(model);
+      lairInfo.loaded = true;
     },
     undefined,
     (err) => {
       console.error('Failed to load /models/airwolf_lair.glb:', err);
+      lairInfo.loaded = true;
     }
   );
 
-  return {
-    group: lairGroup,
-    centerX: 0,
-    centerZ: 0,
-    floorY: 0,
-    rimY: LAIR_RIM_Y,
-    outerRadius: LAIR_OUTER_RADIUS,
-    getInnerRadius(y) {
-      if (y <= 10) return 24.0;
-      const t = Math.max(0, Math.min(1, (y - 10) / 14));
-      return 24.0 + (12.4 - 24.0) * t;
-    },
-    isInside(pos) {
-      return Math.hypot(pos.x, pos.z) < 42 && pos.y < 50.0;
-    },
-  };
+  return lairInfo;
 }
 
 /**

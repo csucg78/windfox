@@ -937,8 +937,22 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     }));
   }
 
+  const briefing = {
+    code: 'LEVEL 01',
+    title: "JENSEN'S MISTAKE",
+    sector: 'MONUMENT CANYON · AIRWOLF LAIR',
+    summary:
+      'Rogue military haulers are smuggling black-market H200 GPU shipments north through the desert canyon.',
+    goals: [
+      'Climb straight up out of the Airwolf Lair volcanic chimney (HOLD SPACE)',
+      'Retract landing gear (G) to unlock 300 MPH Turbojets (HOLD F)',
+      'Intercept and destroy all 6 GPU smuggling army trucks (LMB/J Guns · RMB/K Missiles)',
+    ],
+  };
+
   return {
     state,
+    briefing,
     fireCannon,
     fireMissile,
     getLockedTruck,
