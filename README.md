@@ -2,7 +2,7 @@
 
 > *Mach-1 stealth rotorcraft action over the Southwest desert canyons — a Three.js pastiche of 1980s supersonic helicopter television.*
 
-WindFox is a browser-based 3D flight prototype built with **Three.js** and **Vite**. Pilot a gloss-black, pearl-bellied stealth gunship through procedural red-rock mesas at sunset, toggle dual-turbine **Turbo / Mach Mode**, and sweep low over the canyon floor from the Lair helipad.
+WindFox is a browser-based 3D flight game built with **Three.js** and **Vite**. Pilot a gloss-black, pearl-bellied stealth gunship straight up out of the hidden volcanic **Airwolf Lair**, climb through the sunlit canyon chimney, retract landing gear, and intercept illegal GPU-smuggling convoys in Level 1 (**"Jensen's Mistake"**).
 
 ## Quick Start
 
@@ -49,12 +49,13 @@ npm run preview
 - `src/style.css` — Full-bleed dark styling, HUD overlay layout, recessed segmented bays, and Turbo/Weapons states
 - `src/SegmentDisplay.js` — Procedural beveled SVG 7-segment (numeric) & 14-segment (alphanumeric) LED/VFD display renderer
 - `src/TacticalRadar.js` — HiDPI 1980s CRT scrolling heading compass tape & heading-up tactical radar scope
-- `src/terrain.js` — Infinite chunk-streamed Monument Valley canyon heightfield, horizon-locked sunset sky dome, fog, and Lair helipad
+- `src/terrain.js` — Infinite chunk-streamed Monument Valley canyon heightfield, horizon-locked sunset sky dome, fog, and the hidden **Airwolf Lair** volcanic cavern (`public/models/airwolf_lair.glb`)
 - `src/RotorStrobeSystem.js` — Self-contained 1980s 35mm 24 fps / 180° shutter rotor GLSL shader & stroboscopic drift controller
 - `src/mission.js` — Level 1 (**"Jensen's Mistake"**) convoy interception: 6 army trucks carrying glowing contraband GPU crates, ballistics, homing missiles, explosions, and target lock projection
 - `src/WindFoxAudio.js` — Zero-asset Web Audio API procedural Bell 222A interior synthesizer + combat gunfire, missile ignition, and explosion SFX
 - `src/helicopter.js` — Bell 222A `windfox.glb` loader, first-person cockpit interior, 35mm main rotor strobe integration, tail rotor, animated gear/weapons, afterburners, and arcade flight physics
 - `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, External chase + Cockpit camera controller, input handling, and HUD telemetry loop
+- `scripts/export_lair.py` — Headless Blender script that extracts and optimizes the Airwolf Lair geology, props, and sunbeam chimney into `public/models/airwolf_lair.glb`
 - `scripts/export_airwolf.py` — Headless Blender script that bakes procedural two-tone materials and exports `public/models/windfox.glb`
 
 ## Roadmap (Next Steps)

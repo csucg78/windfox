@@ -56,7 +56,7 @@ export function createWindFox() {
   }
 
   const state = {
-    position: new THREE.Vector3(0, 18, 26),
+    position: new THREE.Vector3(0, 1.35, 0),
     velocity: new THREE.Vector3(),
     yaw: 0,
     pitch: 0,
@@ -64,7 +64,9 @@ export function createWindFox() {
     turbo: false,
     turboBlockedByGear: false,
     turboFuel: 1.0,
-    landed: false,
+    landed: true,
+    inLair: true,
+    hasExitedLair: false,
     refueling: false,
     speed: 0,
     gearDown: true,
@@ -458,7 +460,33 @@ export function createWindFox() {
     return current + Math.sign(target - current) * maxDelta;
   }
 
-  function update(dt, input, getGroundHeight) {
+  function resetToLair() {
+    state.position.set(0, 1.35, 0);
+    state.velocity.set(0, 0, 0);
+    state.yaw = 0;
+    state.pitch = 0;
+    state.roll = 0;
+    state.turbo = false;
+    state.turboBlockedByGear = false;
+    state.turboFuel = 1.0;
+    state.landed = true;
+    state.inLair = true;
+    state.hasExitedLair = false;
+    state.refueling = false;
+    state.speed = 0;
+    state.gearDown = true;
+    state.gearProgress = 1.0;
+    state.weaponsOut = false;
+    state.weaponsProgress = 0.0;
+    state.engineRunning = true;
+    state.rotorRpm = 348;
+
+    group.position.copy(state.position);
+    group.rotation.set(0, 0, 0);
+    hullPivot.rotation.set(0, 0, 0);
+  }
+
+  function update(dt, input, getGroundHeight, lair = null) {
     const clampedDt = Math.min(dt, 0.05);
 
     if (input.toggleGear) {
@@ -574,6 +602,42 @@ export function createWindFox() {
     // Integrate position (infinite world — no horizontal bounds)
     state.position.addScaledVector(state.velocity, clampedDt);
 
+    // Lair volcanic chimney wall containment & exterior cliff exclusion
+    if (lair) {
+      const radialDist = Math.hypot(state.position.x, state.position.z);
+      if (state.position.y < lair.rimY + 1.2) {
+        if (state.inLair) {
+          const maxR = Math.max(2.5, lair.getInnerRadius(state.position.y) - 5.0);
+          if (radialDist > maxR && radialDist > 1e-4) {
+            const nx = state.position.x / radialDist;
+            const nz = state.position.z / radialDist;
+            state.position.x = nx * maxR;
+            state.position.z = nz * maxR;
+            const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
+            if (outwardVel > 0) {
+              state.velocity.x -= nx * outwardVel;
+              state.velocity.z -= nz * outwardVel;
+            }
+          }
+        } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
+          const nx = state.position.x / radialDist;
+          const nz = state.position.z / radialDist;
+          state.position.x = nx * lair.outerRadius;
+          state.position.z = nz * lair.outerRadius;
+          const inwardVel = state.velocity.x * nx + state.velocity.z * nz;
+          if (inwardVel < 0) {
+            state.velocity.x -= nx * inwardVel;
+            state.velocity.z -= nz * inwardVel;
+          }
+        }
+      } else {
+        if (state.inLair) {
+          state.hasExitedLair = true;
+        }
+        state.inLair = radialDist < 16;
+      }
+    }
+
     // Ground clearance floor clamp
     const floorHeight = getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
     if (state.position.y < floorHeight) {
@@ -672,6 +736,7 @@ export function createWindFox() {
     setViewMode,
     getCockpitCameraTransform,
     getWeaponMuzzles,
+    resetToLair,
     update,
   };
 }

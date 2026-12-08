@@ -11,12 +11,12 @@ const TRUCK_SPEED = 10.5;
 const TRUCK_MAX_HP = 100;
 
 const TRUCK_SPAWNS = [
-  { z: -170, laneOffset: -7 },
-  { z: -225, laneOffset: 8 },
-  { z: -280, laneOffset: -8 },
-  { z: -335, laneOffset: 7 },
-  { z: -390, laneOffset: -6 },
-  { z: -445, laneOffset: 8 },
+  { z: -240, laneOffset: -7 },
+  { z: -295, laneOffset: 8 },
+  { z: -350, laneOffset: -8 },
+  { z: -405, laneOffset: 7 },
+  { z: -460, laneOffset: -6 },
+  { z: -515, laneOffset: 8 },
 ];
 
 function createGpuCrateTexture() {
@@ -446,8 +446,8 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     elapsedTime: 0,
     complete: false,
     hitMarkerTimer: 0,
-    killMessage: "LEVEL 01 // JENSEN'S MISTAKE — DESTROY 6 GPU SMUGGLING TRUCKS",
-    killMessageTimer: 4.5,
+    killMessage: "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR",
+    killMessageTimer: 8.0,
     cameraShake: 0,
   };
 
@@ -455,6 +455,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   let missileCooldown = 0;
   let barrelToggle = false;
   let currentLockedTruck = null;
+  let convoyActive = false;
 
   initTrucks();
 
@@ -621,6 +622,19 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
     const playerPos = heliState.position;
 
+    if (!convoyActive) {
+      if (heliState.hasExitedLair) {
+        convoyActive = true;
+        if (!state.complete) {
+          state.killMessage = 'AIRBORNE — RETRACT GEAR (G) & INTERCEPT 6 GPU SMUGGLING TRUCKS';
+          state.killMessageTimer = 5.0;
+        }
+      } else {
+        state.killMessage = "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR";
+        state.killMessageTimer = Math.max(state.killMessageTimer, 1.0);
+      }
+    }
+
     // 1. Update smuggling convoy trucks along the desert canyon
     for (const truck of trucks) {
       if (truck.destroyed) {
@@ -639,9 +653,11 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         continue;
       }
 
-      truck.zProgress -= truck.speed * clampedDt;
-      if (truck.zProgress < -2300) {
-        truck.zProgress = -140;
+      if (convoyActive) {
+        truck.zProgress -= truck.speed * clampedDt;
+        if (truck.zProgress < -2300) {
+          truck.zProgress = -190;
+        }
       }
 
       const nextX = sampleCanyonCenterX(truck.zProgress) + truck.laneOffset;
@@ -656,18 +672,20 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       truck.mesh.rotation.y = Math.atan2(-dirX, -dirZ);
 
       // Spin 6 wheels
-      const wheelSpin = (truck.speed / 0.62) * clampedDt;
-      for (const w of truck.wheels) {
-        w.rotation.x -= wheelSpin;
+      if (convoyActive) {
+        const wheelSpin = (truck.speed / 0.62) * clampedDt;
+        for (const w of truck.wheels) {
+          w.rotation.x -= wheelSpin;
+        }
       }
 
-      // Dust behind convoy or smoke if damaged
+      // Dust behind moving convoy or smoke if damaged
       truck.dustTimer -= clampedDt;
       if (truck.dustTimer <= 0) {
         truck.dustTimer = 0.25 + Math.random() * 0.2;
         if (truck.hp < 60) {
           spawnSmoke(nextX, nextY + 2.3, truck.zProgress + 1.5, 1.15, true, 1.4);
-        } else {
+        } else if (convoyActive) {
           spawnSmoke(nextX, nextY + 0.6, truck.zProgress + 4.3, 0.75, false, 0.85);
         }
       }
@@ -895,6 +913,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     currentLockedTruck = null;
     cannonCooldown = 0;
     missileCooldown = 0;
+    convoyActive = false;
 
     state.remainingTrucks = TRUCK_COUNT;
     state.destroyedTrucks = 0;
@@ -903,8 +922,8 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     state.complete = false;
     state.hitMarkerTimer = 0;
     state.cameraShake = 0;
-    state.killMessage = "LEVEL 01 // JENSEN'S MISTAKE — DESTROY 6 GPU SMUGGLING TRUCKS";
-    state.killMessageTimer = 4.5;
+    state.killMessage = "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR";
+    state.killMessageTimer = 8.0;
 
     initTrucks();
   }

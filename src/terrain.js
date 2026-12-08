@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const CHUNK_SIZE = 320;
 const CHUNK_SEGMENTS = 32;
@@ -59,7 +60,7 @@ export function sampleCanyonCenterX(z) {
  */
 export function sampleDesertHeight(x, z) {
   const distFromCenter = Math.hypot(x, z);
-  const centerClearance = smoothstep(55, 180, distFromCenter);
+  const centerClearance = smoothstep(58, 130, distFromCenter);
 
   // Takeoff & convoy canyon corridor extending north (-Z), blending into infinite desert basins
   const canyonBend = sampleCanyonCenterX(z);
@@ -85,7 +86,10 @@ export function sampleDesertHeight(x, z) {
   // Fine rocky ridges along slopes
   const detail = (fbm(x * 0.035 + 2.1, z * 0.035 + 5.4, 2) - 0.5) * 4.5;
 
-  return floorDunes * 0.45 + centerClearance * canyonMask * (mesaHeight + detail);
+  return (
+    floorDunes * 0.45 * smoothstep(52, 95, distFromCenter) +
+    centerClearance * canyonMask * (mesaHeight + detail)
+  );
 }
 
 function createSkyTexture() {
@@ -111,52 +115,112 @@ function createSkyTexture() {
   return texture;
 }
 
-function createLairHelipad(groundY) {
-  const padGroup = new THREE.Group();
-  padGroup.position.set(0, groundY + 0.15, 0);
+const LAIR_SCALE = 1.35;
+const LAIR_RIM_Y = 36 * LAIR_SCALE; // 48.6m chimney rim height
+const LAIR_OUTER_RADIUS = 74;
 
-  const padGeo = new THREE.CylinderGeometry(14, 15.5, 0.7, 16);
-  const padMat = new THREE.MeshStandardMaterial({
-    color: 0x383a40,
-    roughness: 0.85,
-    metalness: 0.15,
-  });
-  const pad = new THREE.Mesh(padGeo, padMat);
-  pad.receiveShadow = true;
-  padGroup.add(pad);
+function createAirwolfLair(scene) {
+  const lairGroup = new THREE.Group();
+  scene.add(lairGroup);
 
-  const ringGeo = new THREE.RingGeometry(10.2, 11.4, 32);
+  // Painted landing pad ring & corner markers on the cavern floor (y = 0)
+  const ringGeo = new THREE.RingGeometry(5.5, 6.2, 32);
   ringGeo.rotateX(-Math.PI / 2);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xffb84d,
+    transparent: true,
+    opacity: 0.72,
+  });
   const ring = new THREE.Mesh(ringGeo, ringMat);
-  ring.position.y = 0.37;
-  padGroup.add(ring);
+  ring.position.y = 0.06;
+  lairGroup.add(ring);
 
-  const barMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
-  const barGeo = new THREE.BoxGeometry(1.1, 0.06, 8);
-  const barOffsets = [
-    { x: -3.4, rotZ: 0.18 },
-    { x: -1.1, rotZ: -0.18 },
-    { x: 1.1, rotZ: 0.18 },
-    { x: 3.4, rotZ: -0.18 },
-  ];
-  for (const b of barOffsets) {
-    const bar = new THREE.Mesh(barGeo, barMat);
-    bar.position.set(b.x, 0.37, 0);
-    bar.rotation.y = b.rotZ;
-    padGroup.add(bar);
+  const tickGeo = new THREE.BoxGeometry(0.45, 0.04, 1.4);
+  const tickMat = new THREE.MeshBasicMaterial({ color: 0x4dff91 });
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    const tick = new THREE.Mesh(tickGeo, tickMat);
+    tick.position.set(Math.sin(a) * 6.5, 0.06, Math.cos(a) * 6.5);
+    tick.rotation.y = a;
+    lairGroup.add(tick);
   }
 
-  const beaconGeo = new THREE.SphereGeometry(0.45, 8, 8);
-  const beaconMat = new THREE.MeshBasicMaterial({ color: 0x4dff91 });
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * Math.PI * 2;
-    const beacon = new THREE.Mesh(beaconGeo, beaconMat);
-    beacon.position.set(Math.cos(angle) * 13.6, 0.5, Math.sin(angle) * 13.6);
-    padGroup.add(beacon);
-  }
+  // Dramatic Lair interior lighting: golden skylight chimney shaft + halogen work tripods
+  const shaftLight = new THREE.PointLight(0xffcb82, 3.2, 62, 1.4);
+  shaftLight.position.set(0, 26, 0);
+  lairGroup.add(shaftLight);
 
-  return padGroup;
+  const workLightA = new THREE.PointLight(0xffe1b0, 2.2, 36, 1.5);
+  workLightA.position.set(-14, 3.5, 11);
+  lairGroup.add(workLightA);
+
+  const workLightB = new THREE.PointLight(0xffe1b0, 2.2, 36, 1.5);
+  workLightB.position.set(14, 3.5, -11);
+  lairGroup.add(workLightB);
+
+  const gltfLoader = new GLTFLoader();
+  gltfLoader.load(
+    '/models/airwolf_lair.glb',
+    (gltf) => {
+      const model = gltf.scene;
+      model.scale.setScalar(LAIR_SCALE);
+      // Align Blender cavern floor (Z = -0.32) flush with world y = 0
+      model.position.set(0, 0.32 * LAIR_SCALE, 0);
+
+      model.traverse((child) => {
+        if (!child.isMesh) return;
+
+        if (child.name === 'Lair_Chimney_Sunbeam_Volume') {
+          child.material = new THREE.MeshBasicMaterial({
+            color: 0xffc670,
+            transparent: true,
+            opacity: 0.11,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          });
+          return;
+        }
+
+        if (
+          child.name === 'Lair_Cavern_Interior_Shell' ||
+          child.name === 'Lair_Exterior_Mesa_Cliff' ||
+          child.name === 'Lair_Mesa_Chimney_Rim'
+        ) {
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) {
+            if (m) {
+              m.side = THREE.DoubleSide;
+              m.needsUpdate = true;
+            }
+          }
+        }
+      });
+
+      lairGroup.add(model);
+    },
+    undefined,
+    (err) => {
+      console.error('Failed to load /models/airwolf_lair.glb:', err);
+    }
+  );
+
+  return {
+    group: lairGroup,
+    centerX: 0,
+    centerZ: 0,
+    floorY: 0,
+    rimY: LAIR_RIM_Y,
+    outerRadius: LAIR_OUTER_RADIUS,
+    getInnerRadius(y) {
+      if (y <= 10) return 24.0;
+      const t = Math.max(0, Math.min(1, (y - 10) / 14));
+      return 24.0 + (12.4 - 24.0) * t;
+    },
+    isInside(pos) {
+      return Math.hypot(pos.x, pos.z) < 42 && pos.y < 50.0;
+    },
+  };
 }
 
 /**
@@ -304,12 +368,12 @@ export function createDesertWorld(scene) {
     }
   }
 
-  // Initial chunk grid around origin & Lair helipad
+  // Initial chunk grid around origin & authentic Airwolf Lair volcanic cavern
   updateChunks(0, 0);
-  const originY = sampleDesertHeight(0, 0);
-  scene.add(createLairHelipad(originY));
+  const lair = createAirwolfLair(scene);
 
   return {
+    lair,
     getGroundHeight(x, z) {
       return sampleDesertHeight(x, z);
     },

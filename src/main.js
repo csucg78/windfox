@@ -231,7 +231,12 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
     if (event.code === 'KeyK') missileFireQueued = true;
-    if (event.code === 'KeyP' && mission.state.complete) mission.reset();
+    if (event.code === 'KeyP' && mission.state.complete) {
+      windfox.resetToLair();
+      mission.reset();
+      chasePos.set(0, 4.2, 13.5);
+      chaseTarget.set(0, 2.2, 0);
+    }
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
     if (event.code === 'KeyV') resetOrbitCamera();
@@ -264,7 +269,10 @@ canvas.addEventListener('contextmenu', (event) => {
 if (hudReplayBtnEl) {
   hudReplayBtnEl.addEventListener('click', (event) => {
     event.stopPropagation();
+    windfox.resetToLair();
     mission.reset();
+    chasePos.set(0, 4.2, 13.5);
+    chaseTarget.set(0, 2.2, 0);
   });
 }
 
@@ -481,8 +489,8 @@ canvas.addEventListener('dblclick', () => {
   resetOrbitCamera();
 });
 
-const chasePos = new THREE.Vector3(0, 25, 48);
-const chaseTarget = new THREE.Vector3(0, 18, 0);
+const chasePos = new THREE.Vector3(0, 4.2, 13.5);
+const chaseTarget = new THREE.Vector3(0, 2.2, 0);
 const desiredPos = new THREE.Vector3();
 const desiredTarget = new THREE.Vector3();
 const camOffset = new THREE.Vector3();
@@ -638,7 +646,7 @@ function animate(now) {
   lastTime = now;
 
   const input = readInput();
-  windfox.update(dt, input, desert.getGroundHeight);
+  windfox.update(dt, input, desert.getGroundHeight, desert.lair);
   desert.update(windfox.state.position);
   cockpitAudio.update(dt, windfox.state, input);
 
@@ -689,7 +697,9 @@ function animate(now) {
     orbitPitch = THREE.MathUtils.lerp(orbitPitch, targetOrbitPitch, orbitLerp);
     orbitDistance = THREE.MathUtils.lerp(orbitDistance, targetOrbitDistance, orbitLerp);
 
-    const dist = turbo ? orbitDistance + 4 : orbitDistance;
+    const inChimney = windfox.state.inLair && position.y < desert.lair.rimY + 2;
+    const rawDist = turbo ? orbitDistance + 4 : orbitDistance;
+    const dist = inChimney ? Math.min(rawDist, 12.0) : rawDist;
     const totalYaw = yaw + orbitYaw;
     const horizDist = Math.cos(orbitPitch) * dist;
     const heightAbove = Math.sin(orbitPitch) * dist;
@@ -707,10 +717,22 @@ function animate(now) {
       desiredPos.y = camGround;
     }
 
+    // Clamp chase camera inside Lair chimney walls during vertical climb-out
+    if (inChimney) {
+      const camR = Math.hypot(desiredPos.x, desiredPos.z);
+      const maxCamR = Math.max(3.5, desert.lair.getInnerRadius(desiredPos.y) - 1.5);
+      if (camR > maxCamR && camR > 1e-4) {
+        const s = maxCamR / camR;
+        desiredPos.x *= s;
+        desiredPos.z *= s;
+      }
+    }
+
     // Blend look target from forward chase lead to helicopter center when orbiting
     const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
     const orbitBlend = Math.min(1, orbitDeviation * 2.5);
-    const lookLead = 14 * (1 - orbitBlend);
+    const leadScale = inChimney ? 0.35 : 1.0;
+    const lookLead = 14 * (1 - orbitBlend) * leadScale;
     const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
 
     lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
