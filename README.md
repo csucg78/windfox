@@ -1,0 +1,47 @@
+# WindFox
+
+> *Mach-1 stealth rotorcraft action over the Southwest desert canyons — a Three.js pastiche of 1980s supersonic helicopter television.*
+
+WindFox is a browser-based 3D flight prototype built with **Three.js** and **Vite**. Pilot a gloss-black, pearl-bellied stealth gunship through procedural red-rock mesas at sunset, toggle dual-turbine **Turbo / Mach Mode**, and sweep low over the canyon floor from the Lair helipad.
+
+## Quick Start
+
+```bash
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite in your browser. To verify or bundle for production:
+
+```bash
+npm run build
+npm run preview
+```
+
+## Flight Controls
+
+| Key | Action |
+| --- | --- |
+| `W` / `ArrowUp` | Forward thrust (pitch nose down) |
+| `S` / `ArrowDown` | Reverse thrust / airbrake (pitch nose up) |
+| `A` / `ArrowLeft` | Yaw left |
+| `D` / `ArrowRight` | Yaw right |
+| `Q` / `E` | Lateral strafe left / right (bank roll) |
+| `Space` | Collective climb |
+| `Shift` | Collective descend |
+| `F` | Toggle **TURBO / MACH MODE** (afterburners + ~2.4x top speed) |
+
+## Project Layout
+
+- `index.html` — Viewport canvas and retro 1980s phosphor-green/amber CRT tactical HUD
+- `src/style.css` — Full-bleed dark styling, HUD overlay layout, and Turbo mode styling
+- `src/terrain.js` — Procedural Monument Valley canyon heightfield, sunset sky dome, fog, and Lair helipad
+- `src/helicopter.js` — Procedural WindFox stealth helicopter model, animated rotors/afterburners, and arcade flight physics
+- `src/main.js` — Three.js renderer, desert lighting, damped chase camera, input handling, and HUD telemetry loop
+
+## Roadmap (Next Steps)
+
+- Twin chin chain-gun tracers and heat-seeking pod missiles
+- Desert patrol gunships, radar sites, and canyon target rings
+- Secret desert "Lair" underground hangar launch & landing sequence
+- Web Audio API 1980s synthwave bassline and turbine/rotor sound synthesis

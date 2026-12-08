@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WINDFOX // Supersonic Tactical Rotorcraft</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <div id="hud" class="hud">
+      <div class="hud-top">
+        <div class="hud-panel hud-brand">
+          <div class="hud-title">WINDFOX // MACH-1</div>
+          <div class="hud-subtitle">FIRMWARE REV 1984.08 · DESERT SECTOR</div>
+        </div>
+
+        <div class="hud-panel hud-telemetry">
+          <div class="telem-item">
+            <span class="telem-label">ALT</span>
+            <span id="hud-alt" class="telem-value">0000 FT</span>
+          </div>
+          <div class="telem-item">
+            <span class="telem-label">SPD</span>
+            <span id="hud-spd" class="telem-value">000 KTS</span>
+          </div>
+          <div class="telem-item">
+            <span class="telem-label">HDG</span>
+            <span id="hud-hdg" class="telem-value">000°</span>
+          </div>
+          <div class="telem-item">
+            <span class="telem-label">MODE</span>
+            <span id="hud-mode" class="telem-value mode-badge">CRUISE</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-reticle" aria-hidden="true">
+        <div class="reticle-ring"></div>
+        <div class="reticle-cross reticle-h"></div>
+        <div class="reticle-cross reticle-v"></div>
+        <div class="reticle-tag">FOX-1 LOCK</div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hud-panel hud-controls">
+          <span><kbd>W/S</kbd> THRUST</span>
+          <span><kbd>A/D</kbd> YAW</span>
+          <span><kbd>Q/E</kbd> STRAFE</span>
+          <span><kbd>SPACE/SHIFT</kbd> CLIMB/DESCEND</span>
+          <span><kbd>F</kbd> TURBO MACH</span>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
