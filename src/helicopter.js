@@ -1,102 +1,40 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-function buildWindFoxModel() {
-  const root = new THREE.Group();
+/**
+ * Creates the player-controlled WindFox stealth helicopter (Bell 222A GLB)
+ * with spinning rotors, retractable gear, deployable weapons, and afterburners.
+ */
+export function createWindFox() {
+  const hullPivot = new THREE.Group();
+  const group = new THREE.Group();
+  group.add(hullPivot);
 
-  const blackHullMat = new THREE.MeshStandardMaterial({
-    color: 0x14171f,
-    roughness: 0.28,
-    metalness: 0.65,
+  // Rotate glTF +Z nose to Three.js -Z forward and center vertically around flight pivot
+  const modelContainer = new THREE.Group();
+  modelContainer.rotation.y = Math.PI;
+  modelContainer.position.y = -1.2;
+  hullPivot.add(modelContainer);
+
+  // Main rotor translucent motion blur disc (at glTF mast center: x=0, y=3.44, z=2.18)
+  const blurDiscGeo = new THREE.CircleGeometry(5.6, 36);
+  blurDiscGeo.rotateX(-Math.PI / 2);
+  const blurDiscMat = new THREE.MeshBasicMaterial({
+    color: 0xaab7c4,
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    depthWrite: false,
   });
+  const rotorBlurDisc = new THREE.Mesh(blurDiscGeo, blurDiscMat);
+  rotorBlurDisc.position.set(0, 3.44, 2.18);
+  modelContainer.add(rotorBlurDisc);
 
-  const pearlBellyMat = new THREE.MeshStandardMaterial({
-    color: 0xe6ebf2,
-    roughness: 0.35,
-    metalness: 0.25,
-  });
-
-  const canopyMat = new THREE.MeshStandardMaterial({
-    color: 0x102838,
-    roughness: 0.12,
-    metalness: 0.85,
-  });
-
-  const gunmetalMat = new THREE.MeshStandardMaterial({
-    color: 0x2f3542,
-    roughness: 0.45,
-    metalness: 0.8,
-  });
-
-  // Main sleek upper fuselage (Airwolf-inspired Bell 222 silhouette)
-  const upperHullGeo = new THREE.CylinderGeometry(0.92, 1.05, 5.8, 12);
-  upperHullGeo.rotateX(Math.PI / 2);
-  upperHullGeo.scale(1.12, 0.88, 1);
-  const upperHull = new THREE.Mesh(upperHullGeo, blackHullMat);
-  upperHull.position.set(0, 0.35, 0.1);
-  root.add(upperHull);
-
-  // Streamlined nose cone
-  const noseGeo = new THREE.ConeGeometry(0.98, 3.1, 12);
-  noseGeo.rotateX(-Math.PI / 2);
-  noseGeo.scale(1.06, 0.72, 1);
-  const nose = new THREE.Mesh(noseGeo, blackHullMat);
-  nose.position.set(0, 0.12, -4.25);
-  root.add(nose);
-
-  // Pearl-white underbelly fairing
-  const bellyGeo = new THREE.BoxGeometry(1.65, 0.55, 5.4);
-  const belly = new THREE.Mesh(bellyGeo, pearlBellyMat);
-  belly.position.set(0, -0.35, -0.15);
-  root.add(belly);
-
-  const bellyNoseGeo = new THREE.ConeGeometry(0.84, 2.7, 10);
-  bellyNoseGeo.rotateX(-Math.PI / 2);
-  bellyNoseGeo.scale(1.0, 0.45, 1);
-  const bellyNose = new THREE.Mesh(bellyNoseGeo, pearlBellyMat);
-  bellyNose.position.set(0, -0.25, -4.0);
-  root.add(bellyNose);
-
-  // Tinted panoramic cockpit canopy
-  const canopyGeo = new THREE.SphereGeometry(0.86, 14, 10);
-  canopyGeo.scale(0.95, 0.7, 1.9);
-  const canopy = new THREE.Mesh(canopyGeo, canopyMat);
-  canopy.position.set(0, 0.58, -2.0);
-  root.add(canopy);
-
-  // Twin swept side sponsons + retractable weapon pods
-  const sponsonGeo = new THREE.BoxGeometry(1.35, 0.38, 2.5);
-  const podGeo = new THREE.CylinderGeometry(0.24, 0.24, 2.2, 10);
-  podGeo.rotateX(Math.PI / 2);
-  const barrelGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.3, 8);
-  barrelGeo.rotateX(Math.PI / 2);
-
-  for (const side of [-1, 1]) {
-    const sponson = new THREE.Mesh(sponsonGeo, pearlBellyMat);
-    sponson.position.set(side * 1.45, -0.18, -0.35);
-    sponson.rotation.z = side * -0.14;
-    root.add(sponson);
-
-    const pod = new THREE.Mesh(podGeo, blackHullMat);
-    pod.position.set(side * 1.88, -0.26, -0.4);
-    root.add(pod);
-
-    const cannon = new THREE.Mesh(barrelGeo, gunmetalMat);
-    cannon.position.set(side * 1.88, -0.26, -1.8);
-    root.add(cannon);
-  }
-
-  // Twin dorsal turbine nacelles + animated afterburner exhaust cones
-  const nacelleGeo = new THREE.CylinderGeometry(0.36, 0.42, 2.9, 10);
-  nacelleGeo.rotateX(Math.PI / 2);
-  const flameGeo = new THREE.ConeGeometry(0.28, 1.9, 12);
-  flameGeo.rotateX(Math.PI / 2);
-
+  // Twin rear turbojet afterburner cones (tip pointing rearward along -Z in glTF space)
+  const flameGeo = new THREE.ConeGeometry(0.18, 1.7, 14);
+  flameGeo.rotateX(-Math.PI / 2);
   const afterburners = [];
   for (const side of [-1, 1]) {
-    const nacelle = new THREE.Mesh(nacelleGeo, blackHullMat);
-    nacelle.position.set(side * 0.65, 1.08, 0.65);
-    root.add(nacelle);
-
     const flameMat = new THREE.MeshBasicMaterial({
       color: 0x3fe0ff,
       transparent: true,
@@ -105,87 +43,10 @@ function buildWindFoxModel() {
       depthWrite: false,
     });
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(side * 0.65, 1.08, 2.9);
-    root.add(flame);
+    flame.position.set(side * 0.84, 0.70, -0.85);
+    modelContainer.add(flame);
     afterburners.push(flame);
   }
-
-  // Tapered tail boom
-  const tailBoomGeo = new THREE.CylinderGeometry(0.22, 0.56, 5.4, 10);
-  tailBoomGeo.rotateX(Math.PI / 2);
-  const tailBoom = new THREE.Mesh(tailBoomGeo, blackHullMat);
-  tailBoom.position.set(0, 0.35, 5.2);
-  root.add(tailBoom);
-
-  // Horizontal stabilizer fins
-  const hStabGeo = new THREE.BoxGeometry(2.6, 0.1, 0.72);
-  const hStab = new THREE.Mesh(hStabGeo, blackHullMat);
-  hStab.position.set(0, 0.36, 6.7);
-  root.add(hStab);
-
-  // Swept vertical tail fin
-  const vFinGeo = new THREE.BoxGeometry(0.16, 1.75, 1.05);
-  const vFin = new THREE.Mesh(vFinGeo, blackHullMat);
-  vFin.position.set(0, 1.05, 7.6);
-  vFin.rotation.x = 0.28;
-  root.add(vFin);
-
-  // Tail rotor assembly
-  const tailRotorGroup = new THREE.Group();
-  tailRotorGroup.position.set(0.22, 1.1, 7.75);
-  const tailBladeGeo = new THREE.BoxGeometry(0.05, 1.45, 0.16);
-  const tailBladeA = new THREE.Mesh(tailBladeGeo, gunmetalMat);
-  const tailBladeB = new THREE.Mesh(tailBladeGeo, gunmetalMat);
-  tailBladeB.rotation.x = Math.PI / 2;
-  tailRotorGroup.add(tailBladeA, tailBladeB);
-  root.add(tailRotorGroup);
-
-  // Main rotor mast + twin sweeping blades + rotor blur disc
-  const mastGeo = new THREE.CylinderGeometry(0.16, 0.2, 0.75, 10);
-  const mast = new THREE.Mesh(mastGeo, gunmetalMat);
-  mast.position.set(0, 1.45, -0.2);
-  root.add(mast);
-
-  const mainRotorGroup = new THREE.Group();
-  mainRotorGroup.position.set(0, 1.82, -0.2);
-
-  const mainBladeGeo = new THREE.BoxGeometry(11.4, 0.06, 0.34);
-  const mainBlade = new THREE.Mesh(mainBladeGeo, gunmetalMat);
-  mainRotorGroup.add(mainBlade);
-
-  const blurDiscGeo = new THREE.CircleGeometry(5.6, 32);
-  blurDiscGeo.rotateX(-Math.PI / 2);
-  const blurDiscMat = new THREE.MeshBasicMaterial({
-    color: 0xaab7c4,
-    transparent: true,
-    opacity: 0.16,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const blurDisc = new THREE.Mesh(blurDiscGeo, blurDiscMat);
-  mainRotorGroup.add(blurDisc);
-
-  root.add(mainRotorGroup);
-
-  return {
-    root,
-    mainRotorGroup,
-    tailRotorGroup,
-    afterburners,
-  };
-}
-
-/**
- * Creates the player-controlled WindFox stealth helicopter and arcade flight controller.
- */
-export function createWindFox() {
-  const { root, mainRotorGroup, tailRotorGroup, afterburners } = buildWindFoxModel();
-
-  const hullPivot = new THREE.Group();
-  hullPivot.add(root);
-
-  const group = new THREE.Group();
-  group.add(hullPivot);
 
   const state = {
     position: new THREE.Vector3(0, 18, 26),
@@ -195,18 +56,96 @@ export function createWindFox() {
     roll: 0,
     turbo: false,
     speed: 0,
+    gearDown: true,
+    gearProgress: 1.0,
+    weaponsOut: false,
+    weaponsProgress: 0.0,
+    modelLoaded: false,
   };
 
   group.position.copy(state.position);
 
+  let mainRotor = null;
+  let tailRotor = null;
+  let mixer = null;
+  let gearAction = null;
+  let gearClip = null;
+  let weaponsAction = null;
+  let weaponsClip = null;
+
+  const loader = new GLTFLoader();
+  loader.load(
+    '/models/windfox.glb',
+    (gltf) => {
+      const model = gltf.scene;
+      mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
+      tailRotor = model.getObjectByName('Airwolf_Tail_Rotor_Blades') || null;
+
+      mixer = new THREE.AnimationMixer(model);
+
+      gearClip = THREE.AnimationClip.findByName(gltf.animations, 'GearDeploy');
+      if (gearClip) {
+        gearAction = mixer.clipAction(gearClip);
+        gearAction.loop = THREE.LoopOnce;
+        gearAction.clampWhenFinished = true;
+        gearAction.play();
+        gearAction.paused = true;
+        gearAction.time = state.gearProgress * gearClip.duration;
+      }
+
+      weaponsClip = THREE.AnimationClip.findByName(gltf.animations, 'WeaponsDeploy');
+      if (weaponsClip) {
+        weaponsAction = mixer.clipAction(weaponsClip);
+        weaponsAction.loop = THREE.LoopOnce;
+        weaponsAction.clampWhenFinished = true;
+        weaponsAction.play();
+        weaponsAction.paused = true;
+        weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
+      }
+
+      mixer.update(0);
+      modelContainer.add(model);
+      state.modelLoaded = true;
+    },
+    undefined,
+    (err) => {
+      console.error('Failed to load /models/windfox.glb:', err);
+    }
+  );
+
   const forwardVec = new THREE.Vector3();
   const rightVec = new THREE.Vector3();
+
+  function moveTowards(current, target, maxDelta) {
+    if (Math.abs(target - current) <= maxDelta) return target;
+    return current + Math.sign(target - current) * maxDelta;
+  }
 
   function update(dt, input, getGroundHeight) {
     const clampedDt = Math.min(dt, 0.05);
 
     if (input.toggleTurbo) {
       state.turbo = !state.turbo;
+    }
+    if (input.toggleGear) {
+      state.gearDown = !state.gearDown;
+    }
+    if (input.toggleWeapons) {
+      state.weaponsOut = !state.weaponsOut;
+    }
+
+    // Interpolate gear & weapons animation progress
+    state.gearProgress = moveTowards(state.gearProgress, state.gearDown ? 1 : 0, 1.8 * clampedDt);
+    state.weaponsProgress = moveTowards(state.weaponsProgress, state.weaponsOut ? 1 : 0, 2.2 * clampedDt);
+
+    if (mixer) {
+      if (gearAction && gearClip) {
+        gearAction.time = state.gearProgress * gearClip.duration;
+      }
+      if (weaponsAction && weaponsClip) {
+        weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
+      }
+      mixer.update(0);
     }
 
     // Yaw control
@@ -226,7 +165,7 @@ export function createWindFox() {
     state.velocity.addScaledVector(rightVec, input.strafe * strafeAccel * clampedDt);
     state.velocity.y += input.vertical * verticalAccel * clampedDt;
 
-    // Arcade air drag (exponential damping keeps top speed crisp and responsive)
+    // Arcade air drag
     const horizDrag = state.turbo ? 1.05 : 1.55;
     const vertDrag = 3.2;
     const horizFactor = Math.exp(-horizDrag * clampedDt);
@@ -246,13 +185,13 @@ export function createWindFox() {
     // Integrate position
     state.position.addScaledVector(state.velocity, clampedDt);
 
-    // Keep within desert world boundaries
+    // World bounds
     const worldLimit = 720;
     state.position.x = Math.max(-worldLimit, Math.min(worldLimit, state.position.x));
     state.position.z = Math.max(-worldLimit, Math.min(worldLimit, state.position.z));
 
     // Ground clearance floor clamp
-    const floorHeight = getGroundHeight(state.position.x, state.position.z) + 3.5;
+    const floorHeight = getGroundHeight(state.position.x, state.position.z) + 2.2;
     if (state.position.y < floorHeight) {
       state.position.y = floorHeight;
       if (state.velocity.y < 0) {
@@ -269,7 +208,7 @@ export function createWindFox() {
       }
     }
 
-    // Compute forward & lateral velocity for visual attitude tilt
+    // Attitude tilt from forward/lateral velocity
     const forwardSpeed = state.velocity.dot(forwardVec);
     const rightSpeed = state.velocity.dot(rightVec);
 
@@ -289,23 +228,28 @@ export function createWindFox() {
     group.rotation.set(0, state.yaw, 0);
     hullPivot.rotation.set(state.pitch, 0, state.roll);
 
-    // Animate rotors
+    // Animate main & tail rotors
     const mainRotorSpeed = state.turbo ? 38 : 24;
-    mainRotorGroup.rotation.y += mainRotorSpeed * clampedDt;
-    tailRotorGroup.rotation.x += 34 * clampedDt;
+    if (mainRotor) {
+      mainRotor.rotation.y += mainRotorSpeed * clampedDt;
+    }
+    rotorBlurDisc.rotation.y += mainRotorSpeed * clampedDt;
+    if (tailRotor) {
+      tailRotor.rotation.x += 34 * clampedDt;
+    }
 
-    // Animate afterburner cones
+    // Animate rear turbojet afterburner cones
     const pulse = 0.85 + Math.sin(performance.now() * 0.04) * 0.15;
     for (const flame of afterburners) {
       if (state.turbo) {
-        flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.2 * pulse);
+        flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.35 * pulse);
         flame.material.color.setHex(0xff9b3d);
         flame.material.opacity = 0.88;
       } else {
-        const idleScale = 0.45 + Math.max(0, input.thrust) * 0.45;
-        flame.scale.set(0.7, 0.7, idleScale * pulse);
+        const idleScale = 0.35 + Math.max(0, input.thrust) * 0.4;
+        flame.scale.set(0.65, 0.65, idleScale * pulse);
         flame.material.color.setHex(0x3fe0ff);
-        flame.material.opacity = 0.22 + Math.max(0, input.thrust) * 0.2;
+        flame.material.opacity = 0.18 + Math.max(0, input.thrust) * 0.18;
       }
     }
 

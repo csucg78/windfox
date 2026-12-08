@@ -30,14 +30,17 @@ npm run preview
 | `Space` | Collective climb |
 | `Shift` | Collective descend |
 | `F` | Toggle **TURBO / MACH MODE** (afterburners + ~2.4x top speed) |
+| `G` | Retract / extend landing gear |
+| `X` | Deploy / stow sponson cannons & ventral ADF pod |
 
 ## Project Layout
 
 - `index.html` — Viewport canvas and retro 1980s phosphor-green/amber CRT tactical HUD
-- `src/style.css` — Full-bleed dark styling, HUD overlay layout, and Turbo mode styling
+- `src/style.css` — Full-bleed dark styling, HUD overlay layout, and Turbo/Weapons HUD states
 - `src/terrain.js` — Procedural Monument Valley canyon heightfield, sunset sky dome, fog, and Lair helipad
-- `src/helicopter.js` — Procedural WindFox stealth helicopter model, animated rotors/afterburners, and arcade flight physics
-- `src/main.js` — Three.js renderer, desert lighting, damped chase camera, input handling, and HUD telemetry loop
+- `src/helicopter.js` — Bell 222A `windfox.glb` loader, spinning main/tail rotors, animated gear/weapons, afterburners, and arcade flight physics
+- `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, damped chase camera, input handling, and HUD telemetry loop
+- `scripts/export_airwolf.py` — Headless Blender script that bakes procedural two-tone materials and exports `public/models/windfox.glb`
 
 ## Roadmap (Next Steps)
 

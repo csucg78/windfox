@@ -99,6 +99,11 @@ body {
   color: var(--hud-green);
 }
 
+.hud.weapons-armed .weap-badge {
+  color: #ff6b57;
+  text-shadow: 0 0 8px rgba(255, 107, 87, 0.65);
+}
+
 .hud-reticle {
   position: fixed;
   top: 50%;

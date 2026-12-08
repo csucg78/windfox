@@ -8,13 +8,15 @@ const altEl = document.getElementById('hud-alt');
 const spdEl = document.getElementById('hud-spd');
 const hdgEl = document.getElementById('hud-hdg');
 const modeEl = document.getElementById('hud-mode');
+const gearEl = document.getElementById('hud-gear');
+const weapEl = document.getElementById('hud-weap');
 
 // Renderer setup
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
+renderer.toneMappingExposure = 1.12;
 
 // Scene & camera
 const scene = new THREE.Scene();
@@ -25,15 +27,51 @@ const camera = new THREE.PerspectiveCamera(
   2400
 );
 
+// Procedural desert sunset environment map so metallic Bell 222A hull & alloy reflect warm light
+function applySunsetEnvironment() {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+
+  const skyGeo = new THREE.SphereGeometry(20, 24, 16);
+  const skyCanvas = document.createElement('canvas');
+  skyCanvas.width = 16;
+  skyCanvas.height = 128;
+  const ctx = skyCanvas.getContext('2d');
+  const grad = ctx.createLinearGradient(0, 0, 0, skyCanvas.height);
+  grad.addColorStop(0.0, '#1e1138');
+  grad.addColorStop(0.4, '#7d2a56');
+  grad.addColorStop(0.55, '#ff9f4d');
+  grad.addColorStop(0.7, '#753827');
+  grad.addColorStop(1.0, '#2b1615');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, skyCanvas.width, skyCanvas.height);
+
+  const skyTex = new THREE.CanvasTexture(skyCanvas);
+  skyTex.colorSpace = THREE.SRGBColorSpace;
+  const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
+  const envDome = new THREE.Mesh(skyGeo, skyMat);
+  envScene.add(envDome);
+
+  const envRT = pmrem.fromScene(envScene, 0.04);
+  scene.environment = envRT.texture;
+
+  skyGeo.dispose();
+  skyMat.dispose();
+  skyTex.dispose();
+  pmrem.dispose();
+}
+
+applySunsetEnvironment();
+
 // 1980s desert sunset lighting
-const hemiLight = new THREE.HemisphereLight(0xffb07a, 0x3b1d2e, 0.85);
+const hemiLight = new THREE.HemisphereLight(0xffb580, 0x3b1d2e, 0.95);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xffcf8b, 2.3);
+const sunLight = new THREE.DirectionalLight(0xffcf8b, 2.4);
 sunLight.position.set(140, 130, -320);
 scene.add(sunLight);
 
-const rimLight = new THREE.DirectionalLight(0x5da9ff, 0.75);
+const rimLight = new THREE.DirectionalLight(0x6eb6ff, 0.85);
 rimLight.position.set(-120, 90, 200);
 scene.add(rimLight);
 
@@ -45,6 +83,8 @@ scene.add(windfox.group);
 // Keyboard input state
 const keys = new Set();
 let turboToggleQueued = false;
+let gearToggleQueued = false;
+let weaponsToggleQueued = false;
 
 const preventedKeys = new Set([
   'Space',
@@ -58,8 +98,10 @@ window.addEventListener('keydown', (event) => {
   if (preventedKeys.has(event.code)) {
     event.preventDefault();
   }
-  if (event.code === 'KeyF' && !event.repeat) {
-    turboToggleQueued = true;
+  if (!event.repeat) {
+    if (event.code === 'KeyF') turboToggleQueued = true;
+    if (event.code === 'KeyG') gearToggleQueued = true;
+    if (event.code === 'KeyX') weaponsToggleQueued = true;
   }
   keys.add(event.code);
 });
@@ -85,9 +127,13 @@ function readInput() {
     (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
 
   const toggleTurbo = turboToggleQueued;
+  const toggleGear = gearToggleQueued;
+  const toggleWeapons = weaponsToggleQueued;
   turboToggleQueued = false;
+  gearToggleQueued = false;
+  weaponsToggleQueued = false;
 
-  return { thrust, yaw, strafe, vertical, toggleTurbo };
+  return { thrust, yaw, strafe, vertical, toggleTurbo, toggleGear, toggleWeapons };
 }
 
 // Smooth damped chase camera state
@@ -101,7 +147,7 @@ const lookOffset = new THREE.Vector3();
 let lastTime = performance.now();
 
 function updateHUD() {
-  const { position, yaw, turbo, speed } = windfox.state;
+  const { position, yaw, turbo, speed, gearDown, weaponsOut } = windfox.state;
 
   const altFeet = Math.max(0, Math.round(position.y * 12));
   const knots = Math.round(speed * 5.2);
@@ -114,8 +160,11 @@ function updateHUD() {
   spdEl.textContent = turbo ? `M ${mach} (${knots} KTS)` : `${String(knots).padStart(3, '0')} KTS`;
   hdgEl.textContent = `${String(Math.round(headingDeg)).padStart(3, '0')}°`;
   modeEl.textContent = turbo ? 'TURBO MACH' : 'CRUISE';
+  gearEl.textContent = gearDown ? 'DOWN' : 'UP';
+  weapEl.textContent = weaponsOut ? 'ARMED' : 'STOWED';
 
   hudEl.classList.toggle('turbo-active', turbo);
+  hudEl.classList.toggle('weapons-armed', weaponsOut);
 }
 
 function animate(now) {
