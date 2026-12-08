@@ -117,12 +117,12 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
-// Scene & camera (0.06m near plane keeps close Bell 222A cockpit glazing & pillars unclipped)
+// Scene & camera (0.5m near plane outside for crisp depth precision; 0.06m in cockpit)
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
-  0.06,
+  0.5,
   2400
 );
 
@@ -418,6 +418,8 @@ function setViewMode(nextMode) {
   const normalized = nextMode === 'cockpit' ? 'cockpit' : 'external';
   if (viewMode === normalized) return;
   viewMode = normalized;
+  camera.near = viewMode === 'cockpit' ? 0.06 : 0.5;
+  camera.updateProjectionMatrix();
   windfox.setViewMode(viewMode);
   cockpitAudio.setInteriorActive(viewMode === 'cockpit');
 

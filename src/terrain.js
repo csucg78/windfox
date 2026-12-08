@@ -130,6 +130,10 @@ function createAirwolfLair(scene) {
     color: 0xffb84d,
     transparent: true,
     opacity: 0.72,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.position.y = 0.06;
@@ -197,6 +201,20 @@ function createAirwolfLair(scene) {
             depthWrite: false,
             side: THREE.DoubleSide,
           });
+          return;
+        }
+
+        if (child.name === 'Lair_Cavern_Floor_Disc') {
+          child.scale.set(0.84, 1, 0.84);
+          const mats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of mats) {
+            if (m) {
+              m.polygonOffset = true;
+              m.polygonOffsetFactor = -1;
+              m.polygonOffsetUnits = -1;
+              m.needsUpdate = true;
+            }
+          }
           return;
         }
 
@@ -312,7 +330,9 @@ export function createDesertWorld(scene) {
       const wx = offsetX + pos.getX(i);
       const wz = offsetZ + pos.getZ(i);
       const y = sampleDesertHeight(wx, wz);
-      pos.setY(i, y);
+      const distFromLair = Math.hypot(wx, wz);
+      const lairSink = (1 - smoothstep(52, 68, distFromLair)) * 2.2;
+      pos.setY(i, y - lairSink);
 
       if (y < 6) {
         scratch.copy(cValley).lerp(cSlope, smoothstep(0, 6, y));
