@@ -12,6 +12,8 @@ const audioBtnEl = document.getElementById('hud-audio-btn');
 const audioStateEl = document.getElementById('hud-audio-state');
 const viewBtnEl = document.getElementById('hud-view-btn');
 const viewStateEl = document.getElementById('hud-view-state');
+const controlsPanelEl = document.getElementById('hud-controls');
+const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const cockpitAudio = new WindFoxAudio();
 
 const BOOST_BAR_COUNT = 16;
@@ -172,6 +174,15 @@ const preventedKeys = new Set([
   'ArrowRight',
 ]);
 
+let controlsVisible = true;
+
+function setControlsVisible(visible) {
+  controlsVisible = Boolean(visible);
+  if (controlsPanelEl) {
+    controlsPanelEl.classList.toggle('is-hidden', !controlsVisible);
+  }
+}
+
 window.addEventListener('keydown', (event) => {
   if (preventedKeys.has(event.code)) {
     event.preventDefault();
@@ -187,16 +198,31 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'Tab') toggleViewMode();
     if (event.code === 'Digit1') setViewMode('external');
     if (event.code === 'Digit2') setViewMode('cockpit');
+    if (event.code === 'Backquote' || event.key === '~' || event.key === '`') {
+      event.preventDefault();
+      setControlsVisible(!controlsVisible);
+    }
   }
   keys.add(event.code);
 });
 
 window.addEventListener('pointerdown', (event) => {
-  if ((audioBtnEl && audioBtnEl.contains(event.target)) || (viewBtnEl && viewBtnEl.contains(event.target))) {
+  if (
+    (audioBtnEl && audioBtnEl.contains(event.target)) ||
+    (viewBtnEl && viewBtnEl.contains(event.target)) ||
+    (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target))
+  ) {
     return;
   }
   cockpitAudio.unlock();
 });
+
+if (controlsCloseBtnEl) {
+  controlsCloseBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setControlsVisible(false);
+  });
+}
 
 if (viewBtnEl) {
   viewBtnEl.addEventListener('click', (event) => {

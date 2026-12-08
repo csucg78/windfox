@@ -341,12 +341,44 @@ body {
 }
 
 .hud-controls {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: 16px;
+  padding-right: 34px;
   font-size: 11px;
   letter-spacing: 0.08em;
+}
+
+.hud-controls.is-hidden {
+  display: none;
+}
+
+.hud-controls-close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  pointer-events: auto;
+  cursor: pointer;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  border: 1px solid var(--hud-green-dim);
+  background: rgba(77, 255, 145, 0.08);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  transition: background 120ms, border-color 120ms;
+}
+
+.hud-controls-close:hover {
+  background: rgba(77, 255, 145, 0.2);
+  border-color: var(--hud-green);
 }
 
 .hud-controls kbd {
@@ -412,4 +444,14 @@ body {
 .hud.turbo-active .hud-audio-btn.audio-on {
   border-color: var(--hud-amber);
   box-shadow: 0 0 8px rgba(255, 184, 77, 0.3);
+}
+
+.hud.turbo-active .hud-controls-close {
+  border-color: var(--hud-amber-dim);
+  background: rgba(255, 184, 77, 0.14);
+}
+
+.hud.turbo-active .hud-controls-close:hover {
+  border-color: var(--hud-amber);
+  background: rgba(255, 184, 77, 0.24);
 }

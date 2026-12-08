@@ -39,6 +39,7 @@ npm run preview
 | `Scroll` | Zoom camera in / out (External view) |
 | `V` / `Double-Click` | Reset camera to chase view / center cockpit head look |
 | `M` | Toggle cockpit audio mute (plays strictly when in Cockpit view) |
+| `~` (`Backquote`) | Show / hide bottom key controls panel (or click `×`) |
 
 ## Project Layout
 
