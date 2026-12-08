@@ -94,12 +94,12 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
-// Scene & camera (0.12m near plane keeps first-person cockpit canopy frame unclipped)
+// Scene & camera (0.06m near plane keeps close Bell 222A cockpit glazing & pillars unclipped)
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
-  0.12,
+  0.06,
   2400
 );
 
@@ -566,8 +566,8 @@ function animate(now) {
   }
 
   // Dynamic FOV kick in Turbo Mach mode
-  const baseFov = viewMode === 'cockpit' ? 68 : 60;
-  const targetFov = turbo ? (viewMode === 'cockpit' ? 78 : 76) : baseFov;
+  const baseFov = viewMode === 'cockpit' ? 66 : 60;
+  const targetFov = turbo ? 76 : baseFov;
   if (Math.abs(camera.fov - targetFov) > 0.05) {
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * dt));
     camera.updateProjectionMatrix();

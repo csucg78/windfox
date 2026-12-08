@@ -42,6 +42,8 @@ SOLID_MAT_SPECS = {
     "MAT_Airwolf_Tire_Rubber": {"color": (0.024, 0.025, 0.028, 1.0), "metallic": 0.0, "roughness": 0.76},
     "MAT_Airwolf_Canopy_Glass": {"color": (0.04, 0.07, 0.09, 1.0), "metallic": 0.20, "roughness": 0.08, "alpha": 0.55},
     "MAT_Airwolf_Instrument_Glass": {"color": (0.04, 0.07, 0.09, 1.0), "metallic": 0.20, "roughness": 0.08, "alpha": 0.55},
+    "MAT_Airwolf_Cockpit_Interior": {"color": (0.075, 0.082, 0.095, 1.0), "metallic": 0.10, "roughness": 0.65},
+    "MAT_Airwolf_EPDM_Rubber_Gasket": {"color": (0.018, 0.020, 0.024, 1.0), "metallic": 0.05, "roughness": 0.72},
     "MAT_Airwolf_NavLight_Red": {"color": (0.85, 0.04, 0.04, 1.0), "metallic": 0.05, "roughness": 0.12, "emission": (1.0, 0.08, 0.06), "emission_strength": 2.4},
     "MAT_Airwolf_NavLight_Green": {"color": (0.04, 0.85, 0.18, 1.0), "metallic": 0.05, "roughness": 0.12, "emission": (0.08, 1.0, 0.25), "emission_strength": 2.4},
 }
@@ -145,6 +147,80 @@ def apply_modifiers():
                 bpy.ops.object.modifier_apply(modifier=mod.name)
             except Exception as exc:
                 print(f"[warn] modifier_apply failed on {obj.name}.{mod.name}: {exc}")
+
+
+def cut_cockpit_windows_and_add_liner():
+    hull = bpy.data.objects.get("Airwolf_Fuselage_Hull")
+    glaze = bpy.data.objects.get("Airwolf_Canopy_Glazing")
+    inst_glaze = bpy.data.objects.get("Airwolf_Instrument_Glazing")
+    if not hull or not glaze:
+        print("[warn] Missing hull or canopy glazing; skipping window cutout")
+        return
+
+    del_mat = bpy.data.materials.new("MAT_CUTTER_DELETE")
+    cutter = glaze.copy()
+    cutter.data = glaze.data.copy()
+    bpy.context.scene.collection.objects.link(cutter)
+
+    bm_c = bmesh.new()
+    bm_c.from_mesh(cutter.data)
+    if inst_glaze:
+        bm_c.from_mesh(inst_glaze.data)
+    bm_c.to_mesh(cutter.data)
+    bm_c.free()
+
+    cutter.data.materials.clear()
+    cutter.data.materials.append(del_mat)
+    hull.data.materials.append(del_mat)
+    del_idx = len(hull.data.materials) - 1
+
+    set_active(cutter)
+    sol = cutter.modifiers.new("Sol", "SOLIDIFY")
+    sol.thickness = 0.24
+    sol.offset = 0.0
+    bpy.ops.object.modifier_apply(modifier=sol.name)
+
+    set_active(hull)
+    bm_mod = hull.modifiers.new("CutWindows", "BOOLEAN")
+    bm_mod.operation = "DIFFERENCE"
+    bm_mod.solver = "EXACT"
+    bm_mod.object = cutter
+    bpy.ops.object.modifier_apply(modifier=bm_mod.name)
+    delete_object(cutter)
+
+    bm = bmesh.new()
+    bm.from_mesh(hull.data)
+    del_faces = [f for f in bm.faces if f.material_index == del_idx]
+    print(f"[cutout] Removing {len(del_faces)} cutter cap faces from {len(bm.faces)} hull faces")
+    bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+    bm.to_mesh(hull.data)
+    bm.free()
+    hull.data.materials.pop(index=del_idx)
+    bpy.data.materials.remove(del_mat)
+
+    # Create inward-facing dark interior cockpit shell liner (Y <= -2.3)
+    liner = hull.copy()
+    liner.data = hull.data.copy()
+    liner.name = "Airwolf_Cockpit_Shell_Liner"
+    for col in hull.users_collection:
+        col.objects.link(liner)
+
+    bm_l = bmesh.new()
+    bm_l.from_mesh(liner.data)
+    keep_del = [f for f in bm_l.faces if f.calc_center_median().y > -2.3]
+    bmesh.ops.delete(bm_l, geom=keep_del, context="FACES")
+    bm_l.normal_update()
+    for v in bm_l.verts:
+        v.co -= v.normal * 0.018
+    bmesh.ops.reverse_faces(bm_l, faces=bm_l.faces)
+    bm_l.to_mesh(liner.data)
+    bm_l.free()
+
+    liner.data.materials.clear()
+    interior_mat = bpy.data.materials.get("MAT_Airwolf_Cockpit_Interior")
+    if interior_mat:
+        liner.data.materials.append(interior_mat)
+    print(f"[liner] Created Airwolf_Cockpit_Shell_Liner with {len(liner.data.polygons)} faces")
 
 
 def separate_tail_rotor_and_set_pivots():
@@ -408,6 +484,7 @@ def main():
     clear_all_drivers_and_actions()
     neutralize_missing_textures()
     apply_modifiers()
+    cut_cockpit_windows_and_add_liner()
     separate_tail_rotor_and_set_pivots()
     rebuild_solid_materials()
     bake_procedural_materials()
