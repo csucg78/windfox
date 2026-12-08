@@ -34,6 +34,9 @@ npm run preview
 | `X` | Deploy / stow sponson cannons & ventral ADF pod |
 | `R` | Spool main rotor down / up (`0` ↔ `348 RPM` cross-fade test) |
 | `C` | Toggle 24 fps discrete film shutter stepping vs continuous 60+ FPS |
+| `Option (Alt) + Scroll` / `Option + Drag` | Orbit camera 360° around WindFox |
+| `Scroll` | Zoom camera in / out |
+| `V` / `Double-Click` | Reset camera to chase view |
 
 ## Project Layout
 

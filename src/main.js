@@ -107,6 +107,7 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyX') weaponsToggleQueued = true;
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
+    if (event.code === 'KeyV') resetOrbitCamera();
   }
   keys.add(event.code);
 });
@@ -155,7 +156,88 @@ function readInput() {
   };
 }
 
-// Smooth damped chase camera state
+// Smooth damped chase & orbital camera state
+const DEFAULT_ORBIT_YAW = 0;
+const DEFAULT_ORBIT_PITCH = 0.34;
+const DEFAULT_ORBIT_DIST = 18;
+
+let orbitYaw = DEFAULT_ORBIT_YAW;
+let orbitPitch = DEFAULT_ORBIT_PITCH;
+let orbitDistance = DEFAULT_ORBIT_DIST;
+let targetOrbitYaw = DEFAULT_ORBIT_YAW;
+let targetOrbitPitch = DEFAULT_ORBIT_PITCH;
+let targetOrbitDistance = DEFAULT_ORBIT_DIST;
+
+function resetOrbitCamera() {
+  targetOrbitYaw = DEFAULT_ORBIT_YAW;
+  targetOrbitPitch = DEFAULT_ORBIT_PITCH;
+  targetOrbitDistance = DEFAULT_ORBIT_DIST;
+}
+
+// Trap trackpad/mousepad scroll events; Option (Alt) + scroll orbits around WindFox
+window.addEventListener(
+  'wheel',
+  (event) => {
+    event.preventDefault();
+    if (event.altKey) {
+      targetOrbitYaw -= event.deltaX * 0.0055;
+      targetOrbitPitch = THREE.MathUtils.clamp(
+        targetOrbitPitch + event.deltaY * 0.0045,
+        -0.32,
+        1.25
+      );
+    } else {
+      targetOrbitDistance = THREE.MathUtils.clamp(
+        targetOrbitDistance + event.deltaY * 0.015,
+        8,
+        42
+      );
+    }
+  },
+  { passive: false }
+);
+
+// Companion Option + pointer drag orbit and double-click camera reset
+let isOrbitDragging = false;
+let lastPointerX = 0;
+let lastPointerY = 0;
+
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.altKey) {
+    isOrbitDragging = true;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    canvas.setPointerCapture(event.pointerId);
+  }
+});
+
+canvas.addEventListener('pointermove', (event) => {
+  if (!isOrbitDragging) return;
+  const dx = event.clientX - lastPointerX;
+  const dy = event.clientY - lastPointerY;
+  lastPointerX = event.clientX;
+  lastPointerY = event.clientY;
+  targetOrbitYaw -= dx * 0.008;
+  targetOrbitPitch = THREE.MathUtils.clamp(targetOrbitPitch + dy * 0.006, -0.32, 1.25);
+});
+
+canvas.addEventListener('pointerup', (event) => {
+  if (isOrbitDragging) {
+    isOrbitDragging = false;
+    if (canvas.hasPointerCapture(event.pointerId)) {
+      canvas.releasePointerCapture(event.pointerId);
+    }
+  }
+});
+
+canvas.addEventListener('pointercancel', () => {
+  isOrbitDragging = false;
+});
+
+canvas.addEventListener('dblclick', () => {
+  resetOrbitCamera();
+});
+
 const chasePos = new THREE.Vector3(0, 25, 48);
 const chaseTarget = new THREE.Vector3(0, 18, 0);
 const desiredPos = new THREE.Vector3();
@@ -197,21 +279,38 @@ function animate(now) {
   const input = readInput();
   windfox.update(dt, input, desert.getGroundHeight);
 
-  // Update chase camera
+  // Update chase & orbital camera
   const { position, yaw, turbo, speed } = windfox.state;
-  const distBack = turbo ? 22 : 18;
-  const heightAbove = turbo ? 5.8 : 6.4;
+  const orbitLerp = 1 - Math.exp(-10 * dt);
+  orbitYaw = THREE.MathUtils.lerp(orbitYaw, targetOrbitYaw, orbitLerp);
+  orbitPitch = THREE.MathUtils.lerp(orbitPitch, targetOrbitPitch, orbitLerp);
+  orbitDistance = THREE.MathUtils.lerp(orbitDistance, targetOrbitDistance, orbitLerp);
 
-  camOffset.set(Math.sin(yaw) * distBack, heightAbove, Math.cos(yaw) * distBack);
+  const dist = turbo ? orbitDistance + 4 : orbitDistance;
+  const totalYaw = yaw + orbitYaw;
+  const horizDist = Math.cos(orbitPitch) * dist;
+  const heightAbove = Math.sin(orbitPitch) * dist;
+
+  camOffset.set(
+    Math.sin(totalYaw) * horizDist,
+    heightAbove,
+    Math.cos(totalYaw) * horizDist
+  );
   desiredPos.copy(position).add(camOffset);
 
   // Keep camera above terrain surface
-  const camGround = desert.getGroundHeight(desiredPos.x, desiredPos.z) + 2.5;
+  const camGround = desert.getGroundHeight(desiredPos.x, desiredPos.z) + 1.5;
   if (desiredPos.y < camGround) {
     desiredPos.y = camGround;
   }
 
-  lookOffset.set(-Math.sin(yaw) * 14, 1.8, -Math.cos(yaw) * 14);
+  // Blend look target from forward chase lead to helicopter center when orbiting
+  const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
+  const orbitBlend = Math.min(1, orbitDeviation * 2.5);
+  const lookLead = 14 * (1 - orbitBlend);
+  const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
+
+  lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
   desiredTarget.copy(position).add(lookOffset);
 
   const posSmoothing = 1 - Math.exp(-6.5 * dt);
