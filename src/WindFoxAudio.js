@@ -19,6 +19,7 @@ export class WindFoxAudio {
     this.ctx = null;
     this.ready = false;
     this.muted = false;
+    this.interiorActive = false;
     this.jetLevel = 0;
     this.nextAmbientTimer = 3.5;
 
@@ -32,6 +33,20 @@ export class WindFoxAudio {
 
     this._nodes = null;
     this._sources = [];
+  }
+
+  _applyMasterGain() {
+    if (!this.ctx || !this._nodes) return;
+    const targetGain = this.interiorActive && !this.muted ? MASTER_NOMINAL_GAIN : 0;
+    this._nodes.masterGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.06);
+  }
+
+  /**
+   * Restricts interior cockpit audio playback strictly to Cockpit view.
+   */
+  setInteriorActive(active) {
+    this.interiorActive = Boolean(active);
+    this._applyMasterGain();
   }
 
   /**
@@ -54,11 +69,7 @@ export class WindFoxAudio {
           resumePromise.catch(() => {});
         }
       }
-      if (this._nodes) {
-        const now = this.ctx.currentTime;
-        const targetGain = this.muted ? 0 : MASTER_NOMINAL_GAIN;
-        this._nodes.masterGain.gain.setTargetAtTime(targetGain, now, 0.04);
-      }
+      this._applyMasterGain();
       return true;
     } catch {
       return false;
@@ -70,14 +81,7 @@ export class WindFoxAudio {
     if (!this.muted) {
       this.unlock();
     }
-    if (this.ctx && this._nodes) {
-      const now = this.ctx.currentTime;
-      this._nodes.masterGain.gain.setTargetAtTime(
-        this.muted ? 0 : MASTER_NOMINAL_GAIN,
-        now,
-        0.04
-      );
-    }
+    this._applyMasterGain();
   }
 
   toggleMute() {
@@ -89,7 +93,10 @@ export class WindFoxAudio {
     if (!this.ctx || !this.ready || this.ctx.state !== 'running') {
       return 'STANDBY';
     }
-    return this.muted ? 'MUTE' : 'ON';
+    if (this.muted) {
+      return 'MUTE';
+    }
+    return this.interiorActive ? 'ON' : 'EXT OFF';
   }
 
   _createNoiseBuffers(ctx) {
@@ -669,8 +676,8 @@ export class WindFoxAudio {
     nodes.jetSubLPF.frequency.setTargetAtTime(110 + jl * 80, now, tau);
     nodes.jetSubGain.gain.setTargetAtTime(jl * 0.28, now, tau);
 
-    // Layer 4: Event-driven tactical edge triggers
-    if (!this.muted) {
+    // Layer 4: Event-driven tactical edge triggers (only audible in cockpit view)
+    if (this.interiorActive && !this.muted) {
       if (state.weaponsOut !== this.prevWeaponsOut) {
         this._triggerWeaponsDeploy(Boolean(state.weaponsOut));
       }

@@ -15,9 +15,14 @@
           <div id="hud-brand-title" class="seg-bay seg-bay-brand"></div>
           <div class="hud-brand-meta">
             <div class="hud-subtitle">FIRMWARE REV 1984.08 · DESERT SECTOR</div>
-            <button id="hud-audio-btn" class="hud-audio-btn" type="button" title="Toggle Interior Audio (M)">
-              AUDIO: <span id="hud-audio-state">STANDBY</span>
-            </button>
+            <div class="hud-meta-actions">
+              <button id="hud-view-btn" class="hud-meta-btn" type="button" title="Toggle Cockpit / External View (Tab)">
+                VIEW: <span id="hud-view-state">EXT</span>
+              </button>
+              <button id="hud-audio-btn" class="hud-meta-btn hud-audio-btn" type="button" title="Toggle Cockpit Audio (M)">
+                AUDIO: <span id="hud-audio-state">STANDBY</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -105,6 +110,7 @@
           <span><kbd>C</kbd> 24FPS</span>
           <span><kbd>⌥+SCROLL</kbd> ORBIT</span>
           <span><kbd>V</kbd> RESET CAM</span>
+          <span><kbd>TAB</kbd> VIEW</span>
           <span><kbd>M</kbd> AUDIO</span>
         </div>
       </div>

@@ -34,10 +34,11 @@ npm run preview
 | `X` | Deploy / stow sponson cannons & ventral ADF pod |
 | `R` | Spool main rotor down / up (`0` ↔ `348 RPM` cross-fade test) |
 | `C` | Toggle 24 fps discrete film shutter stepping vs continuous 60+ FPS |
-| `Option (Alt) + Scroll` / `Option + Drag` | Orbit camera 360° around WindFox |
-| `Scroll` | Zoom camera in / out |
-| `V` / `Double-Click` | Reset camera to chase view |
-| `M` | Toggle synthesized interior cockpit audio on / mute |
+| `Tab` / `1` / `2` | Toggle or select External (`1`) vs First-Person Cockpit (`2`) view (interior audio active only in cockpit) |
+| `Option (Alt) + Scroll` / `Option + Drag` | Orbit camera 360° around WindFox (or free-look head pan in Cockpit view) |
+| `Scroll` | Zoom camera in / out (External view) |
+| `V` / `Double-Click` | Reset camera to chase view / center cockpit head look |
+| `M` | Toggle cockpit audio mute (plays strictly when in Cockpit view) |
 
 ## Project Layout
 
@@ -47,8 +48,8 @@ npm run preview
 - `src/terrain.js` — Infinite chunk-streamed Monument Valley canyon heightfield, horizon-locked sunset sky dome, fog, and Lair helipad
 - `src/RotorStrobeSystem.js` — Self-contained 1980s 35mm 24 fps / 180° shutter rotor GLSL shader & stroboscopic drift controller
 - `src/WindFoxAudio.js` — Zero-asset Web Audio API procedural Bell 222A interior synthesizer (11.6 Hz blade-pass rotor thump, cabin resonances, twin-turboshaft whine, 300 mph turbojet spool, and 1980s avionics telemetry)
-- `src/helicopter.js` — Bell 222A `windfox.glb` loader, 35mm main rotor strobe integration, tail rotor, animated gear/weapons, afterburners, and arcade flight physics
-- `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, damped chase camera, input handling, and HUD telemetry loop
+- `src/helicopter.js` — Bell 222A `windfox.glb` loader, first-person cockpit interior, 35mm main rotor strobe integration, tail rotor, animated gear/weapons, afterburners, and arcade flight physics
+- `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, External chase + Cockpit camera controller, input handling, and HUD telemetry loop
 - `scripts/export_airwolf.py` — Headless Blender script that bakes procedural two-tone materials and exports `public/models/windfox.glb`
 
 ## Roadmap (Next Steps)

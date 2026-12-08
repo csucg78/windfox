@@ -10,6 +10,8 @@ const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
 const audioBtnEl = document.getElementById('hud-audio-btn');
 const audioStateEl = document.getElementById('hud-audio-state');
+const viewBtnEl = document.getElementById('hud-view-btn');
+const viewStateEl = document.getElementById('hud-view-state');
 const cockpitAudio = new WindFoxAudio();
 
 const BOOST_BAR_COUNT = 16;
@@ -92,12 +94,12 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
-// Scene & camera
+// Scene & camera (0.12m near plane keeps first-person cockpit canopy frame unclipped)
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(
   60,
   window.innerWidth / window.innerHeight,
-  0.5,
+  0.12,
   2400
 );
 
@@ -163,6 +165,7 @@ let filmCadenceToggleQueued = false;
 
 const preventedKeys = new Set([
   'Space',
+  'Tab',
   'ArrowUp',
   'ArrowDown',
   'ArrowLeft',
@@ -181,14 +184,26 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
     if (event.code === 'KeyV') resetOrbitCamera();
     if (event.code === 'KeyM') cockpitAudio.toggleMute();
+    if (event.code === 'Tab') toggleViewMode();
+    if (event.code === 'Digit1') setViewMode('external');
+    if (event.code === 'Digit2') setViewMode('cockpit');
   }
   keys.add(event.code);
 });
 
 window.addEventListener('pointerdown', (event) => {
-  if (audioBtnEl && audioBtnEl.contains(event.target)) return;
+  if ((audioBtnEl && audioBtnEl.contains(event.target)) || (viewBtnEl && viewBtnEl.contains(event.target))) {
+    return;
+  }
   cockpitAudio.unlock();
 });
+
+if (viewBtnEl) {
+  viewBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    toggleViewMode();
+  });
+}
 
 if (audioBtnEl) {
   audioBtnEl.addEventListener('click', (event) => {
@@ -256,17 +271,75 @@ let targetOrbitYaw = DEFAULT_ORBIT_YAW;
 let targetOrbitPitch = DEFAULT_ORBIT_PITCH;
 let targetOrbitDistance = DEFAULT_ORBIT_DIST;
 
+let viewMode = 'external';
+let cockpitLookYaw = 0;
+let cockpitLookPitch = 0;
+let targetCockpitLookYaw = 0;
+let targetCockpitLookPitch = 0;
+
+function setViewMode(nextMode) {
+  const normalized = nextMode === 'cockpit' ? 'cockpit' : 'external';
+  if (viewMode === normalized) return;
+  viewMode = normalized;
+  windfox.setViewMode(viewMode);
+  cockpitAudio.setInteriorActive(viewMode === 'cockpit');
+
+  if (viewMode === 'cockpit') {
+    cockpitLookYaw = 0;
+    cockpitLookPitch = 0;
+    targetCockpitLookYaw = 0;
+    targetCockpitLookPitch = 0;
+    cockpitAudio.unlock();
+  } else {
+    // Snap external chase camera neatly behind WindFox on exit from cockpit
+    const { position, yaw } = windfox.state;
+    const totalYaw = yaw + orbitYaw;
+    const horizDist = Math.cos(orbitPitch) * orbitDistance;
+    chasePos.set(
+      position.x + Math.sin(totalYaw) * horizDist,
+      position.y + Math.sin(orbitPitch) * orbitDistance,
+      position.z + Math.cos(totalYaw) * horizDist
+    );
+    chaseTarget.copy(position);
+  }
+}
+
+function toggleViewMode() {
+  setViewMode(viewMode === 'cockpit' ? 'external' : 'cockpit');
+}
+
 function resetOrbitCamera() {
+  if (viewMode === 'cockpit') {
+    targetCockpitLookYaw = 0;
+    targetCockpitLookPitch = 0;
+    return;
+  }
   targetOrbitYaw = DEFAULT_ORBIT_YAW;
   targetOrbitPitch = DEFAULT_ORBIT_PITCH;
   targetOrbitDistance = DEFAULT_ORBIT_DIST;
 }
 
-// Trap trackpad/mousepad scroll events; Option (Alt) + scroll orbits around WindFox
+// Trap trackpad/mousepad scroll events; Option (Alt) + scroll orbits or pans cockpit head look
 window.addEventListener(
   'wheel',
   (event) => {
     event.preventDefault();
+    if (viewMode === 'cockpit') {
+      if (event.altKey) {
+        targetCockpitLookYaw = THREE.MathUtils.clamp(
+          targetCockpitLookYaw - event.deltaX * 0.0045,
+          -1.25,
+          1.25
+        );
+        targetCockpitLookPitch = THREE.MathUtils.clamp(
+          targetCockpitLookPitch - event.deltaY * 0.0035,
+          -0.42,
+          0.72
+        );
+      }
+      return;
+    }
+
     if (event.altKey) {
       targetOrbitYaw -= event.deltaX * 0.0055;
       targetOrbitPitch = THREE.MathUtils.clamp(
@@ -305,6 +378,11 @@ canvas.addEventListener('pointermove', (event) => {
   const dy = event.clientY - lastPointerY;
   lastPointerX = event.clientX;
   lastPointerY = event.clientY;
+  if (viewMode === 'cockpit') {
+    targetCockpitLookYaw = THREE.MathUtils.clamp(targetCockpitLookYaw - dx * 0.006, -1.25, 1.25);
+    targetCockpitLookPitch = THREE.MathUtils.clamp(targetCockpitLookPitch - dy * 0.005, -0.42, 0.72);
+    return;
+  }
   targetOrbitYaw -= dx * 0.008;
   targetOrbitPitch = THREE.MathUtils.clamp(targetOrbitPitch + dy * 0.006, -0.32, 1.25);
 });
@@ -332,6 +410,8 @@ const desiredPos = new THREE.Vector3();
 const desiredTarget = new THREE.Vector3();
 const camOffset = new THREE.Vector3();
 const lookOffset = new THREE.Vector3();
+const cockpitCamPos = new THREE.Vector3();
+const cockpitCamQuat = new THREE.Quaternion();
 
 let lastTime = performance.now();
 
@@ -377,15 +457,23 @@ function updateHUD() {
 
   hudEl.classList.toggle('turbo-active', turbo);
   hudEl.classList.toggle('weapons-armed', weaponsOut);
+  hudEl.classList.toggle('cockpit-view', viewMode === 'cockpit');
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
   hudBoostEl.classList.toggle('boost-refuel', refueling);
+
+  if (viewStateEl && viewBtnEl) {
+    const isCockpit = viewMode === 'cockpit';
+    viewStateEl.textContent = isCockpit ? 'COCKPIT' : 'EXT';
+    viewBtnEl.classList.toggle('view-cockpit', isCockpit);
+  }
 
   if (audioStateEl && audioBtnEl) {
     const audioStatus = cockpitAudio.getStatus();
     audioStateEl.textContent = audioStatus;
     audioBtnEl.classList.toggle('audio-on', audioStatus === 'ON');
     audioBtnEl.classList.toggle('audio-muted', audioStatus === 'MUTE');
+    audioBtnEl.classList.toggle('audio-ext-off', audioStatus === 'EXT OFF');
   }
 }
 
@@ -400,61 +488,86 @@ function animate(now) {
   desert.update(windfox.state.position);
   cockpitAudio.update(dt, windfox.state, input);
 
-  // Update chase & orbital camera
+  // Update camera (First-Person Cockpit vs External Chase/Orbit)
   const { position, yaw, turbo, speed } = windfox.state;
   const orbitLerp = 1 - Math.exp(-10 * dt);
-  orbitYaw = THREE.MathUtils.lerp(orbitYaw, targetOrbitYaw, orbitLerp);
-  orbitPitch = THREE.MathUtils.lerp(orbitPitch, targetOrbitPitch, orbitLerp);
-  orbitDistance = THREE.MathUtils.lerp(orbitDistance, targetOrbitDistance, orbitLerp);
 
-  const dist = turbo ? orbitDistance + 4 : orbitDistance;
-  const totalYaw = yaw + orbitYaw;
-  const horizDist = Math.cos(orbitPitch) * dist;
-  const heightAbove = Math.sin(orbitPitch) * dist;
-
-  camOffset.set(
-    Math.sin(totalYaw) * horizDist,
-    heightAbove,
-    Math.cos(totalYaw) * horizDist
-  );
-  desiredPos.copy(position).add(camOffset);
-
-  // Keep camera above terrain surface
-  const camGround = desert.getGroundHeight(desiredPos.x, desiredPos.z) + 1.5;
-  if (desiredPos.y < camGround) {
-    desiredPos.y = camGround;
-  }
-
-  // Blend look target from forward chase lead to helicopter center when orbiting
-  const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
-  const orbitBlend = Math.min(1, orbitDeviation * 2.5);
-  const lookLead = 14 * (1 - orbitBlend);
-  const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
-
-  lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
-  desiredTarget.copy(position).add(lookOffset);
-
-  const posSmoothing = 1 - Math.exp(-6.5 * dt);
-  const lookSmoothing = 1 - Math.exp(-9.0 * dt);
-  chasePos.lerp(desiredPos, posSmoothing);
-  chaseTarget.lerp(desiredTarget, lookSmoothing);
-
-  // Subtle high-speed airframe vibration in Turbo mode
-  if (turbo && speed > 45) {
-    const shake = Math.min(0.18, (speed - 45) * 0.002);
-    camera.position.set(
-      chasePos.x + (Math.random() - 0.5) * shake,
-      chasePos.y + (Math.random() - 0.5) * shake,
-      chasePos.z + (Math.random() - 0.5) * shake
+  if (viewMode === 'cockpit') {
+    cockpitLookYaw = THREE.MathUtils.lerp(cockpitLookYaw, targetCockpitLookYaw, orbitLerp);
+    cockpitLookPitch = THREE.MathUtils.lerp(cockpitLookPitch, targetCockpitLookPitch, orbitLerp);
+    windfox.getCockpitCameraTransform(
+      cockpitCamPos,
+      cockpitCamQuat,
+      cockpitLookYaw,
+      cockpitLookPitch
     );
-  } else {
-    camera.position.copy(chasePos);
-  }
 
-  camera.lookAt(chaseTarget);
+    if (turbo && speed > 45) {
+      const microShake = Math.min(0.012, (speed - 45) * 0.00014);
+      camera.position.set(
+        cockpitCamPos.x + (Math.random() - 0.5) * microShake,
+        cockpitCamPos.y + (Math.random() - 0.5) * microShake,
+        cockpitCamPos.z + (Math.random() - 0.5) * microShake
+      );
+    } else {
+      camera.position.copy(cockpitCamPos);
+    }
+    camera.quaternion.copy(cockpitCamQuat);
+  } else {
+    orbitYaw = THREE.MathUtils.lerp(orbitYaw, targetOrbitYaw, orbitLerp);
+    orbitPitch = THREE.MathUtils.lerp(orbitPitch, targetOrbitPitch, orbitLerp);
+    orbitDistance = THREE.MathUtils.lerp(orbitDistance, targetOrbitDistance, orbitLerp);
+
+    const dist = turbo ? orbitDistance + 4 : orbitDistance;
+    const totalYaw = yaw + orbitYaw;
+    const horizDist = Math.cos(orbitPitch) * dist;
+    const heightAbove = Math.sin(orbitPitch) * dist;
+
+    camOffset.set(
+      Math.sin(totalYaw) * horizDist,
+      heightAbove,
+      Math.cos(totalYaw) * horizDist
+    );
+    desiredPos.copy(position).add(camOffset);
+
+    // Keep camera above terrain surface
+    const camGround = desert.getGroundHeight(desiredPos.x, desiredPos.z) + 1.5;
+    if (desiredPos.y < camGround) {
+      desiredPos.y = camGround;
+    }
+
+    // Blend look target from forward chase lead to helicopter center when orbiting
+    const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
+    const orbitBlend = Math.min(1, orbitDeviation * 2.5);
+    const lookLead = 14 * (1 - orbitBlend);
+    const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
+
+    lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
+    desiredTarget.copy(position).add(lookOffset);
+
+    const posSmoothing = 1 - Math.exp(-6.5 * dt);
+    const lookSmoothing = 1 - Math.exp(-9.0 * dt);
+    chasePos.lerp(desiredPos, posSmoothing);
+    chaseTarget.lerp(desiredTarget, lookSmoothing);
+
+    // Subtle high-speed airframe vibration in Turbo mode
+    if (turbo && speed > 45) {
+      const shake = Math.min(0.18, (speed - 45) * 0.002);
+      camera.position.set(
+        chasePos.x + (Math.random() - 0.5) * shake,
+        chasePos.y + (Math.random() - 0.5) * shake,
+        chasePos.z + (Math.random() - 0.5) * shake
+      );
+    } else {
+      camera.position.copy(chasePos);
+    }
+
+    camera.lookAt(chaseTarget);
+  }
 
   // Dynamic FOV kick in Turbo Mach mode
-  const targetFov = turbo ? 76 : 60;
+  const baseFov = viewMode === 'cockpit' ? 68 : 60;
+  const targetFov = turbo ? (viewMode === 'cockpit' ? 78 : 76) : baseFov;
   if (Math.abs(camera.fov - targetFov) > 0.05) {
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * dt));
     camera.updateProjectionMatrix();

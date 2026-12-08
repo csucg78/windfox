@@ -116,6 +116,7 @@ export function createWindFox() {
       }
 
       mixer.update(0);
+      loadedModel = model;
       modelContainer.add(model);
 
       // Reparent solid main rotor blades onto the cyclic mast pivot for cross-fade & tilt
@@ -125,6 +126,7 @@ export function createWindFox() {
         rotorStrobe.setSolidBlades(mainRotor);
       }
 
+      applyViewVisibility();
       state.modelLoaded = true;
     },
     undefined,
@@ -135,6 +137,245 @@ export function createWindFox() {
 
   const forwardVec = new THREE.Vector3();
   const rightVec = new THREE.Vector3();
+
+  // Procedural 1980s Airwolf Bell 222A cockpit interior (hidden in external view)
+  function createCockpitInterior() {
+    const cockpit = new THREE.Group();
+    // Pilot eye position inside hullPivot (matches glTF cockpit center 0, 1.62, 4.15)
+    cockpit.position.set(0, 0.42, -4.15);
+    cockpit.visible = false;
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x15191f,
+      roughness: 0.85,
+      metalness: 0.25,
+    });
+    const glareMat = new THREE.MeshStandardMaterial({
+      color: 0x101317,
+      roughness: 0.92,
+      metalness: 0.1,
+    });
+    const noseMat = new THREE.MeshStandardMaterial({
+      color: 0x14171c,
+      roughness: 0.25,
+      metalness: 0.65,
+    });
+
+    // Procedural 512x256 1980s dual-CRT avionics console texture
+    const dashCanvas = document.createElement('canvas');
+    dashCanvas.width = 512;
+    dashCanvas.height = 256;
+    const ctx = dashCanvas.getContext('2d');
+    ctx.fillStyle = '#090c10';
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Panel framing & bezels
+    ctx.strokeStyle = '#1f2b33';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, 500, 244);
+
+    // Left & right phosphor-green vector CRT displays
+    function drawCrtScreen(x, y, w, h, title, drawContents) {
+      ctx.fillStyle = '#04120b';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = '#2d8a55';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x, y, w, h);
+
+      ctx.fillStyle = '#4dff91';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(title, x + 10, y + 18);
+      drawContents(x, y, w, h);
+    }
+
+    drawCrtScreen(18, 22, 162, 180, 'TACAN // HORIZON', (x, y, w, h) => {
+      const cx = x + w / 2;
+      const cy = y + h / 2 + 8;
+      ctx.strokeStyle = 'rgba(77, 255, 145, 0.35)';
+      ctx.lineWidth = 1.5;
+      for (let r = 22; r <= 66; r += 22) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#4dff91';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x + 18, cy);
+      ctx.lineTo(x + w - 18, cy);
+      ctx.moveTo(cx, y + 32);
+      ctx.lineTo(cx, y + h - 16);
+      ctx.stroke();
+      // Simulated canyon waveform
+      ctx.strokeStyle = '#ffb84d';
+      ctx.beginPath();
+      ctx.moveTo(x + 16, y + h - 26);
+      ctx.lineTo(x + 48, y + h - 54);
+      ctx.lineTo(cx, y + h - 38);
+      ctx.lineTo(x + w - 42, y + h - 62);
+      ctx.lineTo(x + w - 16, y + h - 28);
+      ctx.stroke();
+    });
+
+    drawCrtScreen(332, 22, 162, 180, 'TURBO // SYS MON', (x, y, w, h) => {
+      const labels = ['N1', 'N2', 'EGT', 'RPM', 'J1', 'J2'];
+      const vals = [0.76, 0.78, 0.58, 0.88, 0.45, 0.46];
+      for (let i = 0; i < labels.length; i++) {
+        const bx = x + 14 + i * 23;
+        const barH = 92;
+        const fillH = Math.round(barH * vals[i]);
+        ctx.fillStyle = 'rgba(77, 255, 145, 0.14)';
+        ctx.fillRect(bx, y + 38, 14, barH);
+        ctx.fillStyle = i >= 4 ? '#ffb84d' : '#4dff91';
+        ctx.fillRect(bx, y + 38 + (barH - fillH), 14, fillH);
+        ctx.fillStyle = '#8efcc0';
+        ctx.font = '10px monospace';
+        ctx.fillText(labels[i], bx + 1, y + 146);
+      }
+      ctx.fillStyle = '#4dff91';
+      ctx.font = '10px monospace';
+      ctx.fillText('MACH-1 READY', x + 14, y + 168);
+    });
+
+    // Center analog/LED gauge cluster & annunciators
+    const gaugeCenters = [
+      [226, 74, 'AI'],
+      [286, 74, 'HSI'],
+      [226, 146, 'TORQ'],
+      [286, 146, 'VSI'],
+    ];
+    for (const [gx, gy, label] of gaugeCenters) {
+      ctx.fillStyle = '#070b0f';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#3c4d59';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#4dff91';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(gx, gy);
+      ctx.lineTo(gx + 13, gy - 11);
+      ctx.stroke();
+      ctx.fillStyle = '#a8ffd0';
+      ctx.font = '9px monospace';
+      ctx.fillText(label, gx - 11, gy + 16);
+    }
+
+    // Bottom annunciator LED strip
+    const leds = [
+      ['MASTER', '#ffb84d'],
+      ['ROTOR', '#4dff91'],
+      ['HYD OK', '#4dff91'],
+      ['GEN 1/2', '#4dff91'],
+      ['ADF', '#4dff91'],
+      ['TURBO', '#ff6b57'],
+    ];
+    leds.forEach(([txt, col], idx) => {
+      const lx = 26 + idx * 78;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillRect(lx, 214, 68, 22);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(lx, 214, 68, 22);
+      ctx.fillStyle = col;
+      ctx.font = 'bold 10px monospace';
+      ctx.fillText(txt, lx + 8, 229);
+    });
+
+    const dashTex = new THREE.CanvasTexture(dashCanvas);
+    dashTex.colorSpace = THREE.SRGBColorSpace;
+    const dashMat = new THREE.MeshStandardMaterial({
+      map: dashTex,
+      emissiveMap: dashTex,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.95,
+      roughness: 0.35,
+      metalness: 0.15,
+    });
+
+    // Slender left & right A-pillars framing the wrap-around windshield
+    const pillarGeo = new THREE.BoxGeometry(0.055, 0.86, 0.065);
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(pillarGeo, frameMat);
+      pillar.position.set(side * 0.64, 0.11, -0.72);
+      pillar.rotation.z = side * 0.12;
+      pillar.rotation.x = 0.22;
+      cockpit.add(pillar);
+
+      // Side sill rails visible during cockpit free-look
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 1.15), frameMat);
+      sill.position.set(side * 0.76, -0.25, -0.35);
+      cockpit.add(sill);
+    }
+
+    // Slim upper eyebrow header framing the top canopy rim cleanly
+    const eyebrow = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.04, 0.1), frameMat);
+    eyebrow.position.set(0, 0.44, -0.72);
+    cockpit.add(eyebrow);
+
+    // Sculpted glare shield framing the lower dash cleanly above the bottom HUD bar
+    const glareShield = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.035, 0.22), glareMat);
+    glareShield.position.set(0, -0.21, -0.85);
+    glareShield.rotation.x = 0.1;
+    cockpit.add(glareShield);
+
+    // Backlit 1980s CRT avionics panel angled toward the pilot (fully visible above HUD bar)
+    const dashPanel = new THREE.Mesh(new THREE.PlaneGeometry(1.22, 0.175), dashMat);
+    dashPanel.position.set(0, -0.295, -0.77);
+    dashPanel.rotation.x = -0.26;
+    cockpit.add(dashPanel);
+
+    // Low center console pedestal shroud
+    const pedestal = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.2, 0.36), glareMat);
+    pedestal.position.set(0, -0.45, -0.68);
+    cockpit.add(pedestal);
+
+    // Tapered gloss-black Bell 222A nose cowling visible over the glare shield
+    const noseCowling = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.14, 1.0), noseMat);
+    noseCowling.position.set(0, -0.34, -1.44);
+    noseCowling.rotation.x = 0.22;
+    cockpit.add(noseCowling);
+
+    return cockpit;
+  }
+
+  const cockpitGroup = createCockpitInterior();
+  hullPivot.add(cockpitGroup);
+
+  let loadedModel = null;
+  let viewMode = 'external';
+
+  function applyViewVisibility() {
+    const isCockpit = viewMode === 'cockpit';
+    cockpitGroup.visible = isCockpit;
+    if (loadedModel) {
+      loadedModel.visible = !isCockpit;
+    }
+    for (const flame of afterburners) {
+      flame.visible = !isCockpit;
+    }
+  }
+
+  function setViewMode(mode) {
+    viewMode = mode === 'cockpit' ? 'cockpit' : 'external';
+    applyViewVisibility();
+  }
+
+  const freeLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const freeLookQuat = new THREE.Quaternion();
+
+  function getCockpitCameraTransform(outPos, outQuat, lookYaw = 0, lookPitch = 0) {
+    group.updateMatrixWorld(true);
+    cockpitGroup.getWorldPosition(outPos);
+    hullPivot.getWorldQuaternion(outQuat);
+    if (lookYaw !== 0 || lookPitch !== 0) {
+      freeLookEuler.set(lookPitch, lookYaw, 0, 'YXZ');
+      freeLookQuat.setFromEuler(freeLookEuler);
+      outQuat.multiply(freeLookQuat);
+    }
+  }
 
   function moveTowards(current, target, maxDelta) {
     if (Math.abs(target - current) <= maxDelta) return target;
@@ -344,6 +585,8 @@ export function createWindFox() {
     group,
     state,
     rotorStrobe,
+    setViewMode,
+    getCockpitCameraTransform,
     update,
   };
 }
