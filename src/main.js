@@ -8,10 +8,6 @@ const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
-const audioBtnEl = document.getElementById('hud-audio-btn');
-const audioStateEl = document.getElementById('hud-audio-state');
-const viewBtnEl = document.getElementById('hud-view-btn');
-const viewStateEl = document.getElementById('hud-view-state');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const cockpitAudio = new WindFoxAudio();
@@ -26,12 +22,6 @@ for (let i = 0; i < BOOST_BAR_COUNT; i++) {
 }
 
 // Segmented 1980s VFD/LED displays
-new SegmentDisplay(document.getElementById('hud-brand-title'), {
-  mode: '14seg',
-  length: 17,
-  initialText: 'WINDFOX // MACH-1',
-});
-
 const altDisplay = new SegmentDisplay(document.getElementById('hud-alt'), {
   mode: '7seg',
   length: 4,
@@ -207,11 +197,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('pointerdown', (event) => {
-  if (
-    (audioBtnEl && audioBtnEl.contains(event.target)) ||
-    (viewBtnEl && viewBtnEl.contains(event.target)) ||
-    (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target))
-  ) {
+  if (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target)) {
     return;
   }
   cockpitAudio.unlock();
@@ -221,24 +207,6 @@ if (controlsCloseBtnEl) {
   controlsCloseBtnEl.addEventListener('click', (event) => {
     event.stopPropagation();
     setControlsVisible(false);
-  });
-}
-
-if (viewBtnEl) {
-  viewBtnEl.addEventListener('click', (event) => {
-    event.stopPropagation();
-    toggleViewMode();
-  });
-}
-
-if (audioBtnEl) {
-  audioBtnEl.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (cockpitAudio.getStatus() === 'STANDBY') {
-      cockpitAudio.setMuted(false);
-    } else {
-      cockpitAudio.toggleMute();
-    }
   });
 }
 
@@ -499,20 +467,6 @@ function updateHUD() {
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
   hudBoostEl.classList.toggle('boost-refuel', refueling);
-
-  if (viewStateEl && viewBtnEl) {
-    const isCockpit = viewMode === 'cockpit';
-    viewStateEl.textContent = isCockpit ? 'COCKPIT' : 'EXT';
-    viewBtnEl.classList.toggle('view-cockpit', isCockpit);
-  }
-
-  if (audioStateEl && audioBtnEl) {
-    const audioStatus = cockpitAudio.getStatus();
-    audioStateEl.textContent = audioStatus;
-    audioBtnEl.classList.toggle('audio-on', audioStatus === 'ON');
-    audioBtnEl.classList.toggle('audio-muted', audioStatus === 'MUTE');
-    audioBtnEl.classList.toggle('audio-ext-off', audioStatus === 'EXT OFF');
-  }
 }
 
 function animate(now) {

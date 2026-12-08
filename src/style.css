@@ -43,7 +43,7 @@ body {
 
 .hud-top {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
@@ -56,63 +56,6 @@ body {
   padding: 10px 14px;
   backdrop-filter: blur(4px);
   box-shadow: inset 0 0 18px rgba(77, 255, 145, 0.08);
-}
-
-.hud-brand-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  margin-top: 6px;
-}
-
-.hud-meta-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.hud-subtitle {
-  margin-top: 0;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  color: rgba(77, 255, 145, 0.72);
-}
-
-.hud-meta-btn {
-  pointer-events: auto;
-  cursor: pointer;
-  font: inherit;
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  padding: 2px 7px;
-  border-radius: 3px;
-  background: rgba(77, 255, 145, 0.08);
-  border: 1px solid var(--hud-green-dim);
-  color: inherit;
-  transition: background 120ms, border-color 120ms, color 120ms, opacity 120ms;
-}
-
-.hud-meta-btn:hover {
-  background: rgba(77, 255, 145, 0.18);
-  border-color: var(--hud-green);
-}
-
-.hud-meta-btn.view-cockpit,
-.hud-audio-btn.audio-on {
-  border-color: var(--hud-green);
-  background: rgba(77, 255, 145, 0.16);
-  box-shadow: 0 0 8px rgba(77, 255, 145, 0.25);
-}
-
-.hud-audio-btn.audio-ext-off {
-  opacity: 0.65;
-}
-
-.hud-audio-btn.audio-muted {
-  color: #ff6b57;
-  border-color: rgba(255, 107, 87, 0.55);
-  background: rgba(255, 107, 87, 0.1);
 }
 
 .hud-telemetry {
@@ -243,10 +186,6 @@ body {
   box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.85);
 }
 
-.seg-bay-brand {
-  padding: 4px 8px;
-}
-
 .seg-display {
   display: inline-flex;
   align-items: center;
@@ -260,16 +199,8 @@ body {
   overflow: visible;
 }
 
-.seg-bay-brand .seg-cell {
-  height: 15px;
-}
-
 .seg-14seg .seg-cell {
   height: 20px;
-}
-
-.seg-bay-brand.seg-14seg .seg-cell {
-  height: 15px;
 }
 
 .seg-unit .seg-cell {
@@ -418,7 +349,6 @@ body {
   border-color: rgba(255, 184, 77, 0.24);
 }
 
-.hud.turbo-active .hud-subtitle,
 .hud.turbo-active .telem-label {
   color: rgba(255, 184, 77, 0.8);
 }
@@ -443,17 +373,6 @@ body {
   border-color: var(--hud-amber-dim);
   background: rgba(255, 184, 77, 0.14);
   color: #ffe3ad;
-}
-
-.hud.turbo-active .hud-meta-btn:not(.audio-muted) {
-  border-color: var(--hud-amber-dim);
-  background: rgba(255, 184, 77, 0.14);
-}
-
-.hud.turbo-active .hud-meta-btn.view-cockpit,
-.hud.turbo-active .hud-audio-btn.audio-on {
-  border-color: var(--hud-amber);
-  box-shadow: 0 0 8px rgba(255, 184, 77, 0.3);
 }
 
 .hud.turbo-active .hud-controls-close {
