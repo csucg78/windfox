@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createDesertWorld } from './terrain.js';
+import { createDesertWorld, SUN_DIRECTION } from './terrain.js';
 import { createWindFox } from './helicopter.js';
 import { SegmentDisplay } from './SegmentDisplay.js';
 import { WindFoxAudio } from './WindFoxAudio.js';
@@ -165,27 +165,38 @@ function applySunsetEnvironment() {
   const envDome = new THREE.Mesh(skyGeo, skyMat);
   envScene.add(envDome);
 
+  // Directional HDR sunset hotspot on the PMREM sphere for Bell 222A hull highlights
+  const sunSpotGeo = new THREE.SphereGeometry(2.6, 16, 12);
+  const sunSpotMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(4.5, 2.3, 0.95),
+  });
+  const sunSpot = new THREE.Mesh(sunSpotGeo, sunSpotMat);
+  sunSpot.position.copy(SUN_DIRECTION).multiplyScalar(18);
+  envScene.add(sunSpot);
+
   const envRT = pmrem.fromScene(envScene, 0.04);
   scene.environment = envRT.texture;
 
   skyGeo.dispose();
   skyMat.dispose();
   skyTex.dispose();
+  sunSpotGeo.dispose();
+  sunSpotMat.dispose();
   pmrem.dispose();
 }
 
 applySunsetEnvironment();
 
 // 1980s desert sunset lighting
-const hemiLight = new THREE.HemisphereLight(0xffb580, 0x3b1d2e, 0.95);
+const hemiLight = new THREE.HemisphereLight(0xffb884, 0x3a1c2d, 0.95);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xffcf8b, 2.4);
-sunLight.position.set(140, 130, -320);
+const sunLight = new THREE.DirectionalLight(0xffd292, 2.65);
+sunLight.position.copy(SUN_DIRECTION).multiplyScalar(420);
 scene.add(sunLight);
 
-const rimLight = new THREE.DirectionalLight(0x6eb6ff, 0.85);
-rimLight.position.set(-120, 90, 200);
+const rimLight = new THREE.DirectionalLight(0x76b0ff, 0.88);
+rimLight.position.set(-SUN_DIRECTION.x * 260, 110, -SUN_DIRECTION.z * 260);
 scene.add(rimLight);
 
 // World, player aircraft, and Level 1 mission ("Jensen's Mistake")
@@ -924,7 +935,7 @@ function animate(now) {
     }
     if (needsStaticRender) {
       needsStaticRender = false;
-      desert.update(windfox.state.position);
+      desert.update(windfox.state.position, 0);
       camera.lookAt(chaseTarget);
       updateHUD();
       renderer.render(scene, camera);
@@ -976,7 +987,7 @@ function animate(now) {
   }
 
   mission.update(dt, windfox.state, camera, windfox.applyDamage, windfox.getWeaponMuzzles);
-  desert.update(windfox.state.position);
+  desert.update(windfox.state.position, dt);
   const emerged = Boolean(windfox.state.hasExitedLair);
   tacticalRadar.update(
     dt,

@@ -114,27 +114,211 @@ export function sampleDesertHeight(x, z) {
   );
 }
 
-function createSkyTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 32;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
+export const SUN_DIRECTION = new THREE.Vector3(240, 175, -1250).normalize();
 
-  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  grad.addColorStop(0.0, '#120c29');
-  grad.addColorStop(0.28, '#2d154a');
-  grad.addColorStop(0.46, '#7a2554');
-  grad.addColorStop(0.56, '#d95343');
-  grad.addColorStop(0.64, '#ff9c47');
-  grad.addColorStop(0.72, '#ffd07a');
-  grad.addColorStop(1.0, '#3a1d19');
+function createSunsetSkyMaterial(fogColor) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: SUN_DIRECTION.clone() },
+      uTime: { value: 0 },
+      uFogColor: { value: new THREE.Color(fogColor) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform float uTime;
+      uniform vec3 uFogColor;
+      varying vec3 vDir;
 
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+      float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+      }
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
+      float hash13(vec3 p3) {
+        p3 = fract(p3 * 0.1031);
+        p3 += dot(p3, p3.zyx + 31.32);
+        return fract((p3.x + p3.y) * p3.z);
+      }
+
+      float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash12(i);
+        float b = hash12(i + vec2(1.0, 0.0));
+        float c = hash12(i + vec2(0.0, 1.0));
+        float d = hash12(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      float fbm4(vec2 p) {
+        float val = 0.0;
+        float amp = 0.52;
+        mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          val += amp * valueNoise(p);
+          p = rot * p * 2.07 + vec2(17.3, 9.2);
+          amp *= 0.5;
+        }
+        return val;
+      }
+
+      void main() {
+        vec3 dir = normalize(vDir);
+        vec3 sunDir = normalize(uSunDir);
+        float y = dir.y;
+        float sunCos = max(dot(dir, sunDir), 0.0);
+        float sunAngle = acos(clamp(dot(dir, sunDir), -1.0, 1.0));
+
+        // Azimuth alignment relative to the setting sun on the horizon
+        vec2 dirXZ = length(dir.xz) > 0.0001 ? normalize(dir.xz) : vec2(0.0, -1.0);
+        vec2 sunXZ = normalize(sunDir.xz);
+        float sunHoriz = max(dot(dirXZ, sunXZ), 0.0);
+        float sunHorizBroad = pow(0.5 + 0.5 * dot(dirXZ, sunXZ), 1.8);
+
+        // 1. Rayleigh & directional sunset sky dome (linear HDR)
+        vec3 zenithCol = vec3(0.008, 0.010, 0.048);
+        vec3 upperDuskCol = vec3(0.042, 0.020, 0.110);
+        vec3 midRoseCol = vec3(0.24, 0.055, 0.16);
+        vec3 horizonAnti = vec3(0.42, 0.12, 0.14);
+        vec3 horizonSun = vec3(1.18, 0.42, 0.14);
+        vec3 groundCol = vec3(0.14, 0.05, 0.04);
+
+        float skyPos = clamp(y, 0.0, 1.0);
+        vec3 dome = mix(horizonAnti, midRoseCol, smoothstep(0.0, 0.16, skyPos));
+        dome = mix(dome, upperDuskCol, smoothstep(0.14, 0.42, skyPos));
+        dome = mix(dome, zenithCol, smoothstep(0.38, 0.86, skyPos));
+
+        // Sunset glow hugging the western/northern sun azimuth near horizon
+        float lowBand = exp(-max(y, 0.0) * 5.2);
+        dome += mix(vec3(0.0), horizonSun * 0.72, lowBand * pow(sunHoriz, 2.2));
+        dome += vec3(0.58, 0.16, 0.10) * lowBand * sunHorizBroad * 0.35;
+
+        // Warm desert floor bounce below y = 0
+        dome = mix(groundCol, dome, smoothstep(-0.08, 0.025, y));
+
+        // 2. Volumetric Sun Disc + Limb Darkening + Corona + Anamorphic Streak
+        vec3 sunRight = normalize(cross(vec3(0.0, 1.0, 0.0), sunDir));
+        vec3 sunUp = cross(sunDir, sunRight);
+        float sx = dot(dir, sunRight);
+        float sy = dot(dir, sunUp);
+
+        float sunRadius = 0.036;
+        float discMask = 1.0 - smoothstep(sunRadius * 0.94, sunRadius * 1.06, sunAngle);
+        float rNorm = clamp(sunAngle / sunRadius, 0.0, 1.0);
+        float mu = sqrt(max(0.0, 1.0 - rNorm * rNorm));
+        float limb = pow(mu, 0.42);
+        vec3 sunCoreCol = vec3(11.0, 8.8, 4.8);
+        vec3 sunLimbCol = vec3(3.8, 1.35, 0.32);
+        float lowerRim = smoothstep(0.02, -0.028, sy);
+        vec3 sunDiscCol = mix(sunLimbCol, sunCoreCol, limb);
+        sunDiscCol = mix(sunDiscCol, vec3(3.2, 0.82, 0.18), lowerRim * 0.35);
+
+        // Multi-layer corona & Mie scatter
+        float innerCorona = pow(sunCos, 160.0);
+        float midAureole = pow(sunCos, 24.0);
+        float wideMie = pow(sunCos, 5.0);
+        float rayAng = atan(sy, sx);
+        float crepuscular = 0.86 + 0.14 * sin(rayAng * 9.0 + uTime * 0.15) * cos(rayAng * 5.0 - 0.8);
+
+        vec3 sunGlow =
+          vec3(2.8, 1.55, 0.55) * innerCorona +
+          vec3(1.15, 0.48, 0.16) * midAureole * crepuscular +
+          vec3(0.42, 0.16, 0.07) * wideMie;
+
+        // Subtle 1980s Panavision anamorphic horizontal sunset streak
+        float streakY = exp(-abs(sy) * 145.0);
+        float streakX = exp(-abs(sx) * 7.5);
+        sunGlow += vec3(0.85, 0.34, 0.11) * streakY * streakX * step(0.0, dot(dir, sunDir));
+
+        // 3. 2-Layer Drifting Backlit Desert Clouds
+        float cloudAlpha = 0.0;
+        vec3 cloudColor = vec3(0.0);
+        if (y > 0.008) {
+          // High wispy desert cirrus streaks
+          vec2 cirrusUv = (dir.xz / (y + 0.18)) * 0.55;
+          vec2 cirrusDrift = cirrusUv + vec2(uTime * 0.0075, uTime * 0.003);
+          float warp = fbm4(cirrusDrift * 1.4);
+          float cirrusNoise = fbm4(vec2(cirrusDrift.x * 1.15 + warp * 0.65, cirrusDrift.y * 2.4 - warp * 0.35));
+          float cirrusDens = smoothstep(0.50, 0.80, cirrusNoise) * 0.58;
+
+          // Mid-altitude desert altocumulus bands
+          vec2 altoUv = (dir.xz / (y + 0.13)) * 0.36;
+          vec2 altoDrift = altoUv + vec2(uTime * 0.005, uTime * 0.002);
+          float altoNoise = fbm4(altoDrift * vec2(1.0, 1.45));
+          float altoDens = smoothstep(0.54, 0.78, altoNoise) * 0.72;
+
+          // Sun-offset self-shadowing sample for backlit rims
+          vec2 sunStep = sunXZ * 0.055;
+          float altoSunNoise = fbm4((altoDrift + sunStep) * vec2(1.0, 1.45));
+          float sunExposure = clamp(1.0 - (altoSunNoise - altoNoise) * 2.6, 0.12, 1.0);
+
+          float horizonFade = smoothstep(0.008, 0.14, y);
+          float totalDens = clamp(cirrusDens * 0.65 + altoDens, 0.0, 1.0) * horizonFade;
+
+          float silverLining = pow(sunCos, 6.0) * (1.0 - totalDens * 0.55);
+          vec3 cloudShadow = mix(vec3(0.10, 0.05, 0.13), vec3(0.24, 0.09, 0.16), horizonFade);
+          vec3 cloudLit = mix(vec3(0.86, 0.36, 0.22), vec3(1.55, 0.78, 0.32), pow(sunCos, 2.5));
+          cloudColor = mix(cloudShadow, cloudLit, sunExposure * (0.45 + 0.55 * horizonFade));
+          cloudColor += vec3(2.4, 1.25, 0.48) * silverLining * 0.75;
+          cloudAlpha = totalDens * 0.82;
+        }
+
+        // Compose sky + outer corona + clouds + blazing solar disc
+        vec3 col = dome + sunGlow * (1.0 - cloudAlpha * 0.55);
+        col = mix(col, cloudColor, cloudAlpha);
+
+        // Solar disc punches crisply through light cirrus
+        float sunTransmit = 1.0 - cloudAlpha * 0.68;
+        col = mix(col, sunDiscCol, discMask * sunTransmit);
+
+        // 4. High-Altitude Twilight Stars (only in clear upper dusk sky)
+        if (y > 0.18) {
+          vec3 starGrid = dir * 190.0;
+          vec3 cell = floor(starGrid);
+          vec3 local = fract(starGrid) - 0.5;
+          float rnd = hash13(cell);
+          if (rnd > 0.991) {
+            vec3 jitter = vec3(
+              hash13(cell + 11.3),
+              hash13(cell + 27.9),
+              hash13(cell + 43.1)
+            ) - 0.5;
+            float dist = length(local - jitter * 0.45);
+            float starShape = smoothstep(0.16, 0.03, dist);
+            float twinkle = 0.72 + 0.28 * sin(uTime * 2.4 + rnd * 120.0);
+            float zenithMask = smoothstep(0.18, 0.62, y);
+            float skyClearMask = (1.0 - cloudAlpha) * (1.0 - pow(sunCos, 1.5));
+            vec3 starCol = mix(vec3(0.85, 0.92, 1.15), vec3(1.15, 0.96, 0.80), fract(rnd * 73.1));
+            col += starCol * starShape * twinkle * zenithMask * skyClearMask * 0.95;
+          }
+        }
+
+        // 5. Seamless Horizon Desert Dust Haze matching scene.fog
+        float fogBand = exp(-abs(y) * 14.5);
+        vec3 horizonFogCol = uFogColor + vec3(0.32, 0.14, 0.04) * pow(sunCos, 3.0);
+        col = mix(col, horizonFogCol, fogBand * 0.76);
+
+        // Micro interleaved dither to prevent 8-bit gradient banding
+        float dither = (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
+        gl_FragColor = vec4(max(col, 0.0) + dither, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    toneMapped: true,
+  });
 }
 
 const LAIR_SCALE = 1.35;
@@ -283,31 +467,19 @@ function createAirwolfLair(scene) {
  * sunset sky dome, sun disc, fog, and Lair helipad.
  */
 export function createDesertWorld(scene) {
-  scene.fog = new THREE.FogExp2(0x8c3e3c, 0.00145);
+  const fogHex = 0x9a463d;
+  scene.fog = new THREE.FogExp2(fogHex, 0.00132);
 
-  // Horizon-locked sky & sun group
+  // Horizon-locked procedural sunset sky dome & volumetric sun
   const skyGroup = new THREE.Group();
   scene.add(skyGroup);
 
-  const skyGeo = new THREE.SphereGeometry(1600, 32, 24);
-  const skyMat = new THREE.MeshBasicMaterial({
-    map: createSkyTexture(),
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-  });
+  const skyGeo = new THREE.SphereGeometry(1600, 48, 32);
+  const skyMat = createSunsetSkyMaterial(fogHex);
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.frustumCulled = false;
+  skyDome.renderOrder = -10;
   skyGroup.add(skyDome);
-
-  const sunGeo = new THREE.CircleGeometry(96, 48);
-  const sunMat = new THREE.MeshBasicMaterial({
-    color: 0xffbe5c,
-    fog: false,
-  });
-  const sunDisc = new THREE.Mesh(sunGeo, sunMat);
-  sunDisc.position.set(220, 190, -1250);
-  sunDisc.lookAt(0, 50, 0);
-  skyGroup.add(sunDisc);
 
   // Shared terrain material
   const terrainMat = new THREE.MeshStandardMaterial({
@@ -464,7 +636,8 @@ export function createDesertWorld(scene) {
     getGroundHeight(x, z) {
       return sampleDesertHeight(x, z);
     },
-    update(playerPos) {
+    update(playerPos, dt = 0) {
+      skyMat.uniforms.uTime.value += dt;
       skyGroup.position.set(playerPos.x, 0, playerPos.z);
       updateChunks(playerPos.x, playerPos.z, false);
     },
