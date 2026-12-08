@@ -11,6 +11,19 @@
 
     <div id="hud" class="hud">
       <div class="hud-top">
+        <div class="hud-left">
+          <div class="hud-panel hud-compass">
+            <canvas id="hud-compass-canvas" aria-label="Heading compass tape"></canvas>
+          </div>
+          <div class="hud-panel hud-radar">
+            <div class="radar-header">
+              <span class="telem-label">TAC RADAR</span>
+              <span class="telem-label">900M</span>
+            </div>
+            <canvas id="hud-radar-canvas" aria-label="Tactical radar scope"></canvas>
+          </div>
+        </div>
+
         <div class="hud-right">
           <div class="hud-panel hud-telemetry">
             <div class="telem-item">

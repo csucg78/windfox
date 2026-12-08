@@ -48,6 +48,7 @@ npm run preview
 - `index.html` — Viewport canvas and retro 1980s phosphor-green/amber CRT tactical HUD
 - `src/style.css` — Full-bleed dark styling, HUD overlay layout, recessed segmented bays, and Turbo/Weapons states
 - `src/SegmentDisplay.js` — Procedural beveled SVG 7-segment (numeric) & 14-segment (alphanumeric) LED/VFD display renderer
+- `src/TacticalRadar.js` — HiDPI 1980s CRT scrolling heading compass tape & heading-up tactical radar scope
 - `src/terrain.js` — Infinite chunk-streamed Monument Valley canyon heightfield, horizon-locked sunset sky dome, fog, and Lair helipad
 - `src/RotorStrobeSystem.js` — Self-contained 1980s 35mm 24 fps / 180° shutter rotor GLSL shader & stroboscopic drift controller
 - `src/mission.js` — Level 1 (**"Jensen's Mistake"**) convoy interception: 6 army trucks carrying glowing contraband GPU crates, ballistics, homing missiles, explosions, and target lock projection

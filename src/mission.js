@@ -909,12 +909,22 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     initTrucks();
   }
 
+  function getRadarContacts() {
+    return trucks.map((truck) => ({
+      x: truck.position.x,
+      z: truck.position.z,
+      destroyed: truck.destroyed,
+      isLocked: truck === currentLockedTruck,
+    }));
+  }
+
   return {
     state,
     fireCannon,
     fireMissile,
     getLockedTruck,
     getHudState,
+    getRadarContacts,
     update,
     reset,
   };

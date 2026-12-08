@@ -43,7 +43,7 @@ body {
 
 .hud-top {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
@@ -56,6 +56,35 @@ body {
   padding: 10px 14px;
   backdrop-filter: blur(4px);
   box-shadow: inset 0 0 18px rgba(77, 255, 145, 0.08);
+}
+
+.hud-left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hud-compass {
+  padding: 5px 7px;
+}
+
+.hud-radar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+}
+
+.radar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.hud-compass canvas,
+.hud-radar canvas {
+  display: block;
 }
 
 .hud-telemetry {
@@ -383,12 +412,14 @@ body {
 
 .hud-toast {
   position: fixed;
-  top: 18px;
-  left: 22px;
-  max-width: 430px;
-  padding: 6px 12px;
+  top: 100px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 440px;
+  padding: 6px 14px;
   font-size: 10px;
   letter-spacing: 0.12em;
+  text-align: center;
   color: #ffe09e;
   border-color: rgba(255, 184, 77, 0.6);
   transition: opacity 220ms ease;

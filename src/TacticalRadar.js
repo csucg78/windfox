@@ -1,0 +1,377 @@
+/**
+ * 1980s Airwolf CRT Tactical Heading Compass Tape & Heading-Up Circular Radar.
+ * Pure Canvas 2D with HiDPI scaling and zero external assets.
+ */
+
+const COMPASS_WIDTH = 240;
+const COMPASS_HEIGHT = 34;
+const COMPASS_HALF_SPAN_DEG = 75;
+const RADAR_SIZE = 172;
+
+const COMPASS_LABELS = new Map([
+  [0, 'N'],
+  [45, 'NE'],
+  [90, 'E'],
+  [135, 'SE'],
+  [180, 'S'],
+  [225, 'SW'],
+  [270, 'W'],
+  [315, 'NW'],
+]);
+
+function normalizeDeg(deg) {
+  return ((deg % 360) + 360) % 360;
+}
+
+function shortestAngleDiffDeg(targetDeg, originDeg) {
+  let diff = normalizeDeg(targetDeg) - normalizeDeg(originDeg);
+  if (diff > 180) diff -= 360;
+  if (diff < -180) diff += 360;
+  return diff;
+}
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+export class TacticalRadar {
+  constructor(compassCanvas, radarCanvas, options = {}) {
+    this.compassCanvas = compassCanvas;
+    this.radarCanvas = radarCanvas;
+    this.rangeMeters = options.rangeMeters ?? 900;
+    this.sweepAngle = 0;
+    this.dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+
+    this.compassCtx = this._setupCanvas(this.compassCanvas, COMPASS_WIDTH, COMPASS_HEIGHT);
+    this.radarCtx = this._setupCanvas(this.radarCanvas, RADAR_SIZE, RADAR_SIZE);
+  }
+
+  _setupCanvas(canvas, cssWidth, cssHeight) {
+    if (!canvas) return null;
+    canvas.width = Math.round(cssWidth * this.dpr);
+    canvas.height = Math.round(cssHeight * this.dpr);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    }
+    return ctx;
+  }
+
+  update(dt, heliState, contacts = [], helipadPos = { x: 0, z: 0 }) {
+    if (!heliState) return;
+    const clampedDt = clamp(dt || 0, 0, 0.05);
+    this.sweepAngle = (this.sweepAngle + 1.85 * clampedDt) % (Math.PI * 2);
+
+    const isTurbo = Boolean(heliState.turbo);
+    const primary = isTurbo ? '#ffb84d' : '#4dff91';
+    const primaryDim = isTurbo ? 'rgba(255, 184, 77, 0.32)' : 'rgba(77, 255, 145, 0.28)';
+    const primaryGlow = isTurbo ? 'rgba(255, 184, 77, 0.14)' : 'rgba(77, 255, 145, 0.12)';
+    const headingDeg = normalizeDeg((-heliState.yaw * 180) / Math.PI);
+
+    if (this.compassCtx) {
+      this._drawCompass(
+        this.compassCtx,
+        heliState,
+        headingDeg,
+        contacts,
+        helipadPos,
+        primary,
+        primaryDim
+      );
+    }
+
+    if (this.radarCtx) {
+      this._drawRadar(
+        this.radarCtx,
+        heliState,
+        contacts,
+        helipadPos,
+        primary,
+        primaryDim,
+        primaryGlow
+      );
+    }
+  }
+
+  _drawCompass(ctx, heliState, headingDeg, contacts, helipadPos, primary, primaryDim) {
+    const w = COMPASS_WIDTH;
+    const h = COMPASS_HEIGHT;
+    const cx = w * 0.5;
+    const pxPerDeg = (w * 0.5) / COMPASS_HALF_SPAN_DEG;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(2, 8, 5, 0.85)';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = primaryDim;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+
+    // Baseline
+    ctx.beginPath();
+    ctx.moveTo(0, h - 1);
+    ctx.lineTo(w, h - 1);
+    ctx.stroke();
+
+    // Degree ticks across +-75 deg around current heading
+    const startTick = Math.floor((headingDeg - COMPASS_HALF_SPAN_DEG) / 5) * 5;
+    const endTick = Math.ceil((headingDeg + COMPASS_HALF_SPAN_DEG) / 5) * 5;
+
+    ctx.font = 'bold 10px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    for (let rawDeg = startTick; rawDeg <= endTick; rawDeg += 5) {
+      const normDeg = normalizeDeg(rawDeg);
+      const diff = rawDeg - headingDeg;
+      const x = cx + diff * pxPerDeg;
+      if (x < -8 || x > w + 8) continue;
+
+      const isMajor = normDeg % 15 === 0;
+      const tickTop = isMajor ? h - 10 : h - 5;
+
+      ctx.strokeStyle = isMajor ? primary : primaryDim;
+      ctx.beginPath();
+      ctx.moveTo(x, tickTop);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+
+      if (isMajor) {
+        const label = COMPASS_LABELS.get(normDeg) ?? String(normDeg).padStart(3, '0');
+        ctx.fillStyle = COMPASS_LABELS.has(normDeg) ? '#ffe09e' : primary;
+        ctx.fillText(label, x, 9);
+      }
+    }
+
+    // Lair Helipad bearing diamond along upper rim
+    if (helipadPos) {
+      const hdx = helipadPos.x - heliState.position.x;
+      const hdz = helipadPos.z - heliState.position.z;
+      if (hdx * hdx + hdz * hdz > 64) {
+        const helipadBearing = normalizeDeg((Math.atan2(hdx, -hdz) * 180) / Math.PI);
+        const rel = clamp(
+          shortestAngleDiffDeg(helipadBearing, headingDeg),
+          -COMPASS_HALF_SPAN_DEG + 4,
+          COMPASS_HALF_SPAN_DEG - 4
+        );
+        const hx = cx + rel * pxPerDeg;
+        ctx.fillStyle = '#4dff91';
+        ctx.beginPath();
+        ctx.moveTo(hx, 2);
+        ctx.lineTo(hx + 3.5, 5.5);
+        ctx.lineTo(hx, 9);
+        ctx.lineTo(hx - 3.5, 5.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Alive convoy truck bearing carets along top edge
+    for (const c of contacts) {
+      if (c.destroyed) continue;
+      const dx = c.x - heliState.position.x;
+      const dz = c.z - heliState.position.z;
+      const bearing = normalizeDeg((Math.atan2(dx, -dz) * 180) / Math.PI);
+      const rel = clamp(
+        shortestAngleDiffDeg(bearing, headingDeg),
+        -COMPASS_HALF_SPAN_DEG + 4,
+        COMPASS_HALF_SPAN_DEG - 4
+      );
+      const tx = cx + rel * pxPerDeg;
+      ctx.fillStyle = c.isLocked ? '#ffb84d' : '#ff6b57';
+      ctx.beginPath();
+      ctx.moveTo(tx, 7);
+      ctx.lineTo(tx - 3.5, 2);
+      ctx.lineTo(tx + 3.5, 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Fixed top-center lubber pointer (downward triangle)
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx, 8);
+    ctx.lineTo(cx - 4.5, 1.5);
+    ctx.lineTo(cx + 4.5, 1.5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Side edge fade mask
+    const fadeLeft = ctx.createLinearGradient(0, 0, 22, 0);
+    fadeLeft.addColorStop(0, 'rgba(2, 8, 5, 0.92)');
+    fadeLeft.addColorStop(1, 'rgba(2, 8, 5, 0)');
+    ctx.fillStyle = fadeLeft;
+    ctx.fillRect(1, 1, 22, h - 2);
+
+    const fadeRight = ctx.createLinearGradient(w - 22, 0, w, 0);
+    fadeRight.addColorStop(0, 'rgba(2, 8, 5, 0)');
+    fadeRight.addColorStop(1, 'rgba(2, 8, 5, 0.92)');
+    ctx.fillStyle = fadeRight;
+    ctx.fillRect(w - 22, 1, 21, h - 2);
+  }
+
+  _drawRadar(ctx, heliState, contacts, helipadPos, primary, primaryDim, primaryGlow) {
+    const size = RADAR_SIZE;
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const radius = size * 0.5 - 14;
+
+    ctx.clearRect(0, 0, size, size);
+
+    // Circular CRT background
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(2, 8, 5, 0.88)';
+    ctx.fill();
+    ctx.clip();
+
+    // Phosphor rotating sweep trail (~36 deg wedge)
+    const sweepStart = this.sweepAngle - Math.PI / 2;
+    const wedgeSpan = (36 * Math.PI) / 180;
+    for (let step = 0; step < 6; step++) {
+      const frac = 1 - step / 6;
+      const a0 = sweepStart - (step + 1) * (wedgeSpan / 6);
+      const a1 = sweepStart - step * (wedgeSpan / 6);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, a0, a1);
+      ctx.closePath();
+      ctx.fillStyle = primaryGlow;
+      ctx.globalAlpha = frac * 0.75;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Bright leading sweep ray
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(sweepStart) * radius, cy + Math.sin(sweepStart) * radius);
+    ctx.stroke();
+
+    // Range rings (300m, 600m) + crosshairs
+    ctx.strokeStyle = primaryDim;
+    ctx.lineWidth = 1;
+    for (const frac of [1 / 3, 2 / 3]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(cx - radius, cy);
+    ctx.lineTo(cx + radius, cy);
+    ctx.moveTo(cx, cy - radius);
+    ctx.lineTo(cx, cy + radius);
+    ctx.stroke();
+
+    const yaw = heliState.yaw;
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+
+    const projectLocal = (wx, wz) => {
+      const dx = wx - heliState.position.x;
+      const dz = wz - heliState.position.z;
+      const localRight = dx * cosY - dz * sinY;
+      const localForward = -dx * sinY - dz * cosY;
+      let nx = localRight / this.rangeMeters;
+      let ny = localForward / this.rangeMeters;
+      const mag = Math.hypot(nx, ny);
+      if (mag > 0.95) {
+        nx = (nx / mag) * 0.95;
+        ny = (ny / mag) * 0.95;
+      }
+      return {
+        px: cx + nx * radius,
+        py: cy - ny * radius,
+      };
+    };
+
+    // Lair Helipad ("H")
+    if (helipadPos) {
+      const { px, py } = projectLocal(helipadPos.x, helipadPos.z);
+      ctx.fillStyle = 'rgba(4, 18, 10, 0.9)';
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 1;
+      ctx.fillRect(px - 5, py - 5, 10, 10);
+      ctx.strokeRect(px - 5, py - 5, 10, 10);
+      ctx.fillStyle = primary;
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('H', px, py + 0.5);
+    }
+
+    // Contacts: destroyed wrecks vs active smuggling trucks
+    for (const c of contacts) {
+      const { px, py } = projectLocal(c.x, c.z);
+      if (c.destroyed) {
+        ctx.strokeStyle = 'rgba(180, 130, 110, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(px - 2.5, py - 2.5);
+        ctx.lineTo(px + 2.5, py + 2.5);
+        ctx.moveTo(px + 2.5, py - 2.5);
+        ctx.lineTo(px - 2.5, py + 2.5);
+        ctx.stroke();
+        continue;
+      }
+
+      ctx.fillStyle = c.isLocked ? '#ffb84d' : '#ff5a47';
+      ctx.beginPath();
+      ctx.arc(px, py, c.isLocked ? 3.5 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (c.isLocked) {
+        ctx.strokeStyle = '#ffb84d';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(px, py, 6.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // Center WindFox heading chevron
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 5.5);
+    ctx.lineTo(cx + 4, cy + 4);
+    ctx.lineTo(cx, cy + 2);
+    ctx.lineTo(cx - 4, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+
+    // Outer perimeter ring
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rotating N / E / S / W markers around perimeter (heading-up aligned)
+    const cardinals = [
+      ['N', 0],
+      ['E', 90],
+      ['S', 180],
+      ['W', 270],
+    ];
+    const headingDeg = (-yaw * 180) / Math.PI;
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (const [label, worldDeg] of cardinals) {
+      const relRad = ((worldDeg - headingDeg) * Math.PI) / 180;
+      const angle = relRad - Math.PI / 2;
+      const lx = cx + Math.cos(angle) * (radius + 8.5);
+      const ly = cy + Math.sin(angle) * (radius + 8.5);
+      ctx.fillStyle = label === 'N' ? '#ffe09e' : primary;
+      ctx.fillText(label, lx, ly);
+    }
+  }
+}

@@ -4,6 +4,7 @@ import { createWindFox } from './helicopter.js';
 import { SegmentDisplay } from './SegmentDisplay.js';
 import { WindFoxAudio } from './WindFoxAudio.js';
 import { createLevel1Mission } from './mission.js';
+import { TacticalRadar } from './TacticalRadar.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
@@ -19,6 +20,10 @@ const hudReplayBtnEl = document.getElementById('hud-replay-btn');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const cockpitAudio = new WindFoxAudio();
+const tacticalRadar = new TacticalRadar(
+  document.getElementById('hud-compass-canvas'),
+  document.getElementById('hud-radar-canvas')
+);
 
 const BOOST_BAR_COUNT = 16;
 const boostBars = [];
@@ -651,6 +656,7 @@ function animate(now) {
   }
 
   mission.update(dt, windfox.state, camera);
+  tacticalRadar.update(dt, windfox.state, mission.getRadarContacts());
 
   // Update camera (First-Person Cockpit vs External Chase/Orbit)
   const { position, yaw, turbo, speed } = windfox.state;
