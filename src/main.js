@@ -5,6 +5,17 @@ import { SegmentDisplay } from './SegmentDisplay.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
+const hudBoostEl = document.getElementById('hud-boost');
+const boostBarsContainer = document.getElementById('hud-boost-bars');
+
+const BOOST_BAR_COUNT = 16;
+const boostBars = [];
+for (let i = 0; i < BOOST_BAR_COUNT; i++) {
+  const bar = document.createElement('span');
+  bar.className = 'boost-bar on';
+  boostBarsContainer.appendChild(bar);
+  boostBars.push(bar);
+}
 
 // Segmented 1980s VFD/LED displays
 new SegmentDisplay(document.getElementById('hud-brand-title'), {
@@ -26,7 +37,7 @@ const spdDisplay = new SegmentDisplay(document.getElementById('hud-spd'), {
 const spdUnitDisplay = new SegmentDisplay(document.getElementById('hud-spd-unit'), {
   mode: '14seg',
   length: 4,
-  initialText: 'KTS ',
+  initialText: 'MPH ',
 });
 const hdgDisplay = new SegmentDisplay(document.getElementById('hud-hdg'), {
   mode: '7seg',
@@ -58,6 +69,16 @@ const cadenceDisplay = new SegmentDisplay(document.getElementById('hud-cadence')
   mode: '14seg',
   length: 5,
   initialText: '24FPS',
+});
+const boostPctDisplay = new SegmentDisplay(document.getElementById('hud-boost-pct'), {
+  mode: '7seg',
+  length: 3,
+  initialText: '100',
+});
+const boostStatusDisplay = new SegmentDisplay(document.getElementById('hud-boost-status'), {
+  mode: '14seg',
+  length: 7,
+  initialText: 'STANDBY',
 });
 
 // Renderer setup
@@ -131,7 +152,6 @@ scene.add(windfox.group);
 
 // Keyboard input state
 const keys = new Set();
-let turboToggleQueued = false;
 let gearToggleQueued = false;
 let weaponsToggleQueued = false;
 let rotorSpoolToggleQueued = false;
@@ -150,7 +170,6 @@ window.addEventListener('keydown', (event) => {
     event.preventDefault();
   }
   if (!event.repeat) {
-    if (event.code === 'KeyF') turboToggleQueued = true;
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
@@ -179,13 +198,12 @@ function readInput() {
   const vertical =
     (keys.has('Space') ? 1 : 0) -
     (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
+  const turboHeld = keys.has('KeyF');
 
-  const toggleTurbo = turboToggleQueued;
   const toggleGear = gearToggleQueued;
   const toggleWeapons = weaponsToggleQueued;
   const toggleRotorSpool = rotorSpoolToggleQueued;
   const toggleFilmCadence = filmCadenceToggleQueued;
-  turboToggleQueued = false;
   gearToggleQueued = false;
   weaponsToggleQueued = false;
   rotorSpoolToggleQueued = false;
@@ -196,7 +214,7 @@ function readInput() {
     yaw,
     strafe,
     vertical,
-    toggleTurbo,
+    turboHeld,
     toggleGear,
     toggleWeapons,
     toggleRotorSpool,
@@ -296,24 +314,28 @@ const lookOffset = new THREE.Vector3();
 let lastTime = performance.now();
 
 function updateHUD() {
-  const { position, yaw, turbo, speed, gearDown, weaponsOut, rotorRpm, discrete24fps } =
-    windfox.state;
+  const {
+    position,
+    yaw,
+    turbo,
+    turboFuel,
+    refueling,
+    speed,
+    gearDown,
+    weaponsOut,
+    rotorRpm,
+    discrete24fps,
+  } = windfox.state;
 
   const altFeet = Math.min(9999, Math.max(0, Math.round(position.y * 12)));
-  const knots = Math.min(999, Math.round(speed * 5.2));
-  const mach = (speed / 130).toFixed(2);
+  const mph = Math.min(999, Math.round(speed * 2.236936));
 
   // Convert Three.js yaw (0 = -Z North) to compass degrees (0..359)
   const headingDeg = (Math.round((((-yaw * 180) / Math.PI) % 360 + 360) % 360)) % 360;
 
   altDisplay.setText(String(altFeet).padStart(4, '0'));
-  if (turbo) {
-    spdDisplay.setText(mach);
-    spdUnitDisplay.setText('MACH');
-  } else {
-    spdDisplay.setText(String(knots).padStart(3, '0'));
-    spdUnitDisplay.setText('KTS ');
-  }
+  spdDisplay.setText(String(mph).padStart(3, '0'));
+  spdUnitDisplay.setText('MPH ');
   hdgDisplay.setText(`${String(headingDeg).padStart(3, '0')}°`);
   modeDisplay.setText(turbo ? 'TURBO ' : 'CRUISE');
   gearDisplay.setText(gearDown ? 'DOWN' : 'UP  ');
@@ -321,8 +343,21 @@ function updateHUD() {
   rpmDisplay.setText(String(Math.round(rotorRpm)).padStart(3, '0'));
   cadenceDisplay.setText(discrete24fps ? '24FPS' : '60+  ');
 
+  const fuelPct = Math.round(turboFuel * 100);
+  const litBars = turboFuel <= 0 ? 0 : Math.max(1, Math.ceil(turboFuel * BOOST_BAR_COUNT));
+  for (let i = 0; i < BOOST_BAR_COUNT; i++) {
+    boostBars[i].classList.toggle('on', i < litBars);
+  }
+  boostPctDisplay.setText(String(fuelPct).padStart(3, '0'));
+  boostStatusDisplay.setText(
+    turbo ? 'BURNING' : refueling ? 'RESTOCK' : turboFuel <= 0 ? 'DEPLETE' : 'STANDBY'
+  );
+
   hudEl.classList.toggle('turbo-active', turbo);
   hudEl.classList.toggle('weapons-armed', weaponsOut);
+  hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
+  hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
+  hudBoostEl.classList.toggle('boost-refuel', refueling);
 }
 
 function animate(now) {

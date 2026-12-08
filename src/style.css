@@ -71,6 +71,95 @@ body {
   align-items: center;
 }
 
+.hud-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.hud-boost {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 11px;
+}
+
+.boost-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+
+.boost-status .seg-cell {
+  height: 12px;
+}
+
+.boost-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.boost-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 8px;
+}
+
+.boost-bar {
+  width: 9px;
+  height: 18px;
+  background: currentColor;
+  opacity: 0.11;
+  transform: skewX(-10deg);
+  border-radius: 1px;
+  transition: opacity 60ms linear;
+}
+
+.boost-bar.on {
+  opacity: 1;
+  filter: drop-shadow(0 0 4px currentColor);
+}
+
+.hud-boost.boost-low {
+  color: #ff6b57;
+  border-color: rgba(255, 107, 87, 0.45);
+}
+
+.hud-boost.boost-low .telem-label {
+  color: rgba(255, 107, 87, 0.85);
+}
+
+.hud-boost.boost-empty {
+  color: #ff4747;
+  border-color: rgba(255, 71, 71, 0.6);
+}
+
+.hud-boost.boost-empty .telem-label {
+  color: rgba(255, 71, 71, 0.9);
+}
+
+.hud-boost.boost-refuel {
+  color: #6effa8;
+  border-color: rgba(110, 255, 168, 0.55);
+}
+
+.hud-boost.boost-refuel .boost-bar.on {
+  animation: refuel-pulse 0.5s ease-in-out infinite alternate;
+}
+
+@keyframes refuel-pulse {
+  from {
+    opacity: 0.75;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .telem-item {
   display: flex;
   flex-direction: column;

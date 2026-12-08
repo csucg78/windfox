@@ -16,50 +16,66 @@
           <div class="hud-subtitle">FIRMWARE REV 1984.08 · DESERT SECTOR</div>
         </div>
 
-        <div class="hud-panel hud-telemetry">
-          <div class="telem-item">
-            <span class="telem-label">ALT</span>
-            <div class="seg-bay">
-              <span id="hud-alt" class="telem-seg"></span>
-              <span class="telem-unit">FT</span>
+        <div class="hud-right">
+          <div class="hud-panel hud-telemetry">
+            <div class="telem-item">
+              <span class="telem-label">ALT</span>
+              <div class="seg-bay">
+                <span id="hud-alt" class="telem-seg"></span>
+                <span class="telem-unit">FT</span>
+              </div>
+            </div>
+            <div class="telem-item">
+              <span class="telem-label">SPD</span>
+              <div class="seg-bay">
+                <span id="hud-spd" class="telem-seg"></span>
+                <span id="hud-spd-unit" class="telem-seg seg-unit"></span>
+              </div>
+            </div>
+            <div class="telem-item">
+              <span class="telem-label">HDG</span>
+              <div class="seg-bay">
+                <span id="hud-hdg" class="telem-seg"></span>
+              </div>
+            </div>
+            <div class="telem-item">
+              <span class="telem-label">MODE</span>
+              <div class="seg-bay">
+                <span id="hud-mode" class="telem-seg mode-badge"></span>
+              </div>
+            </div>
+            <div class="telem-item">
+              <span class="telem-label">GEAR</span>
+              <div class="seg-bay">
+                <span id="hud-gear" class="telem-seg"></span>
+              </div>
+            </div>
+            <div class="telem-item">
+              <span class="telem-label">WEAP</span>
+              <div class="seg-bay">
+                <span id="hud-weap" class="telem-seg weap-badge"></span>
+              </div>
+            </div>
+            <div class="telem-item">
+              <span class="telem-label">ROTOR</span>
+              <div class="seg-bay">
+                <span id="hud-rpm" class="telem-seg"></span>
+                <span id="hud-cadence" class="telem-seg seg-unit"></span>
+              </div>
             </div>
           </div>
-          <div class="telem-item">
-            <span class="telem-label">SPD</span>
-            <div class="seg-bay">
-              <span id="hud-spd" class="telem-seg"></span>
-              <span id="hud-spd-unit" class="telem-seg seg-unit"></span>
+
+          <div id="hud-boost" class="hud-panel hud-boost">
+            <div class="boost-header">
+              <span class="telem-label">TURBO BOOST</span>
+              <span id="hud-boost-status" class="telem-seg boost-status"></span>
             </div>
-          </div>
-          <div class="telem-item">
-            <span class="telem-label">HDG</span>
-            <div class="seg-bay">
-              <span id="hud-hdg" class="telem-seg"></span>
-            </div>
-          </div>
-          <div class="telem-item">
-            <span class="telem-label">MODE</span>
-            <div class="seg-bay">
-              <span id="hud-mode" class="telem-seg mode-badge"></span>
-            </div>
-          </div>
-          <div class="telem-item">
-            <span class="telem-label">GEAR</span>
-            <div class="seg-bay">
-              <span id="hud-gear" class="telem-seg"></span>
-            </div>
-          </div>
-          <div class="telem-item">
-            <span class="telem-label">WEAP</span>
-            <div class="seg-bay">
-              <span id="hud-weap" class="telem-seg weap-badge"></span>
-            </div>
-          </div>
-          <div class="telem-item">
-            <span class="telem-label">ROTOR</span>
-            <div class="seg-bay">
-              <span id="hud-rpm" class="telem-seg"></span>
-              <span id="hud-cadence" class="telem-seg seg-unit"></span>
+            <div class="boost-row">
+              <div id="hud-boost-bars" class="seg-bay boost-bars" aria-label="Turbo boost fuel level"></div>
+              <div class="seg-bay">
+                <span id="hud-boost-pct" class="telem-seg"></span>
+                <span class="telem-unit">%</span>
+              </div>
             </div>
           </div>
         </div>
@@ -77,7 +93,7 @@
           <span><kbd>A/D</kbd> YAW</span>
           <span><kbd>Q/E</kbd> STRAFE</span>
           <span><kbd>SPACE/SHIFT</kbd> CLIMB/DESCEND</span>
-          <span><kbd>F</kbd> TURBO MACH</span>
+          <span><kbd>HOLD F</kbd> TURBO 300 MPH</span>
           <span><kbd>G</kbd> GEAR</span>
           <span><kbd>X</kbd> WEAPONS</span>
           <span><kbd>R</kbd> SPOOL</span>
