@@ -32,13 +32,16 @@ npm run preview
 | `F` | Toggle **TURBO / MACH MODE** (afterburners + ~2.4x top speed) |
 | `G` | Retract / extend landing gear |
 | `X` | Deploy / stow sponson cannons & ventral ADF pod |
+| `R` | Spool main rotor down / up (`0` ↔ `348 RPM` cross-fade test) |
+| `C` | Toggle 24 fps discrete film shutter stepping vs continuous 60+ FPS |
 
 ## Project Layout
 
 - `index.html` — Viewport canvas and retro 1980s phosphor-green/amber CRT tactical HUD
 - `src/style.css` — Full-bleed dark styling, HUD overlay layout, and Turbo/Weapons HUD states
 - `src/terrain.js` — Procedural Monument Valley canyon heightfield, sunset sky dome, fog, and Lair helipad
-- `src/helicopter.js` — Bell 222A `windfox.glb` loader, spinning main/tail rotors, animated gear/weapons, afterburners, and arcade flight physics
+- `src/RotorStrobeSystem.js` — Self-contained 1980s 35mm 24 fps / 180° shutter rotor GLSL shader & stroboscopic drift controller
+- `src/helicopter.js` — Bell 222A `windfox.glb` loader, 35mm main rotor strobe integration, tail rotor, animated gear/weapons, afterburners, and arcade flight physics
 - `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, damped chase camera, input handling, and HUD telemetry loop
 - `scripts/export_airwolf.py` — Headless Blender script that bakes procedural two-tone materials and exports `public/models/windfox.glb`
 

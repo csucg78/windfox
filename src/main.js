@@ -10,6 +10,7 @@ const hdgEl = document.getElementById('hud-hdg');
 const modeEl = document.getElementById('hud-mode');
 const gearEl = document.getElementById('hud-gear');
 const weapEl = document.getElementById('hud-weap');
+const rpmEl = document.getElementById('hud-rpm');
 
 // Renderer setup
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -85,6 +86,8 @@ const keys = new Set();
 let turboToggleQueued = false;
 let gearToggleQueued = false;
 let weaponsToggleQueued = false;
+let rotorSpoolToggleQueued = false;
+let filmCadenceToggleQueued = false;
 
 const preventedKeys = new Set([
   'Space',
@@ -102,6 +105,8 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyF') turboToggleQueued = true;
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
+    if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
+    if (event.code === 'KeyC') filmCadenceToggleQueued = true;
   }
   keys.add(event.code);
 });
@@ -129,11 +134,25 @@ function readInput() {
   const toggleTurbo = turboToggleQueued;
   const toggleGear = gearToggleQueued;
   const toggleWeapons = weaponsToggleQueued;
+  const toggleRotorSpool = rotorSpoolToggleQueued;
+  const toggleFilmCadence = filmCadenceToggleQueued;
   turboToggleQueued = false;
   gearToggleQueued = false;
   weaponsToggleQueued = false;
+  rotorSpoolToggleQueued = false;
+  filmCadenceToggleQueued = false;
 
-  return { thrust, yaw, strafe, vertical, toggleTurbo, toggleGear, toggleWeapons };
+  return {
+    thrust,
+    yaw,
+    strafe,
+    vertical,
+    toggleTurbo,
+    toggleGear,
+    toggleWeapons,
+    toggleRotorSpool,
+    toggleFilmCadence,
+  };
 }
 
 // Smooth damped chase camera state
@@ -147,7 +166,8 @@ const lookOffset = new THREE.Vector3();
 let lastTime = performance.now();
 
 function updateHUD() {
-  const { position, yaw, turbo, speed, gearDown, weaponsOut } = windfox.state;
+  const { position, yaw, turbo, speed, gearDown, weaponsOut, rotorRpm, discrete24fps } =
+    windfox.state;
 
   const altFeet = Math.max(0, Math.round(position.y * 12));
   const knots = Math.round(speed * 5.2);
@@ -162,6 +182,7 @@ function updateHUD() {
   modeEl.textContent = turbo ? 'TURBO MACH' : 'CRUISE';
   gearEl.textContent = gearDown ? 'DOWN' : 'UP';
   weapEl.textContent = weaponsOut ? 'ARMED' : 'STOWED';
+  rpmEl.textContent = `${String(Math.round(rotorRpm)).padStart(3, '0')} · ${discrete24fps ? '24FPS' : '60+'}`;
 
   hudEl.classList.toggle('turbo-active', turbo);
   hudEl.classList.toggle('weapons-armed', weaponsOut);

@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RotorStrobeSystem } from './RotorStrobeSystem.js';
 
 /**
  * Creates the player-controlled WindFox stealth helicopter (Bell 222A GLB)
- * with spinning rotors, retractable gear, deployable weapons, and afterburners.
+ * with 35mm film-accurate main rotor strobe, spinning tail rotor,
+ * retractable gear, deployable weapons, and afterburners.
  */
 export function createWindFox() {
   const hullPivot = new THREE.Group();
@@ -16,19 +18,18 @@ export function createWindFox() {
   modelContainer.position.y = -1.2;
   hullPivot.add(modelContainer);
 
-  // Main rotor translucent motion blur disc (at glTF mast center: x=0, y=3.44, z=2.18)
-  const blurDiscGeo = new THREE.CircleGeometry(5.6, 36);
-  blurDiscGeo.rotateX(-Math.PI / 2);
-  const blurDiscMat = new THREE.MeshBasicMaterial({
-    color: 0xaab7c4,
-    transparent: true,
-    opacity: 0.14,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+  // Main rotor mast pivot (at glTF mast center: x=0, y=3.444, z=2.18)
+  const rotorMastPivot = new THREE.Group();
+  rotorMastPivot.position.set(0, 3.444, 2.18);
+  modelContainer.add(rotorMastPivot);
+
+  // 1980s 35mm 24fps 180-deg shutter main rotor strobe system
+  const rotorStrobe = new RotorStrobeSystem({
+    radius: 6.07,
+    bladeAngleOffset: -1.9714,
+    discrete24fps: true,
   });
-  const rotorBlurDisc = new THREE.Mesh(blurDiscGeo, blurDiscMat);
-  rotorBlurDisc.position.set(0, 3.44, 2.18);
-  modelContainer.add(rotorBlurDisc);
+  rotorMastPivot.add(rotorStrobe.group);
 
   // Twin rear turbojet afterburner cones (tip pointing rearward along -Z in glTF space)
   const flameGeo = new THREE.ConeGeometry(0.18, 1.7, 14);
@@ -60,12 +61,14 @@ export function createWindFox() {
     gearProgress: 1.0,
     weaponsOut: false,
     weaponsProgress: 0.0,
+    engineRunning: true,
+    rotorRpm: 348,
+    discrete24fps: true,
     modelLoaded: false,
   };
 
   group.position.copy(state.position);
 
-  let mainRotor = null;
   let tailRotor = null;
   let mixer = null;
   let gearAction = null;
@@ -78,7 +81,7 @@ export function createWindFox() {
     '/models/windfox.glb',
     (gltf) => {
       const model = gltf.scene;
-      mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
+      const mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
       tailRotor = model.getObjectByName('Airwolf_Tail_Rotor_Blades') || null;
 
       mixer = new THREE.AnimationMixer(model);
@@ -105,6 +108,14 @@ export function createWindFox() {
 
       mixer.update(0);
       modelContainer.add(model);
+
+      // Reparent solid main rotor blades onto the cyclic mast pivot for cross-fade & tilt
+      if (mainRotor) {
+        rotorMastPivot.add(mainRotor);
+        mainRotor.position.set(0, 0, 0);
+        rotorStrobe.setSolidBlades(mainRotor);
+      }
+
       state.modelLoaded = true;
     },
     undefined,
@@ -133,6 +144,13 @@ export function createWindFox() {
     if (input.toggleWeapons) {
       state.weaponsOut = !state.weaponsOut;
     }
+    if (input.toggleRotorSpool) {
+      state.engineRunning = !state.engineRunning;
+    }
+    if (input.toggleFilmCadence) {
+      state.discrete24fps = !state.discrete24fps;
+      rotorStrobe.discrete24fps = state.discrete24fps;
+    }
 
     // Interpolate gear & weapons animation progress
     state.gearProgress = moveTowards(state.gearProgress, state.gearDown ? 1 : 0, 1.8 * clampedDt);
@@ -147,6 +165,18 @@ export function createWindFox() {
       }
       mixer.update(0);
     }
+
+    // Simulate Bell 222 rotor RPM (348 RPM nominal, dipping under collective/thrust load)
+    let targetRpm = 0;
+    if (state.engineRunning) {
+      targetRpm = 348;
+      if (input.vertical > 0) targetRpm -= 14;
+      else if (input.vertical < 0) targetRpm += 6;
+      if (input.thrust > 0) targetRpm -= 5;
+      if (state.turbo) targetRpm += 8;
+    }
+    const rpmSlew = state.engineRunning && state.rotorRpm > 280 ? 28 : 95;
+    state.rotorRpm = moveTowards(state.rotorRpm, targetRpm, rpmSlew * clampedDt);
 
     // Yaw control
     const yawRate = state.turbo ? 1.45 : 1.95;
@@ -228,14 +258,22 @@ export function createWindFox() {
     group.rotation.set(0, state.yaw, 0);
     hullPivot.rotation.set(state.pitch, 0, state.roll);
 
-    // Animate main & tail rotors
-    const mainRotorSpeed = state.turbo ? 38 : 24;
-    if (mainRotor) {
-      mainRotor.rotation.y += mainRotorSpeed * clampedDt;
-    }
-    rotorBlurDisc.rotation.y += mainRotorSpeed * clampedDt;
+    // Cyclic rotor mast tilt (relative to modelContainer rotated 180 deg)
+    rotorMastPivot.rotation.x = THREE.MathUtils.lerp(
+      rotorMastPivot.rotation.x,
+      input.thrust * 0.045,
+      tiltLerp
+    );
+    rotorMastPivot.rotation.z = THREE.MathUtils.lerp(
+      rotorMastPivot.rotation.z,
+      input.strafe * 0.045,
+      tiltLerp
+    );
+
+    // Update 35mm main rotor strobe & tail rotor
+    rotorStrobe.update(clampedDt, state.rotorRpm);
     if (tailRotor) {
-      tailRotor.rotation.x += 34 * clampedDt;
+      tailRotor.rotation.x += 34 * (state.rotorRpm / 348) * clampedDt;
     }
 
     // Animate rear turbojet afterburner cones
@@ -259,6 +297,7 @@ export function createWindFox() {
   return {
     group,
     state,
+    rotorStrobe,
     update,
   };
 }
