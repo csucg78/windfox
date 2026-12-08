@@ -15,7 +15,7 @@
           <div class="hud-panel hud-compass">
             <canvas id="hud-compass-canvas" aria-label="Heading compass tape"></canvas>
           </div>
-          <div class="hud-panel hud-radar">
+          <div id="hud-radar-panel" class="hud-panel hud-radar is-hidden">
             <div class="radar-header">
               <span class="telem-label">TAC RADAR</span>
               <span class="telem-label">900M</span>
@@ -103,7 +103,7 @@
         </div>
       </div>
 
-      <div id="hud-targets" class="hud-targets" aria-hidden="true"></div>
+      <div id="hud-targets" class="hud-targets is-hidden" aria-hidden="true"></div>
 
       <div id="hud-toast" class="hud-panel hud-toast is-hidden" aria-live="polite"></div>
 

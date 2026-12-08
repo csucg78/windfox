@@ -813,6 +813,10 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   function updateTargetLock(camera) {
+    if (!convoyActive) {
+      currentLockedTruck = null;
+      return;
+    }
     camera.getWorldDirection(_camForward);
     let bestTruck = null;
     let bestDist = 1100;
@@ -837,6 +841,14 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   function getHudState(camera, width, height) {
+    if (!convoyActive) {
+      currentLockedTruck = null;
+      return {
+        ...state,
+        locked: false,
+        markers: [],
+      };
+    }
     updateTargetLock(camera);
     camera.getWorldDirection(_camForward);
 
@@ -929,6 +941,9 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   function getRadarContacts() {
+    if (!convoyActive) {
+      return [];
+    }
     return trucks.map((truck) => ({
       x: truck.position.x,
       z: truck.position.z,

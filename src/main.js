@@ -11,6 +11,7 @@ const hudEl = document.getElementById('hud');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
 const hudMissionEl = document.getElementById('hud-mission');
+const hudRadarPanelEl = document.getElementById('hud-radar-panel');
 const hudTargetsEl = document.getElementById('hud-targets');
 const hudToastEl = document.getElementById('hud-toast');
 const hudReticleEl = document.getElementById('hud-reticle');
@@ -106,7 +107,7 @@ const trucksRemDisplay = new SegmentDisplay(document.getElementById('hud-trucks-
 const missionStatusDisplay = new SegmentDisplay(document.getElementById('hud-mission-status'), {
   mode: '14seg',
   length: 7,
-  initialText: 'HUNTING',
+  initialText: 'IN LAIR',
 });
 
 // Renderer setup
@@ -645,13 +646,21 @@ function updateHUD() {
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
   hudBoostEl.classList.toggle('boost-refuel', refueling);
 
-  // Mission HUD & 2D target brackets
+  // Mission HUD, Tactical Radar visibility & 2D target brackets (hidden inside Lair)
+  const emerged = Boolean(windfox.state.hasExitedLair);
+  if (hudRadarPanelEl) {
+    hudRadarPanelEl.classList.toggle('is-hidden', !emerged);
+  }
+  if (hudTargetsEl) {
+    hudTargetsEl.classList.toggle('is-hidden', !emerged);
+  }
+
   const hudMission = mission.getHudState(camera, window.innerWidth, window.innerHeight);
   trucksRemDisplay.setText(String(hudMission.remainingTrucks).padStart(2, '0'));
   missionStatusDisplay.setText(
-    hudMission.complete ? 'CLEARED' : hudMission.locked ? 'LOCKED ' : 'HUNTING'
+    !emerged ? 'IN LAIR' : hudMission.complete ? 'CLEARED' : hudMission.locked ? 'LOCKED ' : 'HUNTING'
   );
-  hudMissionEl.classList.toggle('is-locked', hudMission.locked && !hudMission.complete);
+  hudMissionEl.classList.toggle('is-locked', emerged && hudMission.locked && !hudMission.complete);
   hudMissionEl.classList.toggle('is-complete', hudMission.complete);
   if (hudReticleEl) {
     hudReticleEl.classList.toggle('hit-flash', hudMission.hitMarkerTimer > 0);
@@ -733,7 +742,7 @@ function animate(now) {
   }
 
   desert.update(windfox.state.position);
-  tacticalRadar.update(dt, windfox.state, mission.getRadarContacts());
+  tacticalRadar.update(dt, windfox.state, windfox.state.hasExitedLair ? mission.getRadarContacts() : []);
 
   // Update camera (First-Person Cockpit vs External Chase/Orbit)
   const { position, yaw, turbo, speed } = windfox.state;
@@ -807,8 +816,8 @@ function animate(now) {
     lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
     desiredTarget.copy(position).add(lookOffset);
 
-    const posSmoothing = 1 - Math.exp(-6.5 * dt);
-    const lookSmoothing = 1 - Math.exp(-9.0 * dt);
+    const posSmoothing = 1 - Math.exp(-4.8 * dt);
+    const lookSmoothing = 1 - Math.exp(-6.5 * dt);
     chasePos.lerp(desiredPos, posSmoothing);
     chaseTarget.lerp(desiredTarget, lookSmoothing);
 

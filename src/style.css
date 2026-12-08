@@ -76,6 +76,10 @@ body {
   padding: 7px 9px;
 }
 
+.hud-radar.is-hidden {
+  display: none;
+}
+
 .radar-header {
   display: flex;
   justify-content: space-between;
@@ -321,6 +325,10 @@ body {
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+}
+
+.hud-targets.is-hidden {
+  display: none;
 }
 
 .target-marker {

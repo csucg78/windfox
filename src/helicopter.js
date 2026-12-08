@@ -59,8 +59,12 @@ export function createWindFox() {
     position: new THREE.Vector3(0, 1.35, 0),
     velocity: new THREE.Vector3(),
     yaw: 0,
+    yawVelocity: 0,
     pitch: 0,
     roll: 0,
+    cyclicPitch: 0,
+    cyclicRoll: 0,
+    collective: 0,
     turbo: false,
     turboBlockedByGear: false,
     turboFuel: 1.0,
@@ -464,8 +468,12 @@ export function createWindFox() {
     state.position.set(0, 1.35, 0);
     state.velocity.set(0, 0, 0);
     state.yaw = 0;
+    state.yawVelocity = 0;
     state.pitch = 0;
     state.roll = 0;
+    state.cyclicPitch = 0;
+    state.cyclicRoll = 0;
+    state.collective = 0;
     state.turbo = false;
     state.turboBlockedByGear = false;
     state.turboFuel = 1.0;
@@ -546,44 +554,83 @@ export function createWindFox() {
     const rpmSlew = state.engineRunning && state.rotorRpm > 280 ? 28 : 95;
     state.rotorRpm = moveTowards(state.rotorRpm, targetRpm, rpmSlew * clampedDt);
 
-    // Yaw control
-    const yawRate = state.turbo ? 1.45 : 1.95;
-    state.yaw += input.yaw * yawRate * clampedDt;
+    // Rotor lift authority & inertial tail-rotor yaw dynamics
+    const rotorAuthority = THREE.MathUtils.clamp((state.rotorRpm - 140) / 180, 0, 1);
+    const yawAccel = (state.turbo ? 2.1 : 2.9) * (0.25 + 0.75 * rotorAuthority);
+    const yawMaxRate = state.turbo ? 1.0 : 1.3;
+    state.yawVelocity += input.yaw * yawAccel * clampedDt;
+    state.yawVelocity *= Math.exp(-2.6 * clampedDt);
+    state.yawVelocity = THREE.MathUtils.clamp(state.yawVelocity, -yawMaxRate, yawMaxRate);
+    state.yaw += state.yawVelocity * clampedDt;
 
     // Heading basis vectors (-Z is forward in Three.js)
     forwardVec.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
     rightVec.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
 
-    // Horizontal & vertical thrust
-    const verticalAccel = state.turbo ? 72 : 52;
-    state.velocity.y += input.vertical * verticalAccel * clampedDt;
-    state.velocity.y *= Math.exp(-3.2 * clampedDt);
+    // Smooth collective spool & vertical momentum
+    const collRate = input.vertical !== 0 ? 2.6 : 3.2;
+    state.collective = THREE.MathUtils.lerp(
+      state.collective,
+      input.vertical,
+      1 - Math.exp(-collRate * clampedDt)
+    );
+    const verticalAccel = (state.turbo ? 28 : 22) * rotorAuthority;
+    state.velocity.y += state.collective * verticalAccel * clampedDt;
+    if (rotorAuthority < 0.99) {
+      state.velocity.y -= 11.0 * (1 - rotorAuthority) * clampedDt;
+    }
+    state.velocity.y *= Math.exp(-1.45 * clampedDt);
+
+    // Smooth cyclic stick response & ground contact check
+    const floorPreview =
+      getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
+    const onGround =
+      state.position.y <= floorPreview + 0.15 && state.gearDown && input.vertical <= 0;
+    const pitchRate = input.thrust !== 0 ? 3.2 : 2.2;
+    const rollRate = input.strafe !== 0 ? 3.2 : 2.2;
+    state.cyclicPitch = THREE.MathUtils.lerp(
+      state.cyclicPitch,
+      input.thrust,
+      1 - Math.exp(-pitchRate * clampedDt)
+    );
+    state.cyclicRoll = THREE.MathUtils.lerp(
+      state.cyclicRoll,
+      input.strafe,
+      1 - Math.exp(-rollRate * clampedDt)
+    );
 
     if (state.turbo) {
-      // Immediate 300 mph forward surge while F is held
+      // Smooth-surging 300 mph turbojet acceleration while F is held
+      const currentFwd = state.velocity.dot(forwardVec);
       const currentLat = state.velocity.dot(rightVec);
-      const nextLat = THREE.MathUtils.clamp(
-        currentLat * Math.exp(-3.5 * clampedDt) + input.strafe * 70 * clampedDt,
-        -45,
-        45
+      const nextFwd = THREE.MathUtils.lerp(
+        currentFwd,
+        TURBO_SPEED_MPS,
+        1 - Math.exp(-4.2 * clampedDt)
       );
-      state.velocity.x = forwardVec.x * TURBO_SPEED_MPS + rightVec.x * nextLat;
-      state.velocity.z = forwardVec.z * TURBO_SPEED_MPS + rightVec.z * nextLat;
+      const nextLat = THREE.MathUtils.clamp(
+        currentLat * Math.exp(-2.2 * clampedDt) + state.cyclicRoll * 38 * clampedDt,
+        -38,
+        38
+      );
+      state.velocity.x = forwardVec.x * nextFwd + rightVec.x * nextLat;
+      state.velocity.z = forwardVec.z * nextFwd + rightVec.z * nextLat;
     } else {
       const preHorizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
-      const thrustAccel = 78;
-      const strafeAccel = 48;
+      const groundFactor = onGround ? 0.35 : 1.0;
+      const thrustAccel = 34 * rotorAuthority * groundFactor;
+      const strafeAccel = 24 * rotorAuthority * groundFactor;
       state.velocity.x +=
-        (forwardVec.x * input.thrust * thrustAccel + rightVec.x * input.strafe * strafeAccel) *
+        (forwardVec.x * state.cyclicPitch * thrustAccel +
+          rightVec.x * state.cyclicRoll * strafeAccel) *
         clampedDt;
       state.velocity.z +=
-        (forwardVec.z * input.thrust * thrustAccel + rightVec.z * input.strafe * strafeAccel) *
+        (forwardVec.z * state.cyclicPitch * thrustAccel +
+          rightVec.z * state.cyclicRoll * strafeAccel) *
         clampedDt;
 
-      // Natural aerodynamic drag (stronger ground friction when touching down)
-      const floorPreview = getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
-      const onGround = state.position.y <= floorPreview + 0.15 && state.gearDown && input.vertical <= 0;
-      const horizDrag = onGround ? 6.0 : 1.55;
+      // Realistic low aerodynamic drag in flight vs wheel friction on deck
+      const horizDrag = onGround ? 4.8 : 0.62;
       const horizFactor = Math.exp(-horizDrag * clampedDt);
       state.velocity.x *= horizFactor;
       state.velocity.z *= horizFactor;
@@ -673,19 +720,24 @@ export function createWindFox() {
       state.refueling = false;
     }
 
-    // Attitude tilt from forward/lateral velocity
+    // Attitude tilt coupled to cyclic deflection, yaw bank & velocity
     const forwardSpeed = state.velocity.dot(forwardVec);
     const rightSpeed = state.velocity.dot(rightVec);
 
-    const targetPitch =
-      -THREE.MathUtils.clamp(forwardSpeed / (state.turbo ? TURBO_SPEED_MPS : 65), -1, 1) *
-        (state.turbo ? 0.34 : 0.24) -
-      input.thrust * 0.08;
-    const targetRoll =
-      -input.yaw * 0.36 -
-      THREE.MathUtils.clamp(rightSpeed / 45, -1, 1) * 0.32;
+    const speedPitch = THREE.MathUtils.clamp(
+      forwardSpeed / (state.turbo ? TURBO_SPEED_MPS : 65),
+      -1,
+      1
+    );
+    const targetPitch = onGround
+      ? 0
+      : -(state.cyclicPitch * 0.22 + speedPitch * (state.turbo ? 0.24 : 0.1));
+    const latRoll = THREE.MathUtils.clamp(rightSpeed / 40, -1, 1);
+    const targetRoll = onGround
+      ? 0
+      : -(state.cyclicRoll * 0.26 + state.yawVelocity * 0.28 + latRoll * 0.14);
 
-    const tiltLerp = 1 - Math.exp(-7.5 * clampedDt);
+    const tiltLerp = 1 - Math.exp(-4.2 * clampedDt);
     state.pitch = THREE.MathUtils.lerp(state.pitch, targetPitch, tiltLerp);
     state.roll = THREE.MathUtils.lerp(state.roll, targetRoll, tiltLerp);
 
@@ -696,12 +748,12 @@ export function createWindFox() {
     // Cyclic rotor mast tilt (relative to modelContainer rotated 180 deg)
     rotorMastPivot.rotation.x = THREE.MathUtils.lerp(
       rotorMastPivot.rotation.x,
-      (state.turbo ? 1 : input.thrust) * 0.045,
+      (state.turbo ? 1 : state.cyclicPitch) * 0.055,
       tiltLerp
     );
     rotorMastPivot.rotation.z = THREE.MathUtils.lerp(
       rotorMastPivot.rotation.z,
-      input.strafe * 0.045,
+      state.cyclicRoll * 0.055,
       tiltLerp
     );
 
