@@ -188,6 +188,7 @@ scene.add(rimLight);
 const desert = createDesertWorld(scene);
 const windfox = createWindFox();
 scene.add(windfox.group);
+scene.add(windfox.debrisGroup);
 const mission = createLevel1Mission(scene, desert.getGroundHeight, cockpitAudio);
 
 // Pre-allocated DOM marker pool for smuggling trucks
@@ -647,6 +648,7 @@ let lastCompleteStats = '';
 let lastCrashVisible = null;
 let lastCrashReason = '';
 let lastCrashStats = '';
+let crashCamYaw = 0;
 
 function updateHUD() {
   const {
@@ -885,9 +887,14 @@ function animate(now) {
   cockpitAudio.update(dt, windfox.state, input);
 
   if (windfox.state.crashJustHappened) {
+    crashCamYaw = windfox.state.yaw;
     setViewMode('external');
     mission.spawnCrashExplosion(windfox.state.position);
     cockpitAudio.playExplosion(0);
+  }
+  if (windfox.state.secondaryBlast) {
+    mission.spawnCollisionSparks(windfox.state.position, 1.0);
+    cockpitAudio.playExplosion(120);
   }
   if (windfox.state.scrapeIntensity > 0) {
     mission.spawnCollisionSparks(windfox.state.scrapePoint, windfox.state.scrapeIntensity);
@@ -898,6 +905,10 @@ function animate(now) {
     if (windfox.state.crashSmokeTimer <= 0) {
       windfox.state.crashSmokeTimer = 0.18;
       mission.spawnWreckSmoke(windfox.state.position);
+    }
+    const bursts = windfox.state.smokeBurstPositions;
+    for (let i = 0; i < bursts.length; i++) {
+      mission.spawnWreckSmoke(bursts[i]);
     }
   }
 
@@ -957,9 +968,14 @@ function animate(now) {
     orbitDistance = THREE.MathUtils.lerp(orbitDistance, targetOrbitDistance, orbitLerp);
 
     const inChimney = windfox.state.inLair && position.y < desert.lair.rimY + 2;
-    const rawDist = turbo ? orbitDistance + 4 : orbitDistance;
-    const dist = inChimney ? Math.min(rawDist, 12.0) : rawDist;
-    const totalYaw = yaw + orbitYaw;
+    const rawDist = windfox.state.crashed
+      ? Math.min(28, orbitDistance + 6)
+      : turbo
+        ? orbitDistance + 4
+        : orbitDistance;
+    const dist = inChimney ? Math.min(rawDist, windfox.state.crashed ? 14.0 : 12.0) : rawDist;
+    const camBaseYaw = windfox.state.crashed ? crashCamYaw : yaw;
+    const totalYaw = camBaseYaw + orbitYaw;
     const horizDist = Math.cos(orbitPitch) * dist;
     const heightAbove = Math.sin(orbitPitch) * dist;
 
@@ -987,15 +1003,19 @@ function animate(now) {
       }
     }
 
-    // Blend look target from forward chase lead to helicopter center when orbiting
-    const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
-    const orbitBlend = Math.min(1, orbitDeviation * 2.5);
-    const leadScale = inChimney ? 0.35 : 1.0;
-    const lookLead = 14 * (1 - orbitBlend) * leadScale;
-    const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
+    // Blend look target from forward chase lead to wreckage center when crashed/orbiting
+    if (windfox.state.crashed) {
+      desiredTarget.copy(position);
+    } else {
+      const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
+      const orbitBlend = Math.min(1, orbitDeviation * 2.5);
+      const leadScale = inChimney ? 0.35 : 1.0;
+      const lookLead = 14 * (1 - orbitBlend) * leadScale;
+      const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
 
-    lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
-    desiredTarget.copy(position).add(lookOffset);
+      lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
+      desiredTarget.copy(position).add(lookOffset);
+    }
 
     const posSmoothing = 1 - Math.exp(-4.8 * dt);
     const lookSmoothing = 1 - Math.exp(-6.5 * dt);
