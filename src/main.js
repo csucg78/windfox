@@ -11,6 +11,9 @@ const hudEl = document.getElementById('hud');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
 const hudMissionEl = document.getElementById('hud-mission');
+const hudHullRowEl = document.getElementById('hud-hull-row');
+const hudHullFillEl = document.getElementById('hud-hull-fill');
+const hudHullPctEl = document.getElementById('hud-hull-pct');
 const hudRadarPanelEl = document.getElementById('hud-radar-panel');
 const hudTargetsEl = document.getElementById('hud-targets');
 const hudToastEl = document.getElementById('hud-toast');
@@ -107,7 +110,7 @@ const boostStatusDisplay = new SegmentDisplay(document.getElementById('hud-boost
 const trucksRemDisplay = new SegmentDisplay(document.getElementById('hud-trucks-rem'), {
   mode: '7seg',
   length: 2,
-  initialText: '06',
+  initialText: '15',
 });
 const missionStatusDisplay = new SegmentDisplay(document.getElementById('hud-mission-status'), {
   mode: '14seg',
@@ -215,6 +218,7 @@ function getMarkerNode(id) {
     lastTag: '',
     lastHpWidth: '',
     lastLocked: false,
+    lastAA: false,
     lastOffscreen: false,
     lastChevronRot: '',
   };
@@ -660,6 +664,9 @@ let lastCompleteStats = '';
 let lastCrashVisible = null;
 let lastCrashReason = '';
 let lastCrashStats = '';
+let lastHullWidth = '';
+let lastHullText = '';
+let lastHullLow = null;
 let crashCamYaw = 0;
 
 function updateHUD() {
@@ -677,6 +684,9 @@ function updateHUD() {
     rotorRpm,
     discrete24fps,
     crashed,
+    hull,
+    maxHull,
+    damageFlashTimer,
     crashReason,
     crashSpeedMps,
   } = windfox.state;
@@ -723,6 +733,23 @@ function updateHUD() {
   hudEl.classList.toggle('weapons-armed', weaponsOut);
   hudEl.classList.toggle('cockpit-view', viewMode === 'cockpit');
   hudEl.classList.toggle('is-crashed', Boolean(crashed));
+  hudEl.classList.toggle('damage-flash', damageFlashTimer > 0 && !crashed);
+
+  const hullPctVal = Math.max(0, Math.round((hull / (maxHull || 100)) * 100));
+  const hullWidthStr = `${hullPctVal}%`;
+  if (hudHullFillEl && hullWidthStr !== lastHullWidth) {
+    lastHullWidth = hullWidthStr;
+    hudHullFillEl.style.width = hullWidthStr;
+  }
+  if (hudHullPctEl && hullWidthStr !== lastHullText) {
+    lastHullText = hullWidthStr;
+    hudHullPctEl.textContent = hullWidthStr;
+  }
+  const hullLow = hullPctVal <= 35;
+  if (hudHullRowEl && hullLow !== lastHullLow) {
+    lastHullLow = hullLow;
+    hudHullRowEl.classList.toggle('hull-low', hullLow);
+  }
   hudBoostEl.classList.toggle('boost-locked', Boolean(turboBlockedByGear));
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
@@ -757,6 +784,12 @@ function updateHUD() {
   hudMissionEl.classList.toggle('is-complete', hudMission.complete);
   if (hudReticleEl) {
     hudReticleEl.classList.toggle('hit-flash', hudMission.hitMarkerTimer > 0);
+    hudReticleEl.classList.toggle(
+      'is-locking',
+      !crashed && hudMission.lockProgress > 0.05 && !hudMission.locked
+    );
+    hudReticleEl.classList.toggle('is-locked', !crashed && hudMission.locked);
+    hudReticleEl.classList.toggle('is-overheat', hudMission.gunOverheated);
   }
 
   if (hudToastEl) {
@@ -830,6 +863,11 @@ function updateHUD() {
       node.lastLocked = m.isLocked;
       node.el.classList.toggle('is-locked', m.isLocked);
     }
+    const isAA = Boolean(m.isAA);
+    if (isAA !== node.lastAA) {
+      node.lastAA = isAA;
+      node.el.classList.toggle('is-aa', isAA);
+    }
     const offscreen = !m.onScreen;
     if (offscreen !== node.lastOffscreen) {
       node.lastOffscreen = offscreen;
@@ -843,7 +881,7 @@ function updateHUD() {
         node.chevron.style.transform = rotStr;
       }
     }
-    const tagStr = m.isLocked ? `LOCK ${m.distMeters}M` : `${m.distMeters}M`;
+    const tagStr = m.label || (m.isLocked ? `LOCK ${m.distMeters}M` : `${m.distMeters}M`);
     if (tagStr !== node.lastTag) {
       node.lastTag = tagStr;
       node.tag.textContent = tagStr;
@@ -937,7 +975,7 @@ function animate(now) {
     }
   }
 
-  mission.update(dt, windfox.state, camera);
+  mission.update(dt, windfox.state, camera, windfox.applyDamage, windfox.getWeaponMuzzles);
   desert.update(windfox.state.position);
   const emerged = Boolean(windfox.state.hasExitedLair);
   tacticalRadar.update(

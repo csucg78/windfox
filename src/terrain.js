@@ -54,26 +54,47 @@ export function sampleCanyonCenterX(z) {
   return Math.sin(z * 0.008) * 65 + Math.cos(z * 0.0035) * 40;
 }
 
+export function sampleEastCanyonZ(x) {
+  return -210 + Math.sin(x * 0.007) * 75 + Math.cos(x * 0.0032) * 45;
+}
+
+export function sampleWestCanyonZ(x) {
+  return 70 + Math.sin(x * 0.0065) * 80 - Math.cos(x * 0.003) * 50;
+}
+
 /**
  * Infinite deterministic Monument Valley / desert canyon heightfield.
  * Keeps an open central valley around (0, 0) for the Lair helipad and
- * transitions seamlessly into infinite canyons, basins, and stepped red-rock mesas.
+ * carves North, East, and West smuggling canyon corridors through red-rock mesas.
  */
 export function sampleDesertHeight(x, z) {
   const distFromCenter = Math.hypot(x, z);
   const centerClearance = smoothstep(58, 130, distFromCenter);
 
-  // Takeoff & convoy canyon corridor extending north (-Z), blending into infinite desert basins
-  const canyonBend = sampleCanyonCenterX(z);
-  const canyonDist = Math.abs(x - canyonBend);
-  const localCanyonWalls = smoothstep(42, 165, canyonDist);
-  const canyonFade =
+  // North, East, and West smuggling canyon corridors
+  const northWall = smoothstep(42, 165, Math.abs(x - sampleCanyonCenterX(z)));
+  const northFade =
     z < 0 ? 1 - smoothstep(1800, 2600, -z) : 1 - smoothstep(450, 900, distFromCenter);
+
+  const eastWall = smoothstep(38, 150, Math.abs(z - sampleEastCanyonZ(x)));
+  const eastFade =
+    x > 80 ? smoothstep(80, 220, x) * (1 - smoothstep(1900, 2600, x)) : 0;
+
+  const westWall = smoothstep(38, 150, Math.abs(z - sampleWestCanyonZ(x)));
+  const westFade =
+    x < -80 ? smoothstep(80, 220, -x) * (1 - smoothstep(1900, 2600, -x)) : 0;
 
   // Infinite wide desert basins & canyon corridors
   const basinNoise = fbm(x * 0.0018 + 31.7, z * 0.0018 - 19.4, 3);
   const infiniteBasin = smoothstep(0.38, 0.58, basinNoise);
-  const canyonMask = infiniteBasin + (localCanyonWalls - infiniteBasin) * canyonFade;
+
+  const corridorCut = Math.max(
+    (1 - northWall) * northFade,
+    (1 - eastWall) * eastFade,
+    (1 - westWall) * westFade
+  );
+  const wallBlend = Math.max(northFade, eastFade, westFade);
+  const canyonMask = infiniteBasin + ((1 - corridorCut) - infiniteBasin) * wallBlend;
 
   // Rolling desert floor dunes
   const floorDunes = (fbm(x * 0.012 + 11.3, z * 0.012 - 4.7, 3) - 0.5) * 8;

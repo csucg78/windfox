@@ -604,45 +604,149 @@ export class WindFoxAudio {
   }
 
   /**
-   * Distance-attenuated 1980s shockwave explosion.
+   * 1980s dual-tone TADS lock-on chirp / solid lock tone.
+   */
+  playLockTone(locked = false) {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = locked ? 'sine' : 'triangle';
+    const f0 = locked ? 1560 : 880;
+    const f1 = locked ? 1960 : 1080;
+    osc.frequency.setValueAtTime(f0, now);
+    osc.frequency.exponentialRampToValueAtTime(f1, now + (locked ? 0.14 : 0.07));
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(locked ? 0.095 : 0.055, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + (locked ? 0.16 : 0.08));
+    osc.connect(env);
+    env.connect(this._nodes.sfxBus);
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+    osc.start(now);
+    osc.stop(now + (locked ? 0.18 : 0.095));
+  }
+
+  /**
+   * High-energy tearing fwoosh for unguided Hydra rocket salvo tubes.
+   */
+  playRocketShot() {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const { sfxBus, pinkBuffer } = this._nodes;
+
+    const punch = ctx.createOscillator();
+    const pGain = ctx.createGain();
+    punch.type = 'sawtooth';
+    punch.frequency.setValueAtTime(160, now);
+    punch.frequency.exponentialRampToValueAtTime(52, now + 0.14);
+    pGain.gain.setValueAtTime(0.001, now);
+    pGain.gain.linearRampToValueAtTime(0.16, now + 0.008);
+    pGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+    punch.connect(pGain);
+    pGain.connect(sfxBus);
+    punch.onended = () => {
+      punch.disconnect();
+      pGain.disconnect();
+    };
+    punch.start(now);
+    punch.stop(now + 0.16);
+
+    const tear = ctx.createBufferSource();
+    tear.buffer = pinkBuffer;
+    const bpf = ctx.createBiquadFilter();
+    bpf.type = 'bandpass';
+    bpf.Q.value = 1.3;
+    bpf.frequency.setValueAtTime(620, now);
+    bpf.frequency.exponentialRampToValueAtTime(2200, now + 0.12);
+    bpf.frequency.exponentialRampToValueAtTime(780, now + 0.28);
+    const tGain = ctx.createGain();
+    tGain.gain.setValueAtTime(0.001, now);
+    tGain.gain.linearRampToValueAtTime(0.28, now + 0.018);
+    tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    tear.connect(bpf);
+    bpf.connect(tGain);
+    tGain.connect(sfxBus);
+    tear.onended = () => {
+      tear.disconnect();
+      bpf.disconnect();
+      tGain.disconnect();
+    };
+    tear.start(now, Math.random() * 2.0, 0.3);
+  }
+
+  /**
+   * Distance-attenuated layered explosion: crack + delayed shockwave boom + debris hiss.
    */
   playExplosion(distance = 60) {
     if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
       return;
     }
     const ctx = this.ctx;
-    const now = ctx.currentTime + 0.005;
-    const { sfxBus, brownBuffer } = this._nodes;
-    const atten = clamp(1 - distance / 650, 0.22, 1.0);
+    const delay = clamp(distance / 800, 0, 0.16);
+    const now = ctx.currentTime + 0.005 + delay;
+    const { sfxBus, brownBuffer, pinkBuffer } = this._nodes;
+    const atten = clamp(1 - distance / 750, 0.22, 1.0);
 
+    // 1. Sharp initial detonation crack
+    const crack = ctx.createBufferSource();
+    crack.buffer = pinkBuffer;
+    const cBpf = ctx.createBiquadFilter();
+    cBpf.type = 'bandpass';
+    cBpf.frequency.setValueAtTime(1650, now);
+    cBpf.Q.value = 0.85;
+    const cGain = ctx.createGain();
+    cGain.gain.setValueAtTime(0.001, now);
+    cGain.gain.linearRampToValueAtTime(0.42 * atten, now + 0.005);
+    cGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    crack.connect(cBpf);
+    cBpf.connect(cGain);
+    cGain.connect(sfxBus);
+    crack.onended = () => {
+      crack.disconnect();
+      cBpf.disconnect();
+      cGain.disconnect();
+    };
+    crack.start(now, Math.random() * 2.0, 0.16);
+
+    // 2. Heavy sub-bass shockwave thump
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(82, now);
-    sub.frequency.exponentialRampToValueAtTime(20, now + 0.85);
-    subGain.gain.setValueAtTime(0.001, now);
-    subGain.gain.linearRampToValueAtTime(0.55 * atten, now + 0.02);
-    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.88);
+    sub.frequency.setValueAtTime(88, now + 0.025);
+    sub.frequency.exponentialRampToValueAtTime(19, now + 0.95);
+    subGain.gain.setValueAtTime(0.001, now + 0.025);
+    subGain.gain.linearRampToValueAtTime(0.62 * atten, now + 0.045);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.98);
     sub.connect(subGain);
     subGain.connect(sfxBus);
     sub.onended = () => {
       sub.disconnect();
       subGain.disconnect();
     };
-    sub.start(now);
-    sub.stop(now + 0.9);
+    sub.start(now + 0.025);
+    sub.stop(now + 1.0);
 
+    // 3. Rolling blast rumble + shrapnel tail
     const blast = ctx.createBufferSource();
     blast.buffer = brownBuffer;
     const lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.Q.value = 1.2;
-    lpf.frequency.setValueAtTime(720, now);
-    lpf.frequency.exponentialRampToValueAtTime(95, now + 1.25);
+    lpf.Q.value = 1.25;
+    lpf.frequency.setValueAtTime(820, now + 0.02);
+    lpf.frequency.exponentialRampToValueAtTime(85, now + 1.45);
     const bGain = ctx.createGain();
-    bGain.gain.setValueAtTime(0.001, now);
-    bGain.gain.linearRampToValueAtTime(0.75 * atten, now + 0.015);
-    bGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+    bGain.gain.setValueAtTime(0.001, now + 0.02);
+    bGain.gain.linearRampToValueAtTime(0.8 * atten, now + 0.035);
+    bGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
     blast.connect(lpf);
     lpf.connect(bGain);
     bGain.connect(sfxBus);
@@ -651,7 +755,7 @@ export class WindFoxAudio {
       lpf.disconnect();
       bGain.disconnect();
     };
-    blast.start(now, Math.random() * 1.5, 1.28);
+    blast.start(now + 0.02, Math.random() * 1.5, 1.5);
   }
 
   /**

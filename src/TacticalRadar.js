@@ -46,7 +46,7 @@ export class TacticalRadar {
   constructor(compassCanvas, radarCanvas, options = {}) {
     this.compassCanvas = compassCanvas;
     this.radarCanvas = radarCanvas;
-    this.rangeMeters = options.rangeMeters ?? 900;
+    this.rangeMeters = options.rangeMeters ?? 1400;
     this.sweepAngle = 0;
     this.dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
 
@@ -327,7 +327,7 @@ export class TacticalRadar {
       ctx.fillText('H', px, py + 0.5);
     }
 
-    // Contacts: destroyed wrecks vs active smuggling trucks
+    // Contacts: destroyed wrecks vs active haulers & AA gun-truck escorts
     for (let i = 0; i < contacts.length; i++) {
       const c = contacts[i];
       this._projectLocal(heliState, cosY, sinY, radius, cx, cy, c.x, c.z);
@@ -344,10 +344,20 @@ export class TacticalRadar {
         continue;
       }
 
-      ctx.fillStyle = c.isLocked ? '#ffb84d' : '#ff5a47';
-      ctx.beginPath();
-      ctx.arc(px, py, c.isLocked ? 3.5 : 2.8, 0, Math.PI * 2);
-      ctx.fill();
+      if (c.isAA) {
+        ctx.fillStyle = c.isLocked ? '#ffe082' : '#ffb84d';
+        ctx.beginPath();
+        ctx.moveTo(px, py - 4.2);
+        ctx.lineTo(px + 3.8, py + 3.0);
+        ctx.lineTo(px - 3.8, py + 3.0);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = c.isLocked ? '#ffb84d' : '#ff5a47';
+        ctx.beginPath();
+        ctx.arc(px, py, c.isLocked ? 3.5 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       if (c.isLocked) {
         ctx.strokeStyle = '#ffb84d';

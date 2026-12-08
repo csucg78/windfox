@@ -118,6 +118,9 @@ export function createWindFox() {
     discrete24fps: true,
     modelLoaded: false,
     crashed: false,
+    hull: 100,
+    maxHull: 100,
+    damageFlashTimer: 0,
     crashReason: '',
     crashSpeedMps: 0,
     crashJustHappened: false,
@@ -769,6 +772,17 @@ export function createWindFox() {
     }
   }
 
+  function applyDamage(amount, hitPoint = null, reason = 'SHOT DOWN — AA FLAK') {
+    if (state.crashed || amount <= 0) return;
+    state.hull = Math.max(0, state.hull - amount);
+    state.damageFlashTimer = 0.28;
+    state.scrapeIntensity = Math.max(state.scrapeIntensity, 0.72);
+    state.scrapePoint.copy(hitPoint || state.position);
+    if (state.hull <= 0) {
+      triggerCrash(reason, 0, 1, 0, Math.max(24, state.velocity.length()));
+    }
+  }
+
   function resetToLair() {
     for (let i = 0; i < breakableParts.length; i++) {
       const part = breakableParts[i];
@@ -813,6 +827,9 @@ export function createWindFox() {
     state.engineRunning = true;
     state.rotorRpm = 348;
     state.crashed = false;
+    state.hull = 100;
+    state.maxHull = 100;
+    state.damageFlashTimer = 0;
     state.crashReason = '';
     state.crashSpeedMps = 0;
     state.crashJustHappened = false;
@@ -1020,6 +1037,9 @@ export function createWindFox() {
 
   function update(dt, input, getGroundHeight, lair = null) {
     const clampedDt = Math.min(dt, 0.05);
+    if (state.damageFlashTimer > 0) {
+      state.damageFlashTimer = Math.max(0, state.damageFlashTimer - clampedDt);
+    }
     state.crashJustHappened = false;
     state.secondaryBlast = false;
     state.scrapeIntensity = 0;
@@ -1400,6 +1420,9 @@ export function createWindFox() {
     }
 
     state.speed = horizSpeed;
+    if (state.landed && state.hull < state.maxHull) {
+      state.hull = Math.min(state.maxHull, state.hull + 18 * clampedDt);
+    }
     matrixWorldDirty = true;
   }
 
@@ -1411,6 +1434,7 @@ export function createWindFox() {
     setViewMode,
     getCockpitCameraTransform,
     getWeaponMuzzles,
+    applyDamage,
     resetToLair,
     update,
   };

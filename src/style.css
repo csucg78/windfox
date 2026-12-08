@@ -155,6 +155,50 @@ body {
   height: 7px;
 }
 
+.telem-hull-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(77, 255, 145, 0.12);
+}
+
+.hull-bar-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 2px;
+  background: rgba(2, 7, 5, 0.78);
+  border: 1px solid rgba(77, 255, 145, 0.22);
+  overflow: hidden;
+}
+
+.hull-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: #4dff91;
+  transition: width 80ms linear, background-color 120ms linear;
+}
+
+.hull-pct {
+  padding-bottom: 0;
+  font-size: 9px;
+  min-width: 28px;
+  text-align: right;
+}
+
+.telem-hull-row.hull-low .hull-bar-fill {
+  background: #ff5a47;
+}
+
+.telem-hull-row.hull-low .telem-label,
+.telem-hull-row.hull-low .hull-pct {
+  color: #ff6b57;
+}
+
+.hud.damage-flash {
+  box-shadow: inset 0 0 65px rgba(255, 55, 40, 0.55);
+}
+
 .hud-boost {
   width: 244px;
   display: flex;
@@ -339,6 +383,32 @@ body {
   opacity: 0.56;
 }
 
+.reticle-lock {
+  position: absolute;
+  inset: -4px;
+  border: 1.5px dashed transparent;
+  border-radius: 50%;
+  transition: transform 90ms linear, border-color 90ms linear;
+}
+
+.hud-reticle.is-locking .reticle-lock {
+  border-color: rgba(255, 184, 77, 0.85);
+  transform: scale(0.92) rotate(25deg);
+}
+
+.hud-reticle.is-locked .reticle-lock {
+  border: 2px solid #ffb84d;
+  transform: scale(0.76);
+}
+
+.hud-reticle.is-overheat .reticle-ring {
+  border-color: #ff5a47;
+}
+
+.hud-reticle.is-overheat .reticle-cross {
+  background: #ff5a47;
+}
+
 .hud.cockpit-view .hud-reticle {
   opacity: 0.85;
 }
@@ -419,8 +489,12 @@ body {
   box-shadow: 0 0 8px rgba(255, 107, 87, 0.45);
 }
 
-.target-marker.is-locked {
+.target-marker.is-aa {
   color: #ffb84d;
+}
+
+.target-marker.is-locked {
+  color: #ffdd66;
 }
 
 .target-marker.is-locked .target-diamond {

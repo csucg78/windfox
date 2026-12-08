@@ -56,6 +56,13 @@
                 </div>
               </div>
             </div>
+            <div id="hud-hull-row" class="telem-hull-row">
+              <span class="telem-label">HULL</span>
+              <div class="hull-bar-track">
+                <div id="hud-hull-fill" class="hull-bar-fill"></div>
+              </div>
+              <span id="hud-hull-pct" class="telem-unit hull-pct">100%</span>
+            </div>
           </div>
         </div>
 
@@ -80,7 +87,7 @@
               <span class="telem-label">TRUCKS</span>
               <div class="seg-bay seg-bay-mini">
                 <span id="hud-trucks-rem" class="telem-seg"></span>
-                <span class="telem-unit">/ 06</span>
+                <span class="telem-unit">/ 15</span>
               </div>
             </div>
           </div>
@@ -104,6 +111,7 @@
       <div id="hud-targets" class="hud-targets is-hidden" aria-hidden="true"></div>
 
       <div id="hud-reticle" class="hud-reticle" aria-hidden="true">
+        <div id="reticle-lock" class="reticle-lock"></div>
         <div class="reticle-ring"></div>
         <div class="reticle-cross reticle-h"></div>
         <div class="reticle-cross reticle-v"></div>
@@ -111,15 +119,15 @@
 
       <div id="hud-complete" class="hud-panel hud-complete is-hidden">
         <div class="complete-title">MISSION COMPLETE // JENSEN'S MISTAKE</div>
-        <div class="complete-sub">ALL 6 GPU SMUGGLING TRUCKS DESTROYED</div>
-        <div id="hud-complete-stats" class="complete-stats">ILLEGAL GPUS VAPORIZED: 48,000 · TIME: 00:00</div>
+        <div class="complete-sub">ALL 15 CONVOY TRUCKS DESTROYED</div>
+        <div id="hud-complete-stats" class="complete-stats">ILLEGAL GPUS VAPORIZED: 96,000 · TIME: 00:00</div>
         <button id="hud-replay-btn" class="hud-replay-btn" type="button">PLAY AGAIN (P)</button>
       </div>
 
       <div id="hud-crash" class="hud-panel hud-crash is-hidden">
         <div class="crash-title">AIRCRAFT DESTROYED // MAYDAY</div>
         <div id="hud-crash-reason" class="crash-sub">TERRAIN / CLIFF IMPACT</div>
-        <div id="hud-crash-stats" class="crash-stats">IMPACT SPEED: 000 MPH · TRUCKS REMAINING: 06</div>
+        <div id="hud-crash-stats" class="crash-stats">IMPACT SPEED: 000 MPH · TRUCKS REMAINING: 15</div>
         <button id="hud-crash-retry-btn" class="hud-crash-btn" type="button">RELAUNCH FROM LAIR (P)</button>
       </div>
 
@@ -128,7 +136,7 @@
           <div id="hud-radar-panel" class="hud-panel hud-radar is-hidden">
             <div class="radar-header">
               <span class="telem-label">TAC RADAR</span>
-              <span class="telem-label">900M</span>
+              <span class="telem-label">1400M</span>
             </div>
             <canvas id="hud-radar-canvas" aria-label="Tactical radar scope"></canvas>
           </div>
