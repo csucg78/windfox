@@ -1,0 +1,729 @@
+/**
+ * Procedural 1980s Bell 222A / Airwolf interior soundscape synthesizer.
+ * Zero audio files: synthesizes the enclosed fuselage acoustics, 11.6 Hz
+ * two-bladed rotor thump, cabin structural modes, twin-turboshaft whine,
+ * supersonic 300 mph turbojet afterburner spool, and cockpit avionics bursts
+ * entirely via the native Web Audio API.
+ */
+
+const MASTER_NOMINAL_GAIN = 0.78;
+const CRUISE_MAX_SPEED_MPS = 60;
+const NOMINAL_ROTOR_RPM = 348;
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+export class WindFoxAudio {
+  constructor() {
+    this.ctx = null;
+    this.ready = false;
+    this.muted = false;
+    this.jetLevel = 0;
+    this.nextAmbientTimer = 3.5;
+
+    // Edge-trigger state trackers (initialized on first update frame)
+    this.initializedFlags = false;
+    this.prevWeaponsOut = false;
+    this.prevGearDown = true;
+    this.prevTurboFuel = 1.0;
+    this.prevRefueling = false;
+    this.prevTurbo = false;
+
+    this._nodes = null;
+    this._sources = [];
+  }
+
+  /**
+   * Lazily initializes and resumes the AudioContext on a user gesture.
+   * Safe to call repeatedly.
+   */
+  unlock() {
+    if (typeof window === 'undefined') return false;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return false;
+
+    try {
+      if (!this.ctx) {
+        this.ctx = new AudioCtx();
+        this._buildGraph();
+      }
+      if (this.ctx.state === 'suspended') {
+        const resumePromise = this.ctx.resume();
+        if (resumePromise && typeof resumePromise.catch === 'function') {
+          resumePromise.catch(() => {});
+        }
+      }
+      if (this._nodes) {
+        const now = this.ctx.currentTime;
+        const targetGain = this.muted ? 0 : MASTER_NOMINAL_GAIN;
+        this._nodes.masterGain.gain.setTargetAtTime(targetGain, now, 0.04);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    if (!this.muted) {
+      this.unlock();
+    }
+    if (this.ctx && this._nodes) {
+      const now = this.ctx.currentTime;
+      this._nodes.masterGain.gain.setTargetAtTime(
+        this.muted ? 0 : MASTER_NOMINAL_GAIN,
+        now,
+        0.04
+      );
+    }
+  }
+
+  toggleMute() {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  getStatus() {
+    if (!this.ctx || !this.ready || this.ctx.state !== 'running') {
+      return 'STANDBY';
+    }
+    return this.muted ? 'MUTE' : 'ON';
+  }
+
+  _createNoiseBuffers(ctx) {
+    const durationSec = 4;
+    const length = Math.floor(ctx.sampleRate * durationSec);
+
+    // Warm brown noise (leaky integrator) for muffled sub-200 Hz rotor thump & thrust
+    const brownBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const brownData = brownBuffer.getChannelData(0);
+    let lastOut = 0;
+    let maxBrown = 1e-6;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.025 * white) / 1.025;
+      brownData[i] = lastOut;
+      const absVal = Math.abs(lastOut);
+      if (absVal > maxBrown) maxBrown = absVal;
+    }
+    // Cross-fade loop seam & normalize
+    const crossSamples = Math.min(2048, Math.floor(length * 0.05));
+    for (let i = 0; i < crossSamples; i++) {
+      const t = i / crossSamples;
+      brownData[i] = brownData[i] * t + brownData[length - crossSamples + i] * (1 - t);
+    }
+    const brownScale = 0.85 / maxBrown;
+    for (let i = 0; i < length; i++) {
+      brownData[i] *= brownScale;
+    }
+
+    // Paul Kellet 7-pole pink noise filter for enclosed cabin airflow & jet roar
+    const pinkBuffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const pinkData = pinkBuffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    let b3 = 0;
+    let b4 = 0;
+    let b5 = 0;
+    let b6 = 0;
+    let maxPink = 1e-6;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+      b6 = white * 0.115926;
+      pinkData[i] = pink;
+      const absVal = Math.abs(pink);
+      if (absVal > maxPink) maxPink = absVal;
+    }
+    for (let i = 0; i < crossSamples; i++) {
+      const t = i / crossSamples;
+      pinkData[i] = pinkData[i] * t + pinkData[length - crossSamples + i] * (1 - t);
+    }
+    const pinkScale = 0.85 / maxPink;
+    for (let i = 0; i < length; i++) {
+      pinkData[i] *= pinkScale;
+    }
+
+    return { brownBuffer, pinkBuffer };
+  }
+
+  _buildGraph() {
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const { brownBuffer, pinkBuffer } = this._createNoiseBuffers(ctx);
+
+    // Master Cabin Bus
+    const cabinSum = ctx.createGain();
+    cabinSum.gain.value = 1.0;
+
+    const cabinLowShelf = ctx.createBiquadFilter();
+    cabinLowShelf.type = 'lowshelf';
+    cabinLowShelf.frequency.value = 130;
+    cabinLowShelf.gain.value = 3.5;
+
+    const cabinAirLPF = ctx.createBiquadFilter();
+    cabinAirLPF.type = 'lowpass';
+    cabinAirLPF.frequency.value = 5200;
+    cabinAirLPF.Q.value = 0.7;
+
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -14;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.008;
+    compressor.release.value = 0.15;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0, now);
+
+    // Avionics bus bypasses heavy low-end cabin coloration so telemetry pings stay crisp
+    const avionicsBus = ctx.createGain();
+    avionicsBus.gain.value = 1.0;
+
+    cabinSum.connect(cabinLowShelf);
+    cabinLowShelf.connect(cabinAirLPF);
+    avionicsBus.connect(cabinAirLPF);
+    cabinAirLPF.connect(compressor);
+    compressor.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    // Looping noise sources
+    const brownSrcRotor = ctx.createBufferSource();
+    brownSrcRotor.buffer = brownBuffer;
+    brownSrcRotor.loop = true;
+
+    const brownSrcJet = ctx.createBufferSource();
+    brownSrcJet.buffer = brownBuffer;
+    brownSrcJet.loop = true;
+
+    const pinkSrcAirflow = ctx.createBufferSource();
+    pinkSrcAirflow.buffer = pinkBuffer;
+    pinkSrcAirflow.loop = true;
+
+    const pinkSrcJet = ctx.createBufferSource();
+    pinkSrcJet.buffer = pinkBuffer;
+    pinkSrcJet.loop = true;
+
+    // Layer 1: Two-bladed Bell 222 Cabin Rotor Thump & Airframe Resonances
+    const rotorLPF = ctx.createBiquadFilter();
+    rotorLPF.type = 'lowpass';
+    rotorLPF.frequency.value = 210;
+    rotorLPF.Q.value = 2.2;
+
+    const rotorThumpVca = ctx.createGain();
+    rotorThumpVca.gain.setValueAtTime(0.26, now);
+
+    const bladeLfo1 = ctx.createOscillator();
+    bladeLfo1.type = 'sine';
+    bladeLfo1.frequency.setValueAtTime(11.6, now);
+
+    const bladeLfo2 = ctx.createOscillator();
+    bladeLfo2.type = 'sine';
+    bladeLfo2.frequency.setValueAtTime(23.2, now);
+
+    const bladeModGain1 = ctx.createGain();
+    bladeModGain1.gain.setValueAtTime(0.18, now);
+
+    const bladeModGain2 = ctx.createGain();
+    bladeModGain2.gain.setValueAtTime(0.063, now);
+
+    brownSrcRotor.connect(rotorLPF);
+    rotorLPF.connect(rotorThumpVca);
+    rotorThumpVca.connect(cabinSum);
+
+    bladeLfo1.connect(bladeModGain1);
+    bladeLfo2.connect(bladeModGain2);
+    bladeModGain1.connect(rotorThumpVca.gain);
+    bladeModGain2.connect(rotorThumpVca.gain);
+
+    // 58.6 Hz Cabin Drum + 145 / 179 / 249 Hz Airframe Harmonic Cluster
+    const drumOsc = ctx.createOscillator();
+    drumOsc.type = 'sine';
+    drumOsc.frequency.setValueAtTime(58.6, now);
+
+    const drumVca = ctx.createGain();
+    drumVca.gain.setValueAtTime(0.2, now);
+
+    const drumModGain = ctx.createGain();
+    drumModGain.gain.setValueAtTime(0.05, now);
+
+    drumOsc.connect(drumVca);
+    drumVca.connect(cabinSum);
+    bladeLfo1.connect(drumModGain);
+    drumModGain.connect(drumVca.gain);
+
+    const mode145Osc = ctx.createOscillator();
+    mode145Osc.type = 'triangle';
+    mode145Osc.frequency.setValueAtTime(145, now);
+
+    const mode179Osc = ctx.createOscillator();
+    mode179Osc.type = 'sine';
+    mode179Osc.frequency.setValueAtTime(179, now);
+
+    const mode249Osc = ctx.createOscillator();
+    mode249Osc.type = 'sine';
+    mode249Osc.frequency.setValueAtTime(249, now);
+
+    const modesLPF = ctx.createBiquadFilter();
+    modesLPF.type = 'lowpass';
+    modesLPF.frequency.value = 380;
+    modesLPF.Q.value = 0.8;
+
+    const modesGain = ctx.createGain();
+    modesGain.gain.setValueAtTime(0.085, now);
+
+    mode145Osc.connect(modesLPF);
+    mode179Osc.connect(modesLPF);
+    mode249Osc.connect(modesLPF);
+    modesLPF.connect(modesGain);
+    modesGain.connect(cabinSum);
+
+    // Layer 2: Twin Turboshaft 520 Hz Gearbox Hum & 2780 Hz Inverter Shimmer + Cabin Airflow
+    const gearboxOscA = ctx.createOscillator();
+    gearboxOscA.type = 'triangle';
+    gearboxOscA.frequency.setValueAtTime(519, now);
+
+    const gearboxOscB = ctx.createOscillator();
+    gearboxOscB.type = 'sine';
+    gearboxOscB.frequency.setValueAtTime(523, now);
+
+    const gearboxBPF = ctx.createBiquadFilter();
+    gearboxBPF.type = 'bandpass';
+    gearboxBPF.frequency.value = 520;
+    gearboxBPF.Q.value = 3.2;
+
+    const gearboxGain = ctx.createGain();
+    gearboxGain.gain.setValueAtTime(0.065, now);
+
+    gearboxOscA.connect(gearboxBPF);
+    gearboxOscB.connect(gearboxBPF);
+    gearboxBPF.connect(gearboxGain);
+    gearboxGain.connect(cabinSum);
+
+    const invOscA = ctx.createOscillator();
+    invOscA.type = 'sine';
+    invOscA.frequency.setValueAtTime(2775, now);
+
+    const invOscB = ctx.createOscillator();
+    invOscB.type = 'sine';
+    invOscB.frequency.setValueAtTime(2783, now);
+
+    const invGain = ctx.createGain();
+    invGain.gain.setValueAtTime(0.012, now);
+
+    invOscA.connect(invGain);
+    invOscB.connect(invGain);
+    invGain.connect(cabinSum);
+
+    const airflowBPF = ctx.createBiquadFilter();
+    airflowBPF.type = 'bandpass';
+    airflowBPF.frequency.value = 260;
+    airflowBPF.Q.value = 0.75;
+
+    const airflowGain = ctx.createGain();
+    airflowGain.gain.setValueAtTime(0.03, now);
+
+    pinkSrcAirflow.connect(airflowBPF);
+    airflowBPF.connect(airflowGain);
+    airflowGain.connect(cabinSum);
+
+    // Layer 3: 300 MPH Supersonic Turbojet Afterburner & Spool-Up/Down
+    const jetOscA = ctx.createOscillator();
+    jetOscA.type = 'sine';
+    jetOscA.frequency.setValueAtTime(620, now);
+
+    const jetOscB = ctx.createOscillator();
+    jetOscB.type = 'sawtooth';
+    jetOscB.frequency.setValueAtTime(1040, now);
+
+    const jetWhineLPF = ctx.createBiquadFilter();
+    jetWhineLPF.type = 'lowpass';
+    jetWhineLPF.frequency.value = 3200;
+    jetWhineLPF.Q.value = 0.8;
+
+    const jetWhineGain = ctx.createGain();
+    jetWhineGain.gain.setValueAtTime(0, now);
+
+    jetOscA.connect(jetWhineGain);
+    jetOscB.connect(jetWhineLPF);
+    jetWhineLPF.connect(jetWhineGain);
+    jetWhineGain.connect(cabinSum);
+
+    const jetRoarBPF = ctx.createBiquadFilter();
+    jetRoarBPF.type = 'bandpass';
+    jetRoarBPF.frequency.value = 240;
+    jetRoarBPF.Q.value = 1.0;
+
+    const jetRoarGain = ctx.createGain();
+    jetRoarGain.gain.setValueAtTime(0, now);
+
+    pinkSrcJet.connect(jetRoarBPF);
+    jetRoarBPF.connect(jetRoarGain);
+    jetRoarGain.connect(cabinSum);
+
+    const jetSubLPF = ctx.createBiquadFilter();
+    jetSubLPF.type = 'lowpass';
+    jetSubLPF.frequency.value = 110;
+    jetSubLPF.Q.value = 0.9;
+
+    const jetSubGain = ctx.createGain();
+    jetSubGain.gain.setValueAtTime(0, now);
+
+    brownSrcJet.connect(jetSubLPF);
+    jetSubLPF.connect(jetSubGain);
+    jetSubGain.connect(cabinSum);
+
+    const allSources = [
+      brownSrcRotor,
+      brownSrcJet,
+      pinkSrcAirflow,
+      pinkSrcJet,
+      bladeLfo1,
+      bladeLfo2,
+      drumOsc,
+      mode145Osc,
+      mode179Osc,
+      mode249Osc,
+      gearboxOscA,
+      gearboxOscB,
+      invOscA,
+      invOscB,
+      jetOscA,
+      jetOscB,
+    ];
+    for (const src of allSources) {
+      src.start(now);
+    }
+
+    this._sources = allSources;
+    this._nodes = {
+      masterGain,
+      avionicsBus,
+      rotorLPF,
+      rotorThumpVca,
+      bladeLfo1,
+      bladeLfo2,
+      bladeModGain1,
+      bladeModGain2,
+      drumOsc,
+      drumVca,
+      drumModGain,
+      mode145Osc,
+      mode179Osc,
+      mode249Osc,
+      modesGain,
+      gearboxOscA,
+      gearboxOscB,
+      gearboxBPF,
+      gearboxGain,
+      invOscA,
+      invOscB,
+      invGain,
+      airflowBPF,
+      airflowGain,
+      jetOscA,
+      jetOscB,
+      jetWhineGain,
+      jetRoarBPF,
+      jetRoarGain,
+      jetSubLPF,
+      jetSubGain,
+    };
+
+    this.ready = true;
+  }
+
+  _playTone(freq, startTime, duration, gainPeak, type = 'sine', endFreq = null) {
+    if (!this.ctx || !this._nodes) return;
+    const ctx = this.ctx;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+
+    osc.type = type;
+    osc.frequency.setValueAtTime(Math.max(20, freq), startTime);
+    if (endFreq !== null && endFreq !== freq) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), startTime + duration);
+    }
+
+    const attack = Math.min(0.005, duration * 0.25);
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(gainPeak, startTime + attack);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+
+    osc.connect(env);
+    env.connect(this._nodes.avionicsBus);
+
+    osc.onended = () => {
+      osc.disconnect();
+      env.disconnect();
+    };
+
+    osc.start(startTime);
+    osc.stop(startTime + duration + 0.01);
+  }
+
+  _triggerAmbientTelemetry() {
+    const now = this.ctx.currentTime + 0.01;
+    const roll = Math.random();
+
+    if (roll < 0.42) {
+      // 1980s dual-tone data-bus chatter alternating 516 Hz <-> 844 Hz
+      const count = 5 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < count; i++) {
+        const freq = i % 2 === 0 ? 516 : 844;
+        this._playTone(freq, now + i * 0.062, 0.052, 0.032, 'sine');
+      }
+    } else if (roll < 0.78) {
+      // Crisp 1638 Hz radar/sonar ping + softer 1178 Hz echo
+      this._playTone(1638, now, 0.14, 0.042, 'sine');
+      this._playTone(1178, now + 0.19, 0.1, 0.018, 'sine');
+    } else {
+      // High-band telemetry trill
+      const seq = [2531, 2777, 3850];
+      for (let i = 0; i < seq.length; i++) {
+        this._playTone(seq[i], now + i * 0.048, 0.04, 0.016, 'triangle');
+      }
+    }
+  }
+
+  _triggerWeaponsDeploy(armed) {
+    const now = this.ctx.currentTime + 0.01;
+    if (armed) {
+      const burst = [950, 1310, 1720, 2280, 2780, 3460, 2780, 1638];
+      for (let i = 0; i < burst.length; i++) {
+        this._playTone(burst[i], now + i * 0.042, 0.038, 0.045, 'triangle');
+      }
+      this._playTone(1638, now + burst.length * 0.042, 0.16, 0.065, 'sine');
+    } else {
+      const stow = [1638, 1180, 844];
+      for (let i = 0; i < stow.length; i++) {
+        this._playTone(stow[i], now + i * 0.052, 0.045, 0.036, 'sine');
+      }
+    }
+  }
+
+  _triggerGearServo(gearDown) {
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+
+    const osc = ctx.createOscillator();
+    const lpf = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    const startFreq = gearDown ? 180 : 105;
+    const endFreq = gearDown ? 105 : 180;
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.45);
+
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 360;
+    lpf.Q.value = 1.4;
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.055, now + 0.03);
+    env.gain.setValueAtTime(0.05, now + 0.34);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+
+    osc.connect(lpf);
+    lpf.connect(env);
+    env.connect(this._nodes.avionicsBus);
+
+    osc.onended = () => {
+      osc.disconnect();
+      lpf.disconnect();
+      env.disconnect();
+    };
+
+    osc.start(now);
+    osc.stop(now + 0.47);
+
+    // Cabin mechanical lock thud at end of travel
+    this._playTone(75, now + 0.42, 0.09, 0.08, 'sine', 52);
+  }
+
+  _triggerBoostEmptyWarning() {
+    const now = this.ctx.currentTime + 0.01;
+    const notes = [844, 516, 516];
+    for (let i = 0; i < notes.length; i++) {
+      this._playTone(notes[i], now + i * 0.09, 0.07, 0.048, 'triangle');
+    }
+  }
+
+  _triggerBoostReadyChime() {
+    const now = this.ctx.currentTime + 0.01;
+    const notes = [844, 1180, 1638];
+    for (let i = 0; i < notes.length; i++) {
+      this._playTone(notes[i], now + i * 0.075, 0.09, 0.042, 'sine');
+    }
+  }
+
+  _triggerTurboIgnition() {
+    const now = this.ctx.currentTime + 0.005;
+    this._playTone(90, now, 0.18, 0.14, 'sine', 48);
+  }
+
+  update(dt, state, input) {
+    if (!state) return;
+
+    if (!this.initializedFlags) {
+      this.initializedFlags = true;
+      this.prevWeaponsOut = Boolean(state.weaponsOut);
+      this.prevGearDown = Boolean(state.gearDown);
+      this.prevTurboFuel = typeof state.turboFuel === 'number' ? state.turboFuel : 1.0;
+      this.prevRefueling = Boolean(state.refueling);
+      this.prevTurbo = Boolean(state.turbo);
+    }
+
+    const clampedDt = clamp(dt || 0, 0, 0.05);
+
+    // Smooth turbojet spool-up (fast) & spool-down (dramatic turbine decay)
+    const jetRate = state.turbo ? 6.5 : 1.55;
+    const jetTarget = state.turbo ? 1.0 : 0.0;
+    this.jetLevel += (jetTarget - this.jetLevel) * (1 - Math.exp(-jetRate * clampedDt));
+
+    if (!this.ready || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      this.prevWeaponsOut = Boolean(state.weaponsOut);
+      this.prevGearDown = Boolean(state.gearDown);
+      this.prevTurboFuel = typeof state.turboFuel === 'number' ? state.turboFuel : 1.0;
+      this.prevRefueling = Boolean(state.refueling);
+      this.prevTurbo = Boolean(state.turbo);
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const tau = 0.03;
+    const nodes = this._nodes;
+
+    const rpm = Math.max(0, state.rotorRpm || 0);
+    const rpmRatio = clamp(rpm / NOMINAL_ROTOR_RPM, 0, 1.15);
+    const rpmEnvelope = clamp(rpm / 180, 0, 1);
+    const bladePassHz = Math.max(0.5, (rpm / 60) * 2);
+
+    const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
+    const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
+    const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
+    const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
+
+    // Layer 1 updates
+    nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
+    nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
+
+    nodes.rotorLPF.frequency.setTargetAtTime(
+      85 + rpmRatio * 125 + collectiveLoad * 35,
+      now,
+      tau
+    );
+    const thumpBase = (0.24 + collectiveLoad * 0.05) * rpmEnvelope;
+    const thumpMod1 = (0.17 + collectiveLoad * 0.06) * rpmEnvelope;
+    nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
+    nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
+    nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
+
+    nodes.drumOsc.frequency.setTargetAtTime(Math.max(12, 58.6 * rpmRatio), now, tau);
+    nodes.drumVca.gain.setTargetAtTime(0.2 * rpmEnvelope, now, tau);
+    nodes.drumModGain.gain.setTargetAtTime(0.05 * rpmEnvelope, now, tau);
+
+    nodes.mode145Osc.frequency.setTargetAtTime(Math.max(20, 145 * rpmRatio), now, tau);
+    nodes.mode179Osc.frequency.setTargetAtTime(Math.max(24, 179 * rpmRatio), now, tau);
+    nodes.mode249Osc.frequency.setTargetAtTime(Math.max(30, 249 * rpmRatio), now, tau);
+    nodes.modesGain.gain.setTargetAtTime(0.085 * rpmEnvelope, now, tau);
+
+    // Layer 2 updates
+    const turbineScale = 0.45 + 0.55 * rpmRatio;
+    nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
+    nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
+    nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
+    nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
+
+    const invScale = 0.52 + 0.48 * rpmRatio;
+    nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
+    nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
+    nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
+
+    nodes.airflowBPF.frequency.setTargetAtTime(260 + speedRatio * 240, now, tau);
+    nodes.airflowGain.gain.setTargetAtTime(
+      (0.03 + speedRatio * 0.06) * (0.25 + 0.75 * rpmEnvelope),
+      now,
+      tau
+    );
+
+    // Layer 3 updates (300 mph supersonic turbojet)
+    const jl = this.jetLevel;
+    nodes.jetOscA.frequency.setTargetAtTime(620 + jl * 1240, now, tau);
+    nodes.jetOscB.frequency.setTargetAtTime(1040 + jl * 1880, now, tau);
+    nodes.jetWhineGain.gain.setTargetAtTime(jl * 0.048, now, tau);
+
+    nodes.jetRoarBPF.frequency.setTargetAtTime(240 + jl * 920, now, tau);
+    nodes.jetRoarGain.gain.setTargetAtTime(jl * 0.24, now, tau);
+
+    nodes.jetSubLPF.frequency.setTargetAtTime(110 + jl * 80, now, tau);
+    nodes.jetSubGain.gain.setTargetAtTime(jl * 0.28, now, tau);
+
+    // Layer 4: Event-driven tactical edge triggers
+    if (!this.muted) {
+      if (state.weaponsOut !== this.prevWeaponsOut) {
+        this._triggerWeaponsDeploy(Boolean(state.weaponsOut));
+      }
+      if (state.gearDown !== this.prevGearDown) {
+        this._triggerGearServo(Boolean(state.gearDown));
+      }
+      if (this.prevTurboFuel > 0 && state.turboFuel <= 0) {
+        this._triggerBoostEmptyWarning();
+      }
+      if (this.prevRefueling && !state.refueling && state.turboFuel >= 0.995) {
+        this._triggerBoostReadyChime();
+      }
+      if (!this.prevTurbo && state.turbo) {
+        this._triggerTurboIgnition();
+      }
+
+      // Ambient periodic 1980s avionics computer chatter
+      if (state.engineRunning && rpm > 200) {
+        this.nextAmbientTimer -= clampedDt;
+        if (this.nextAmbientTimer <= 0) {
+          this._triggerAmbientTelemetry();
+          this.nextAmbientTimer = 5.5 + Math.random() * 6.0;
+        }
+      }
+    }
+
+    this.prevWeaponsOut = Boolean(state.weaponsOut);
+    this.prevGearDown = Boolean(state.gearDown);
+    this.prevTurboFuel = typeof state.turboFuel === 'number' ? state.turboFuel : 1.0;
+    this.prevRefueling = Boolean(state.refueling);
+    this.prevTurbo = Boolean(state.turbo);
+  }
+
+  dispose() {
+    for (const src of this._sources) {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // Ignore already-stopped nodes
+      }
+    }
+    this._sources = [];
+    this._nodes = null;
+    this.ready = false;
+
+    if (this.ctx) {
+      try {
+        this.ctx.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ctx = null;
+    }
+  }
+}

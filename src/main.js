@@ -2,11 +2,15 @@ import * as THREE from 'three';
 import { createDesertWorld } from './terrain.js';
 import { createWindFox } from './helicopter.js';
 import { SegmentDisplay } from './SegmentDisplay.js';
+import { WindFoxAudio } from './WindFoxAudio.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
+const audioBtnEl = document.getElementById('hud-audio-btn');
+const audioStateEl = document.getElementById('hud-audio-state');
+const cockpitAudio = new WindFoxAudio();
 
 const BOOST_BAR_COUNT = 16;
 const boostBars = [];
@@ -169,15 +173,33 @@ window.addEventListener('keydown', (event) => {
   if (preventedKeys.has(event.code)) {
     event.preventDefault();
   }
+  cockpitAudio.unlock();
   if (!event.repeat) {
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
     if (event.code === 'KeyV') resetOrbitCamera();
+    if (event.code === 'KeyM') cockpitAudio.toggleMute();
   }
   keys.add(event.code);
 });
+
+window.addEventListener('pointerdown', (event) => {
+  if (audioBtnEl && audioBtnEl.contains(event.target)) return;
+  cockpitAudio.unlock();
+});
+
+if (audioBtnEl) {
+  audioBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (cockpitAudio.getStatus() === 'STANDBY') {
+      cockpitAudio.setMuted(false);
+    } else {
+      cockpitAudio.toggleMute();
+    }
+  });
+}
 
 window.addEventListener('keyup', (event) => {
   keys.delete(event.code);
@@ -358,6 +380,13 @@ function updateHUD() {
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
   hudBoostEl.classList.toggle('boost-refuel', refueling);
+
+  if (audioStateEl && audioBtnEl) {
+    const audioStatus = cockpitAudio.getStatus();
+    audioStateEl.textContent = audioStatus;
+    audioBtnEl.classList.toggle('audio-on', audioStatus === 'ON');
+    audioBtnEl.classList.toggle('audio-muted', audioStatus === 'MUTE');
+  }
 }
 
 function animate(now) {
@@ -369,6 +398,7 @@ function animate(now) {
   const input = readInput();
   windfox.update(dt, input, desert.getGroundHeight);
   desert.update(windfox.state.position);
+  cockpitAudio.update(dt, windfox.state, input);
 
   // Update chase & orbital camera
   const { position, yaw, turbo, speed } = windfox.state;

@@ -37,6 +37,7 @@ npm run preview
 | `Option (Alt) + Scroll` / `Option + Drag` | Orbit camera 360° around WindFox |
 | `Scroll` | Zoom camera in / out |
 | `V` / `Double-Click` | Reset camera to chase view |
+| `M` | Toggle synthesized interior cockpit audio on / mute |
 
 ## Project Layout
 
@@ -45,6 +46,7 @@ npm run preview
 - `src/SegmentDisplay.js` — Procedural beveled SVG 7-segment (numeric) & 14-segment (alphanumeric) LED/VFD display renderer
 - `src/terrain.js` — Infinite chunk-streamed Monument Valley canyon heightfield, horizon-locked sunset sky dome, fog, and Lair helipad
 - `src/RotorStrobeSystem.js` — Self-contained 1980s 35mm 24 fps / 180° shutter rotor GLSL shader & stroboscopic drift controller
+- `src/WindFoxAudio.js` — Zero-asset Web Audio API procedural Bell 222A interior synthesizer (11.6 Hz blade-pass rotor thump, cabin resonances, twin-turboshaft whine, 300 mph turbojet spool, and 1980s avionics telemetry)
 - `src/helicopter.js` — Bell 222A `windfox.glb` loader, 35mm main rotor strobe integration, tail rotor, animated gear/weapons, afterburners, and arcade flight physics
 - `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, damped chase camera, input handling, and HUD telemetry loop
 - `scripts/export_airwolf.py` — Headless Blender script that bakes procedural two-tone materials and exports `public/models/windfox.glb`
@@ -54,4 +56,4 @@ npm run preview
 - Twin chin chain-gun tracers and heat-seeking pod missiles
 - Desert patrol gunships, radar sites, and canyon target rings
 - Secret desert "Lair" underground hangar launch & landing sequence
-- Web Audio API 1980s synthwave bassline and turbine/rotor sound synthesis
+- Web Audio API 1980s synthwave bassline music track
