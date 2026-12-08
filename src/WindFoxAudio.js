@@ -655,6 +655,56 @@ export class WindFoxAudio {
   }
 
   /**
+   * Metallic crunch & hull thud for non-fatal scrapes and wreckage bounces.
+   */
+  playImpactScrape(intensity = 0.6) {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const { sfxBus, pinkBuffer } = this._nodes;
+    const lvl = clamp(intensity, 0.15, 1.0);
+
+    const thud = ctx.createOscillator();
+    const thudGain = ctx.createGain();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(110, now);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+    thudGain.gain.setValueAtTime(0.001, now);
+    thudGain.gain.linearRampToValueAtTime(0.32 * lvl, now + 0.008);
+    thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+    thud.connect(thudGain);
+    thudGain.connect(sfxBus);
+    thud.onended = () => {
+      thud.disconnect();
+      thudGain.disconnect();
+    };
+    thud.start(now);
+    thud.stop(now + 0.22);
+
+    const scrape = ctx.createBufferSource();
+    scrape.buffer = pinkBuffer;
+    const bpf = ctx.createBiquadFilter();
+    bpf.type = 'bandpass';
+    bpf.frequency.value = 1400;
+    bpf.Q.value = 1.6;
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.001, now);
+    sGain.gain.linearRampToValueAtTime(0.28 * lvl, now + 0.01);
+    sGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    scrape.connect(bpf);
+    bpf.connect(sGain);
+    sGain.connect(sfxBus);
+    scrape.onended = () => {
+      scrape.disconnect();
+      bpf.disconnect();
+      sGain.disconnect();
+    };
+    scrape.start(now, Math.random() * 2.0, 0.24);
+  }
+
+  /**
    * 1980s ascending synth arpeggio when all targets are destroyed.
    */
   playMissionComplete() {

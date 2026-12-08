@@ -498,6 +498,70 @@ body {
   box-shadow: 0 0 12px rgba(77, 255, 145, 0.4);
 }
 
+.hud-crash {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 20px 28px;
+  text-align: center;
+  border-color: rgba(255, 79, 66, 0.85);
+  box-shadow: 0 0 36px rgba(255, 79, 66, 0.3), inset 0 0 24px rgba(255, 79, 66, 0.16);
+}
+
+.hud-crash.is-hidden {
+  display: none;
+}
+
+.crash-title {
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 0.16em;
+  color: #ff5a47;
+}
+
+.crash-sub {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #ffb84d;
+}
+
+.crash-stats {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: rgba(255, 210, 195, 0.92);
+}
+
+.hud-crash-btn {
+  margin-top: 4px;
+  pointer-events: auto;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  padding: 7px 16px;
+  border-radius: 3px;
+  border: 1px solid #ff5a47;
+  background: rgba(255, 79, 66, 0.18);
+  color: #ffd6cf;
+  transition: background 120ms, box-shadow 120ms;
+}
+
+.hud-crash-btn:hover {
+  background: rgba(255, 79, 66, 0.32);
+  box-shadow: 0 0 12px rgba(255, 79, 66, 0.45);
+}
+
+.hud.is-crashed .hud-telemetry,
+.hud.is-crashed .hud-mission {
+  border-color: rgba(255, 79, 66, 0.78);
+  color: #ff6b57;
+}
+
 .reticle-ring {
   position: absolute;
   inset: 10px;

@@ -1131,11 +1131,100 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     ],
   };
 
+  function spawnCrashExplosion(pos) {
+    const fb = spawnFromPool(
+      fireballPool,
+      'flash',
+      pos.x,
+      pos.y + 1.5,
+      pos.z,
+      0xff9830,
+      0.98,
+      2.4,
+      15.0,
+      0.95
+    );
+    fb.velocity.set(0, 5.5, 0);
+
+    const ring = spawnFromPool(
+      shockRingPool,
+      'flash',
+      pos.x,
+      pos.y + 0.5,
+      pos.z,
+      0xffb84d,
+      0.88,
+      2.0,
+      24.0,
+      0.78
+    );
+    ring.velocity.set(0, 0, 0);
+
+    for (let i = 0; i < 14; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 10 + Math.random() * 20;
+      const shard = spawnFromPool(
+        shardPool,
+        'debris',
+        pos.x,
+        pos.y + 1.8,
+        pos.z,
+        i % 3 === 0 ? 0xff7033 : 0x262628,
+        1.0,
+        0.95,
+        0.3,
+        1.6 + Math.random() * 0.7
+      );
+      shard.velocity.set(
+        Math.cos(angle) * speed,
+        12 + Math.random() * 18,
+        Math.sin(angle) * speed
+      );
+      shard.rotVel.set(
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14
+      );
+    }
+
+    for (let i = 0; i < 6; i++) {
+      spawnSmoke(
+        pos.x + (Math.random() - 0.5) * 3.5,
+        pos.y + 1.4 + i * 0.65,
+        pos.z + (Math.random() - 0.5) * 3.5,
+        2.0 + Math.random() * 1.3,
+        true,
+        2.4
+      );
+    }
+
+    state.cameraShake = Math.max(state.cameraShake, 0.55);
+  }
+
+  function spawnCollisionSparks(pos, intensity = 0.6) {
+    spawnImpactSparks(pos, 0.7 + intensity * 0.9);
+    state.cameraShake = Math.max(state.cameraShake, 0.08 + intensity * 0.16);
+  }
+
+  function spawnWreckSmoke(pos) {
+    spawnSmoke(
+      pos.x + (Math.random() - 0.5) * 1.2,
+      pos.y + 0.8,
+      pos.z + (Math.random() - 0.5) * 1.2,
+      1.35,
+      true,
+      2.0
+    );
+  }
+
   return {
     state,
     briefing,
     fireCannon,
     fireMissile,
+    spawnCrashExplosion,
+    spawnCollisionSparks,
+    spawnWreckSmoke,
     getLockedTruck,
     getHudState,
     getRadarContacts,

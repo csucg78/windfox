@@ -81,7 +81,18 @@ export function createWindFox() {
     rotorRpm: 348,
     discrete24fps: true,
     modelLoaded: false,
+    crashed: false,
+    crashReason: '',
+    crashSpeedMps: 0,
+    crashJustHappened: false,
+    scrapeIntensity: 0,
+    scrapePoint: new THREE.Vector3(),
+    crashSmokeTimer: 0,
   };
+
+  const crashAngVel = new THREE.Vector3();
+  const impactNormal = new THREE.Vector3();
+  const hullMaterialBackups = [];
 
   group.position.copy(state.position);
 
@@ -125,6 +136,22 @@ export function createWindFox() {
       mixer.update(0);
       loadedModel = model;
       canopyGlazing = model.getObjectByName('Airwolf_Canopy_Glazing') || null;
+      const seenMats = new Set();
+      model.traverse((child) => {
+        if (!child.isMesh || !child.material) return;
+        if (child === canopyGlazing || child.name === 'Airwolf_Canopy_Glazing') return;
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (m && !seenMats.has(m) && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
+            seenMats.add(m);
+            hullMaterialBackups.push({
+              mat: m,
+              color: m.color.clone(),
+              roughness: m.roughness,
+            });
+          }
+        }
+      });
       modelContainer.add(model);
 
       // Reparent solid main rotor blades onto the cyclic mast pivot for cross-fade & tilt
@@ -471,6 +498,72 @@ export function createWindFox() {
     return current + Math.sign(target - current) * maxDelta;
   }
 
+  function sampleGroundNormal(getGroundHeight, x, z, outNormal) {
+    const eps = 1.5;
+    const hL = getGroundHeight(x - eps, z);
+    const hR = getGroundHeight(x + eps, z);
+    const hD = getGroundHeight(x, z - eps);
+    const hU = getGroundHeight(x, z + eps);
+    outNormal.set(-(hR - hL) / (2 * eps), 1, -(hU - hD) / (2 * eps)).normalize();
+    return outNormal;
+  }
+
+  function triggerCrash(reason, normalX, normalY, normalZ, impactSpeed) {
+    if (state.crashed) return;
+    state.crashed = true;
+    state.crashJustHappened = true;
+    state.crashReason = reason;
+    state.crashSpeedMps = Math.max(impactSpeed, state.velocity.length());
+    state.crashSmokeTimer = 0;
+    state.engineRunning = false;
+    state.turbo = false;
+    state.turboBlockedByGear = false;
+    state.landed = false;
+    state.refueling = false;
+
+    const nx = normalX;
+    const ny = normalY;
+    const nz = normalZ;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    const ux = nx / nLen;
+    const uy = ny / nLen;
+    const uz = nz / nLen;
+
+    const vDotN = state.velocity.x * ux + state.velocity.y * uy + state.velocity.z * uz;
+    if (vDotN < 0) {
+      const restitution = 0.34;
+      state.velocity.x = state.velocity.x * 0.58 - (restitution + 0.58) * vDotN * ux;
+      state.velocity.y = state.velocity.y * 0.58 - (restitution + 0.58) * vDotN * uy;
+      state.velocity.z = state.velocity.z * 0.58 - (restitution + 0.58) * vDotN * uz;
+    } else {
+      state.velocity.multiplyScalar(0.55);
+    }
+
+    // Add upward tumble pop so crashes in the canyon/caverns break apart dynamically
+    state.velocity.y = Math.min(18, Math.max(state.velocity.y, 4.5 + Math.min(8, impactSpeed * 0.2)));
+    const totalSpeed = state.velocity.length();
+    if (totalSpeed > 48) {
+      state.velocity.multiplyScalar(48 / totalSpeed);
+    }
+
+    const tumbleScale = THREE.MathUtils.clamp(impactSpeed / 16, 0.85, 1.9);
+    const spinSign = Math.random() < 0.5 ? -1 : 1;
+    crashAngVel.set(
+      (2.2 + Math.random() * 2.0) * tumbleScale * (Math.random() < 0.5 ? 1 : -1),
+      (2.4 + Math.random() * 2.6) * tumbleScale * spinSign,
+      (3.0 + Math.random() * 2.5) * tumbleScale * -spinSign
+    );
+
+    for (let i = 0; i < hullMaterialBackups.length; i++) {
+      const b = hullMaterialBackups[i];
+      b.mat.color.copy(b.color).multiplyScalar(0.18);
+      b.mat.roughness = 0.94;
+    }
+    for (const flame of afterburners) {
+      flame.visible = false;
+    }
+  }
+
   function resetToLair() {
     state.position.set(0, 1.35, 0);
     state.velocity.set(0, 0, 0);
@@ -495,6 +588,20 @@ export function createWindFox() {
     state.weaponsProgress = 0.0;
     state.engineRunning = true;
     state.rotorRpm = 348;
+    state.crashed = false;
+    state.crashReason = '';
+    state.crashSpeedMps = 0;
+    state.crashJustHappened = false;
+    state.scrapeIntensity = 0;
+    state.crashSmokeTimer = 0;
+    crashAngVel.set(0, 0, 0);
+
+    for (let i = 0; i < hullMaterialBackups.length; i++) {
+      const b = hullMaterialBackups[i];
+      b.mat.color.copy(b.color);
+      b.mat.roughness = b.roughness;
+    }
+    applyViewVisibility();
 
     group.position.copy(state.position);
     group.rotation.set(0, 0, 0);
@@ -509,6 +616,81 @@ export function createWindFox() {
 
   function update(dt, input, getGroundHeight, lair = null) {
     const clampedDt = Math.min(dt, 0.05);
+    state.crashJustHappened = false;
+    state.scrapeIntensity = 0;
+
+    if (state.crashed) {
+      // Spool rotors down rapidly after impact
+      state.rotorRpm = moveTowards(state.rotorRpm, 0, 420 * clampedDt);
+      rotorStrobe.update(clampedDt, state.rotorRpm);
+      if (tailRotor) {
+        tailRotor.rotation.x += 34 * (state.rotorRpm / 348) * clampedDt;
+      }
+
+      // Ballistic gravity, tumbling & wall/ground bounce physics
+      state.velocity.y -= 26 * clampedDt;
+      state.position.addScaledVector(state.velocity, clampedDt);
+      state.pitch += crashAngVel.x * clampedDt;
+      state.yaw += crashAngVel.y * clampedDt;
+      state.roll += crashAngVel.z * clampedDt;
+
+      if (lair && state.position.y < lair.rimY + 1.2) {
+        const radialDist = Math.hypot(state.position.x, state.position.z);
+        if (state.inLair) {
+          const maxR = Math.max(2.5, lair.getInnerRadius(state.position.y) - 4.2);
+          if (radialDist > maxR && radialDist > 1e-4) {
+            const nx = state.position.x / radialDist;
+            const nz = state.position.z / radialDist;
+            state.position.x = nx * maxR;
+            state.position.z = nz * maxR;
+            const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
+            if (outwardVel > 0) {
+              state.velocity.x -= 1.3 * outwardVel * nx;
+              state.velocity.z -= 1.3 * outwardVel * nz;
+            }
+          }
+        } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
+          const nx = state.position.x / radialDist;
+          const nz = state.position.z / radialDist;
+          state.position.x = nx * lair.outerRadius;
+          state.position.z = nz * lair.outerRadius;
+          const inwardVel = state.velocity.x * nx + state.velocity.z * nz;
+          if (inwardVel < 0) {
+            state.velocity.x -= 1.3 * inwardVel * nx;
+            state.velocity.z -= 1.3 * inwardVel * nz;
+          }
+        }
+      }
+
+      const crashFloorY = getGroundHeight(state.position.x, state.position.z) + 1.15;
+      if (state.position.y < crashFloorY) {
+        state.position.y = crashFloorY;
+        sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);
+        const vn = -state.velocity.dot(impactNormal);
+        if (vn > 3.5) {
+          state.velocity.addScaledVector(impactNormal, 1.28 * vn);
+          state.velocity.multiplyScalar(0.74);
+          state.scrapeIntensity = Math.min(1, vn / 18);
+          state.scrapePoint.copy(state.position);
+          crashAngVel.multiplyScalar(0.78);
+        } else {
+          if (vn > 0) {
+            state.velocity.addScaledVector(impactNormal, vn);
+          }
+          const slideFriction = Math.exp(-3.4 * clampedDt);
+          state.velocity.x *= slideFriction;
+          state.velocity.z *= slideFriction;
+          crashAngVel.multiplyScalar(Math.exp(-4.8 * clampedDt));
+        }
+      }
+
+      group.position.copy(state.position);
+      group.rotation.set(0, state.yaw, 0);
+      hullPivot.rotation.set(state.pitch, 0, state.roll);
+      state.speed = Math.hypot(state.velocity.x, state.velocity.z);
+      matrixWorldDirty = true;
+      return;
+    }
 
     if (input.toggleGear) {
       state.gearDown = !state.gearDown;
@@ -664,7 +846,7 @@ export function createWindFox() {
     // Integrate position (infinite world — no horizontal bounds)
     state.position.addScaledVector(state.velocity, clampedDt);
 
-    // Lair volcanic chimney wall containment & exterior cliff exclusion
+    // Lair volcanic chimney wall collision & exterior cliff impact checks
     if (lair) {
       const radialDist = Math.hypot(state.position.x, state.position.z);
       if (state.position.y < lair.rimY + 1.2) {
@@ -676,9 +858,15 @@ export function createWindFox() {
             state.position.x = nx * maxR;
             state.position.z = nz * maxR;
             const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
-            if (outwardVel > 0) {
-              state.velocity.x -= nx * outwardVel;
-              state.velocity.z -= nz * outwardVel;
+            if (outwardVel >= 10.0) {
+              triggerCrash('CAVERN ROCK IMPACT', -nx, 0.15, -nz, outwardVel);
+            } else if (outwardVel > 0) {
+              state.velocity.x -= 1.35 * outwardVel * nx;
+              state.velocity.z -= 1.35 * outwardVel * nz;
+              if (outwardVel > 4.0) {
+                state.scrapeIntensity = Math.min(1, outwardVel / 10);
+                state.scrapePoint.copy(state.position);
+              }
             }
           }
         } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
@@ -686,10 +874,16 @@ export function createWindFox() {
           const nz = state.position.z / radialDist;
           state.position.x = nx * lair.outerRadius;
           state.position.z = nz * lair.outerRadius;
-          const inwardVel = state.velocity.x * nx + state.velocity.z * nz;
-          if (inwardVel < 0) {
-            state.velocity.x -= nx * inwardVel;
-            state.velocity.z -= nz * inwardVel;
+          const inwardSpeed = -(state.velocity.x * nx + state.velocity.z * nz);
+          if (inwardSpeed >= 10.5) {
+            triggerCrash('MESA CLIFF IMPACT', nx, 0.15, nz, inwardSpeed);
+          } else if (inwardSpeed > 0) {
+            state.velocity.x += 1.35 * inwardSpeed * nx;
+            state.velocity.z += 1.35 * inwardSpeed * nz;
+            if (inwardSpeed > 4.0) {
+              state.scrapeIntensity = Math.min(1, inwardSpeed / 10.5);
+              state.scrapePoint.copy(state.position);
+            }
           }
         }
       } else {
@@ -700,13 +894,92 @@ export function createWindFox() {
       }
     }
 
-    // Ground clearance floor clamp
-    const floorHeight = getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
-    if (state.position.y < floorHeight) {
-      state.position.y = floorHeight;
-      if (state.velocity.y < 0) {
-        state.velocity.y = 0;
+    // Rotor-tip rock strike check against steep exterior cliffs / mesa walls
+    if (!state.crashed && !state.inLair && state.hasExitedLair) {
+      const rotorY = state.position.y + 1.85;
+      const probeR = 4.6;
+      const probes = [
+        [state.position.x + forwardVec.x * probeR, state.position.z + forwardVec.z * probeR],
+        [state.position.x - forwardVec.x * probeR, state.position.z - forwardVec.z * probeR],
+        [state.position.x + rightVec.x * probeR, state.position.z + rightVec.z * probeR],
+        [state.position.x - rightVec.x * probeR, state.position.z - rightVec.z * probeR],
+      ];
+      for (let i = 0; i < probes.length; i++) {
+        const px = probes[i][0];
+        const pz = probes[i][1];
+        if (getGroundHeight(px, pz) > rotorY) {
+          sampleGroundNormal(getGroundHeight, px, pz, impactNormal);
+          triggerCrash(
+            'ROTOR STRIKE — ROCK WALL',
+            impactNormal.x,
+            impactNormal.y,
+            impactNormal.z,
+            Math.max(14, state.velocity.length())
+          );
+          break;
+        }
       }
+    }
+
+    // Terrain / slope impact vs safe gear-down landing
+    const floorHeight = getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
+    if (!state.crashed && state.position.y < floorHeight) {
+      sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);
+      const normalImpact = -state.velocity.dot(impactNormal);
+      const impactHorizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
+      const downSpeed = -state.velocity.y;
+      const gearReady = state.gearDown && state.gearProgress > 0.75;
+      const steepSlope = impactNormal.y < 0.86;
+
+      if (steepSlope && (normalImpact >= 9.0 || impactHorizSpeed >= 18.0)) {
+        triggerCrash(
+          'TERRAIN / CLIFF IMPACT',
+          impactNormal.x,
+          impactNormal.y,
+          impactNormal.z,
+          Math.max(normalImpact, impactHorizSpeed)
+        );
+      } else if (!gearReady && (normalImpact >= 6.0 || impactHorizSpeed >= 13.0)) {
+        triggerCrash(
+          'BELLY IMPACT — GEAR UP',
+          impactNormal.x,
+          impactNormal.y,
+          impactNormal.z,
+          Math.max(normalImpact, impactHorizSpeed)
+        );
+      } else if (
+        downSpeed >= 12.0 ||
+        normalImpact >= 13.0 ||
+        impactHorizSpeed >= 24.0 ||
+        Math.abs(state.roll) > 0.65 ||
+        Math.abs(state.pitch) > 0.65
+      ) {
+        triggerCrash(
+          'HARD GROUND IMPACT',
+          impactNormal.x,
+          impactNormal.y,
+          impactNormal.z,
+          Math.max(normalImpact, downSpeed, impactHorizSpeed)
+        );
+      } else {
+        state.position.y = floorHeight;
+        if (normalImpact > 4.5) {
+          state.velocity.addScaledVector(impactNormal, 1.25 * normalImpact);
+          state.scrapeIntensity = Math.min(1, normalImpact / 12);
+          state.scrapePoint.copy(state.position);
+        } else if (state.velocity.y < 0) {
+          state.velocity.y = 0;
+        }
+      }
+    }
+
+    if (state.crashed) {
+      group.position.copy(state.position);
+      group.rotation.set(0, state.yaw, 0);
+      hullPivot.rotation.set(state.pitch, 0, state.roll);
+      state.speed = Math.hypot(state.velocity.x, state.velocity.z);
+      matrixWorldDirty = true;
+      return;
     }
 
     // Ceiling limit

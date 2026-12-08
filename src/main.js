@@ -18,6 +18,10 @@ const hudReticleEl = document.getElementById('hud-reticle');
 const hudCompleteEl = document.getElementById('hud-complete');
 const hudCompleteStatsEl = document.getElementById('hud-complete-stats');
 const hudReplayBtnEl = document.getElementById('hud-replay-btn');
+const hudCrashEl = document.getElementById('hud-crash');
+const hudCrashReasonEl = document.getElementById('hud-crash-reason');
+const hudCrashStatsEl = document.getElementById('hud-crash-stats');
+const hudCrashRetryBtnEl = document.getElementById('hud-crash-retry-btn');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const levelScreenEl = document.getElementById('level-screen');
@@ -282,6 +286,21 @@ function setControlsVisible(visible) {
   }
 }
 
+function relaunchFromLair() {
+  keys.clear();
+  mouseFireCannon = false;
+  if (viewMode === 'cockpit') {
+    setViewMode('external');
+  }
+  windfox.resetToLair();
+  mission.reset();
+  chasePos.set(0, 4.2, 13.5);
+  chaseTarget.set(0, 2.2, 0);
+  lastCrashVisible = null;
+  levelStarted = true;
+  updateHUD();
+}
+
 window.addEventListener('keydown', (event) => {
   if (!levelStarted) {
     event.preventDefault();
@@ -296,12 +315,16 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
     if (event.code === 'KeyK') missileFireQueued = true;
-    if (event.code === 'KeyP' && mission.state.complete) {
-      windfox.resetToLair();
-      mission.reset();
-      chasePos.set(0, 4.2, 13.5);
-      chaseTarget.set(0, 2.2, 0);
-      showLevelBriefing(mission.briefing);
+    if (event.code === 'KeyP' && (mission.state.complete || windfox.state.crashed)) {
+      if (windfox.state.crashed) {
+        relaunchFromLair();
+      } else {
+        windfox.resetToLair();
+        mission.reset();
+        chasePos.set(0, 4.2, 13.5);
+        chaseTarget.set(0, 2.2, 0);
+        showLevelBriefing(mission.briefing);
+      }
     }
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
@@ -329,7 +352,8 @@ window.addEventListener('pointerdown', (event) => {
   if (!levelStarted) return;
   if (
     (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target)) ||
-    (hudReplayBtnEl && hudReplayBtnEl.contains(event.target))
+    (hudReplayBtnEl && hudReplayBtnEl.contains(event.target)) ||
+    (hudCrashRetryBtnEl && hudCrashRetryBtnEl.contains(event.target))
   ) {
     return;
   }
@@ -348,6 +372,13 @@ if (hudReplayBtnEl) {
     chasePos.set(0, 4.2, 13.5);
     chaseTarget.set(0, 2.2, 0);
     showLevelBriefing(mission.briefing);
+  });
+}
+
+if (hudCrashRetryBtnEl) {
+  hudCrashRetryBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    relaunchFromLair();
   });
 }
 
@@ -613,6 +644,9 @@ let lastToastVisible = null;
 let lastToastText = '';
 let lastCompleteVisible = null;
 let lastCompleteStats = '';
+let lastCrashVisible = null;
+let lastCrashReason = '';
+let lastCrashStats = '';
 
 function updateHUD() {
   const {
@@ -628,6 +662,9 @@ function updateHUD() {
     weaponsOut,
     rotorRpm,
     discrete24fps,
+    crashed,
+    crashReason,
+    crashSpeedMps,
   } = windfox.state;
 
   const altFeet = Math.min(9999, Math.max(0, Math.round(position.y * 12)));
@@ -640,7 +677,7 @@ function updateHUD() {
   spdDisplay.setText(String(mph).padStart(3, '0'));
   spdUnitDisplay.setText('MPH ');
   hdgDisplay.setText(`${String(headingDeg).padStart(3, '0')}°`);
-  modeDisplay.setText(turbo ? 'TURBO ' : 'CRUISE');
+  modeDisplay.setText(crashed ? 'CRASH ' : turbo ? 'TURBO ' : 'CRUISE');
   gearDisplay.setText(gearDown ? 'DOWN' : 'UP  ');
   weapDisplay.setText(weaponsOut ? 'ARMED ' : 'STOWED');
   rpmDisplay.setText(String(Math.round(rotorRpm)).padStart(3, '0'));
@@ -671,6 +708,7 @@ function updateHUD() {
   hudEl.classList.toggle('turbo-active', turbo);
   hudEl.classList.toggle('weapons-armed', weaponsOut);
   hudEl.classList.toggle('cockpit-view', viewMode === 'cockpit');
+  hudEl.classList.toggle('is-crashed', Boolean(crashed));
   hudBoostEl.classList.toggle('boost-locked', Boolean(turboBlockedByGear));
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
@@ -691,16 +729,24 @@ function updateHUD() {
   const hudMission = mission.getHudState(camera, viewportWidth, viewportHeight);
   trucksRemDisplay.setText(String(hudMission.remainingTrucks).padStart(2, '0'));
   missionStatusDisplay.setText(
-    !emerged ? 'IN LAIR' : hudMission.complete ? 'CLEARED' : hudMission.locked ? 'LOCKED ' : 'HUNTING'
+    crashed
+      ? 'MAYDAY '
+      : !emerged
+        ? 'IN LAIR'
+        : hudMission.complete
+          ? 'CLEARED'
+          : hudMission.locked
+            ? 'LOCKED '
+            : 'HUNTING'
   );
-  hudMissionEl.classList.toggle('is-locked', emerged && hudMission.locked && !hudMission.complete);
+  hudMissionEl.classList.toggle('is-locked', emerged && hudMission.locked && !hudMission.complete && !crashed);
   hudMissionEl.classList.toggle('is-complete', hudMission.complete);
   if (hudReticleEl) {
     hudReticleEl.classList.toggle('hit-flash', hudMission.hitMarkerTimer > 0);
   }
 
   if (hudToastEl) {
-    const showToast = hudMission.killMessageTimer > 0 && !hudMission.complete;
+    const showToast = !crashed && hudMission.killMessageTimer > 0 && !hudMission.complete;
     if (showToast !== lastToastVisible) {
       lastToastVisible = showToast;
       hudToastEl.classList.toggle('is-hidden', !showToast);
@@ -712,7 +758,7 @@ function updateHUD() {
   }
 
   if (hudCompleteEl) {
-    const isComplete = Boolean(hudMission.complete);
+    const isComplete = !crashed && Boolean(hudMission.complete);
     if (isComplete !== lastCompleteVisible) {
       lastCompleteVisible = isComplete;
       hudCompleteEl.classList.toggle('is-hidden', !isComplete);
@@ -725,6 +771,29 @@ function updateHUD() {
       if (statsText !== lastCompleteStats) {
         lastCompleteStats = statsText;
         hudCompleteStatsEl.textContent = statsText;
+      }
+    }
+  }
+
+  if (hudCrashEl) {
+    const isCrashed = Boolean(crashed);
+    if (isCrashed !== lastCrashVisible) {
+      lastCrashVisible = isCrashed;
+      hudCrashEl.classList.toggle('is-hidden', !isCrashed);
+    }
+    if (isCrashed) {
+      if (hudCrashReasonEl && crashReason !== lastCrashReason) {
+        lastCrashReason = crashReason;
+        hudCrashReasonEl.textContent = crashReason || 'AIRFRAME IMPACT';
+      }
+      if (hudCrashStatsEl) {
+        const impactMph = String(Math.min(999, Math.round(crashSpeedMps * 2.236936))).padStart(3, '0');
+        const remStr = String(hudMission.remainingTrucks).padStart(2, '0');
+        const crashStats = `IMPACT SPEED: ${impactMph} MPH · TRUCKS REMAINING: ${remStr}`;
+        if (crashStats !== lastCrashStats) {
+          lastCrashStats = crashStats;
+          hudCrashStatsEl.textContent = crashStats;
+        }
       }
     }
   }
@@ -815,8 +884,25 @@ function animate(now) {
   windfox.update(dt, input, desert.getGroundHeight, desert.lair);
   cockpitAudio.update(dt, windfox.state, input);
 
+  if (windfox.state.crashJustHappened) {
+    setViewMode('external');
+    mission.spawnCrashExplosion(windfox.state.position);
+    cockpitAudio.playExplosion(0);
+  }
+  if (windfox.state.scrapeIntensity > 0) {
+    mission.spawnCollisionSparks(windfox.state.scrapePoint, windfox.state.scrapeIntensity);
+    cockpitAudio.playImpactScrape(windfox.state.scrapeIntensity);
+  }
+  if (windfox.state.crashed) {
+    windfox.state.crashSmokeTimer -= dt;
+    if (windfox.state.crashSmokeTimer <= 0) {
+      windfox.state.crashSmokeTimer = 0.18;
+      mission.spawnWreckSmoke(windfox.state.position);
+    }
+  }
+
   // Fire weapons toward center crosshair / locked smuggling truck
-  if (input.fireCannon || input.fireMissile) {
+  if (!windfox.state.crashed && (input.fireCannon || input.fireMissile)) {
     windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
     const locked = mission.getLockedTruck();
     const aimPt = computeCrosshairAimPoint(locked);
