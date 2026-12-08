@@ -12,38 +12,55 @@
     <div id="hud" class="hud">
       <div class="hud-top">
         <div class="hud-panel hud-brand">
-          <div class="hud-title">WINDFOX // MACH-1</div>
+          <div id="hud-brand-title" class="seg-bay seg-bay-brand"></div>
           <div class="hud-subtitle">FIRMWARE REV 1984.08 · DESERT SECTOR</div>
         </div>
 
         <div class="hud-panel hud-telemetry">
           <div class="telem-item">
             <span class="telem-label">ALT</span>
-            <span id="hud-alt" class="telem-value">0000 FT</span>
+            <div class="seg-bay">
+              <span id="hud-alt" class="telem-seg"></span>
+              <span class="telem-unit">FT</span>
+            </div>
           </div>
           <div class="telem-item">
             <span class="telem-label">SPD</span>
-            <span id="hud-spd" class="telem-value">000 KTS</span>
+            <div class="seg-bay">
+              <span id="hud-spd" class="telem-seg"></span>
+              <span id="hud-spd-unit" class="telem-seg seg-unit"></span>
+            </div>
           </div>
           <div class="telem-item">
             <span class="telem-label">HDG</span>
-            <span id="hud-hdg" class="telem-value">000°</span>
+            <div class="seg-bay">
+              <span id="hud-hdg" class="telem-seg"></span>
+            </div>
           </div>
           <div class="telem-item">
             <span class="telem-label">MODE</span>
-            <span id="hud-mode" class="telem-value mode-badge">CRUISE</span>
+            <div class="seg-bay">
+              <span id="hud-mode" class="telem-seg mode-badge"></span>
+            </div>
           </div>
           <div class="telem-item">
             <span class="telem-label">GEAR</span>
-            <span id="hud-gear" class="telem-value">DOWN</span>
+            <div class="seg-bay">
+              <span id="hud-gear" class="telem-seg"></span>
+            </div>
           </div>
           <div class="telem-item">
             <span class="telem-label">WEAP</span>
-            <span id="hud-weap" class="telem-value weap-badge">STOWED</span>
+            <div class="seg-bay">
+              <span id="hud-weap" class="telem-seg weap-badge"></span>
+            </div>
           </div>
           <div class="telem-item">
             <span class="telem-label">ROTOR</span>
-            <span id="hud-rpm" class="telem-value">348 · 24FPS</span>
+            <div class="seg-bay">
+              <span id="hud-rpm" class="telem-seg"></span>
+              <span id="hud-cadence" class="telem-seg seg-unit"></span>
+            </div>
           </div>
         </div>
       </div>

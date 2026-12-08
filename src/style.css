@@ -58,42 +58,92 @@ body {
   box-shadow: inset 0 0 18px rgba(77, 255, 145, 0.08);
 }
 
-.hud-title {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-}
-
 .hud-subtitle {
-  margin-top: 3px;
-  font-size: 11px;
+  margin-top: 5px;
+  font-size: 10px;
   letter-spacing: 0.12em;
   color: rgba(77, 255, 145, 0.72);
 }
 
 .hud-telemetry {
   display: flex;
-  gap: 20px;
+  gap: 12px;
   align-items: center;
 }
 
 .telem-item {
   display: flex;
   flex-direction: column;
-  min-width: 72px;
+  gap: 3px;
 }
 
 .telem-label {
-  font-size: 10px;
+  font-size: 9px;
   letter-spacing: 0.16em;
   color: rgba(77, 255, 145, 0.7);
 }
 
-.telem-value {
-  margin-top: 2px;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+.seg-bay {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 3px;
+  background: rgba(2, 8, 5, 0.78);
+  border: 1px solid rgba(77, 255, 145, 0.18);
+  box-shadow: inset 0 1px 6px rgba(0, 0, 0, 0.85);
+}
+
+.seg-bay-brand {
+  padding: 4px 8px;
+}
+
+.seg-display {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  transform: skewX(-6deg);
+}
+
+.seg-cell {
+  height: 22px;
+  width: auto;
+  overflow: visible;
+}
+
+.seg-bay-brand .seg-cell {
+  height: 15px;
+}
+
+.seg-14seg .seg-cell {
+  height: 20px;
+}
+
+.seg-bay-brand.seg-14seg .seg-cell {
+  height: 15px;
+}
+
+.seg-unit .seg-cell {
+  height: 13px;
+}
+
+.telem-unit {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  opacity: 0.78;
+  line-height: 1;
+  padding-bottom: 2px;
+}
+
+.seg-poly {
+  fill: currentColor;
+  opacity: 0.11;
+  transition: opacity 60ms linear;
+}
+
+.seg-poly.on {
+  opacity: 1;
+  filter: drop-shadow(0 0 3px currentColor);
 }
 
 .mode-badge {
@@ -102,7 +152,6 @@ body {
 
 .hud.weapons-armed .weap-badge {
   color: #ff6b57;
-  text-shadow: 0 0 8px rgba(255, 107, 87, 0.65);
 }
 
 .hud-reticle {
@@ -189,6 +238,10 @@ body {
 .hud.turbo-active .hud-panel {
   border-color: var(--hud-amber-dim);
   box-shadow: inset 0 0 22px rgba(255, 184, 77, 0.14);
+}
+
+.hud.turbo-active .seg-bay {
+  border-color: rgba(255, 184, 77, 0.24);
 }
 
 .hud.turbo-active .hud-subtitle,

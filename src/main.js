@@ -1,16 +1,64 @@
 import * as THREE from 'three';
 import { createDesertWorld } from './terrain.js';
 import { createWindFox } from './helicopter.js';
+import { SegmentDisplay } from './SegmentDisplay.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
-const altEl = document.getElementById('hud-alt');
-const spdEl = document.getElementById('hud-spd');
-const hdgEl = document.getElementById('hud-hdg');
-const modeEl = document.getElementById('hud-mode');
-const gearEl = document.getElementById('hud-gear');
-const weapEl = document.getElementById('hud-weap');
-const rpmEl = document.getElementById('hud-rpm');
+
+// Segmented 1980s VFD/LED displays
+new SegmentDisplay(document.getElementById('hud-brand-title'), {
+  mode: '14seg',
+  length: 17,
+  initialText: 'WINDFOX // MACH-1',
+});
+
+const altDisplay = new SegmentDisplay(document.getElementById('hud-alt'), {
+  mode: '7seg',
+  length: 4,
+  initialText: '0000',
+});
+const spdDisplay = new SegmentDisplay(document.getElementById('hud-spd'), {
+  mode: '7seg',
+  length: 3,
+  initialText: '000',
+});
+const spdUnitDisplay = new SegmentDisplay(document.getElementById('hud-spd-unit'), {
+  mode: '14seg',
+  length: 4,
+  initialText: 'KTS ',
+});
+const hdgDisplay = new SegmentDisplay(document.getElementById('hud-hdg'), {
+  mode: '7seg',
+  length: 3,
+  showDegreeDot: true,
+  initialText: '000°',
+});
+const modeDisplay = new SegmentDisplay(document.getElementById('hud-mode'), {
+  mode: '14seg',
+  length: 6,
+  initialText: 'CRUISE',
+});
+const gearDisplay = new SegmentDisplay(document.getElementById('hud-gear'), {
+  mode: '14seg',
+  length: 4,
+  initialText: 'DOWN',
+});
+const weapDisplay = new SegmentDisplay(document.getElementById('hud-weap'), {
+  mode: '14seg',
+  length: 6,
+  initialText: 'STOWED',
+});
+const rpmDisplay = new SegmentDisplay(document.getElementById('hud-rpm'), {
+  mode: '7seg',
+  length: 3,
+  initialText: '348',
+});
+const cadenceDisplay = new SegmentDisplay(document.getElementById('hud-cadence'), {
+  mode: '14seg',
+  length: 5,
+  initialText: '24FPS',
+});
 
 // Renderer setup
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -251,20 +299,27 @@ function updateHUD() {
   const { position, yaw, turbo, speed, gearDown, weaponsOut, rotorRpm, discrete24fps } =
     windfox.state;
 
-  const altFeet = Math.max(0, Math.round(position.y * 12));
-  const knots = Math.round(speed * 5.2);
+  const altFeet = Math.min(9999, Math.max(0, Math.round(position.y * 12)));
+  const knots = Math.min(999, Math.round(speed * 5.2));
   const mach = (speed / 130).toFixed(2);
 
   // Convert Three.js yaw (0 = -Z North) to compass degrees (0..359)
-  const headingDeg = (((-yaw * 180) / Math.PI) % 360 + 360) % 360;
+  const headingDeg = (Math.round((((-yaw * 180) / Math.PI) % 360 + 360) % 360)) % 360;
 
-  altEl.textContent = `${String(altFeet).padStart(4, '0')} FT`;
-  spdEl.textContent = turbo ? `M ${mach} (${knots} KTS)` : `${String(knots).padStart(3, '0')} KTS`;
-  hdgEl.textContent = `${String(Math.round(headingDeg)).padStart(3, '0')}°`;
-  modeEl.textContent = turbo ? 'TURBO MACH' : 'CRUISE';
-  gearEl.textContent = gearDown ? 'DOWN' : 'UP';
-  weapEl.textContent = weaponsOut ? 'ARMED' : 'STOWED';
-  rpmEl.textContent = `${String(Math.round(rotorRpm)).padStart(3, '0')} · ${discrete24fps ? '24FPS' : '60+'}`;
+  altDisplay.setText(String(altFeet).padStart(4, '0'));
+  if (turbo) {
+    spdDisplay.setText(mach);
+    spdUnitDisplay.setText('MACH');
+  } else {
+    spdDisplay.setText(String(knots).padStart(3, '0'));
+    spdUnitDisplay.setText('KTS ');
+  }
+  hdgDisplay.setText(`${String(headingDeg).padStart(3, '0')}°`);
+  modeDisplay.setText(turbo ? 'TURBO ' : 'CRUISE');
+  gearDisplay.setText(gearDown ? 'DOWN' : 'UP  ');
+  weapDisplay.setText(weaponsOut ? 'ARMED ' : 'STOWED');
+  rpmDisplay.setText(String(Math.round(rotorRpm)).padStart(3, '0'));
+  cadenceDisplay.setText(discrete24fps ? '24FPS' : '60+  ');
 
   hudEl.classList.toggle('turbo-active', turbo);
   hudEl.classList.toggle('weapons-armed', weaponsOut);
