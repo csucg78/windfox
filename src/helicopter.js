@@ -62,6 +62,7 @@ export function createWindFox() {
     pitch: 0,
     roll: 0,
     turbo: false,
+    turboBlockedByGear: false,
     turboFuel: 1.0,
     landed: false,
     refueling: false,
@@ -460,18 +461,24 @@ export function createWindFox() {
       rotorStrobe.discrete24fps = state.discrete24fps;
     }
 
-    // Hold-to-fire turbojets: only fire while F is held and finite boost fuel remains
-    state.turbo = Boolean(input.turboHeld && state.turboFuel > 0 && state.engineRunning);
+    // Interpolate gear & weapons animation progress
+    state.gearProgress = moveTowards(state.gearProgress, state.gearDown ? 1 : 0, 1.8 * clampedDt);
+    state.weaponsProgress = moveTowards(state.weaponsProgress, state.weaponsOut ? 1 : 0, 2.2 * clampedDt);
+
+    // Hold-to-fire turbojets: locked until landing gear is retracted up and boost fuel remains
+    const gearRetracted = !state.gearDown && state.gearProgress <= 0.1;
+    state.turboBlockedByGear = Boolean(
+      input.turboHeld && state.turboFuel > 0 && state.engineRunning && !gearRetracted
+    );
+    state.turbo = Boolean(
+      input.turboHeld && state.turboFuel > 0 && state.engineRunning && gearRetracted
+    );
     if (state.turbo) {
       state.turboFuel = Math.max(0, state.turboFuel - TURBO_BURN_RATE * clampedDt);
       if (state.turboFuel <= 0) {
         state.turbo = false;
       }
     }
-
-    // Interpolate gear & weapons animation progress
-    state.gearProgress = moveTowards(state.gearProgress, state.gearDown ? 1 : 0, 1.8 * clampedDt);
-    state.weaponsProgress = moveTowards(state.weaponsProgress, state.weaponsOut ? 1 : 0, 2.2 * clampedDt);
 
     if (mixer) {
       if (gearAction && gearClip) {

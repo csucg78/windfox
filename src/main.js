@@ -446,10 +446,12 @@ function updateHUD() {
     position,
     yaw,
     turbo,
+    turboBlockedByGear,
     turboFuel,
     refueling,
     speed,
     gearDown,
+    gearProgress,
     weaponsOut,
     rotorRpm,
     discrete24fps,
@@ -477,13 +479,23 @@ function updateHUD() {
     boostBars[i].classList.toggle('on', i < litBars);
   }
   boostPctDisplay.setText(String(fuelPct).padStart(3, '0'));
+  const gearLocked = gearDown || gearProgress > 0.1;
   boostStatusDisplay.setText(
-    turbo ? 'BURNING' : refueling ? 'RESTOCK' : turboFuel <= 0 ? 'DEPLETE' : 'STANDBY'
+    turbo
+      ? 'BURNING'
+      : refueling
+        ? 'RESTOCK'
+        : turboFuel <= 0
+          ? 'DEPLETE'
+          : gearLocked
+            ? 'GEAR DN'
+            : 'STANDBY'
   );
 
   hudEl.classList.toggle('turbo-active', turbo);
   hudEl.classList.toggle('weapons-armed', weaponsOut);
   hudEl.classList.toggle('cockpit-view', viewMode === 'cockpit');
+  hudBoostEl.classList.toggle('boost-locked', Boolean(turboBlockedByGear));
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
   hudBoostEl.classList.toggle('boost-refuel', refueling);

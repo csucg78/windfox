@@ -30,6 +30,7 @@ export class WindFoxAudio {
     this.prevTurboFuel = 1.0;
     this.prevRefueling = false;
     this.prevTurbo = false;
+    this.prevTurboBlockedByGear = false;
 
     this._nodes = null;
     this._sources = [];
@@ -579,6 +580,12 @@ export class WindFoxAudio {
     this._playTone(90, now, 0.18, 0.14, 'sine', 48);
   }
 
+  _triggerGearLockWarning() {
+    const now = this.ctx.currentTime + 0.01;
+    this._playTone(516, now, 0.065, 0.045, 'triangle');
+    this._playTone(420, now + 0.085, 0.065, 0.045, 'triangle');
+  }
+
   update(dt, state, input) {
     if (!state) return;
 
@@ -589,6 +596,7 @@ export class WindFoxAudio {
       this.prevTurboFuel = typeof state.turboFuel === 'number' ? state.turboFuel : 1.0;
       this.prevRefueling = Boolean(state.refueling);
       this.prevTurbo = Boolean(state.turbo);
+      this.prevTurboBlockedByGear = Boolean(state.turboBlockedByGear);
     }
 
     const clampedDt = clamp(dt || 0, 0, 0.05);
@@ -604,6 +612,7 @@ export class WindFoxAudio {
       this.prevTurboFuel = typeof state.turboFuel === 'number' ? state.turboFuel : 1.0;
       this.prevRefueling = Boolean(state.refueling);
       this.prevTurbo = Boolean(state.turbo);
+      this.prevTurboBlockedByGear = Boolean(state.turboBlockedByGear);
       return;
     }
 
@@ -693,6 +702,9 @@ export class WindFoxAudio {
       if (!this.prevTurbo && state.turbo) {
         this._triggerTurboIgnition();
       }
+      if (!this.prevTurboBlockedByGear && state.turboBlockedByGear) {
+        this._triggerGearLockWarning();
+      }
 
       // Ambient periodic 1980s avionics computer chatter
       if (state.engineRunning && rpm > 200) {
@@ -709,6 +721,7 @@ export class WindFoxAudio {
     this.prevTurboFuel = typeof state.turboFuel === 'number' ? state.turboFuel : 1.0;
     this.prevRefueling = Boolean(state.refueling);
     this.prevTurbo = Boolean(state.turbo);
+    this.prevTurboBlockedByGear = Boolean(state.turboBlockedByGear);
   }
 
   dispose() {

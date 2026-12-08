@@ -29,7 +29,7 @@ npm run preview
 | `Q` / `E` | Lateral strafe left / right (bank roll) |
 | `Space` | Collective climb |
 | `Shift` | Collective descend |
-| `Hold F` | Fire turbojets for an immediate **300 mph** surge while held (drains finite boost meter; restocks only when landed) |
+| `Hold F` | Fire turbojets for an immediate **300 mph** surge while held (requires landing gear retracted via `G`; drains finite boost meter; restocks only when landed) |
 | `G` | Retract / extend landing gear |
 | `X` | Deploy / stow sponson cannons & ventral ADF pod |
 | `R` | Spool main rotor down / up (`0` ↔ `348 RPM` cross-fade test) |

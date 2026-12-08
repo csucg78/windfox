@@ -179,6 +179,16 @@ body {
   border-color: rgba(255, 107, 87, 0.45);
 }
 
+.hud-boost.boost-locked {
+  color: #ffb84d;
+  border-color: rgba(255, 184, 77, 0.65);
+  box-shadow: inset 0 0 18px rgba(255, 184, 77, 0.16);
+}
+
+.hud-boost.boost-locked .telem-label {
+  color: rgba(255, 184, 77, 0.9);
+}
+
 .hud-boost.boost-low .telem-label {
   color: rgba(255, 107, 87, 0.85);
 }
