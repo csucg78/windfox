@@ -11,92 +11,90 @@
 
     <div id="hud" class="hud">
       <div class="hud-top">
-        <div class="hud-left">
-          <div class="hud-panel hud-compass">
-            <canvas id="hud-compass-canvas" aria-label="Heading compass tape"></canvas>
-          </div>
-          <div id="hud-radar-panel" class="hud-panel hud-radar is-hidden">
-            <div class="radar-header">
-              <span class="telem-label">TAC RADAR</span>
-              <span class="telem-label">900M</span>
+        <div class="hud-top-left">
+          <div class="hud-panel hud-telemetry">
+            <div class="telem-primary">
+              <div class="telem-item">
+                <span class="telem-label">ALT</span>
+                <div class="seg-bay">
+                  <span id="hud-alt" class="telem-seg"></span>
+                  <span class="telem-unit">FT</span>
+                </div>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">SPD</span>
+                <div class="seg-bay">
+                  <span id="hud-spd" class="telem-seg"></span>
+                  <span id="hud-spd-unit" class="telem-seg seg-unit"></span>
+                </div>
+              </div>
             </div>
-            <canvas id="hud-radar-canvas" aria-label="Tactical radar scope"></canvas>
+            <div class="telem-secondary">
+              <div class="telem-mini">
+                <span class="telem-label">MODE</span>
+                <div class="seg-bay seg-bay-mini">
+                  <span id="hud-mode" class="telem-seg mode-badge"></span>
+                </div>
+              </div>
+              <div class="telem-mini">
+                <span class="telem-label">GEAR</span>
+                <div class="seg-bay seg-bay-mini">
+                  <span id="hud-gear" class="telem-seg"></span>
+                </div>
+              </div>
+              <div class="telem-mini">
+                <span class="telem-label">WEAP</span>
+                <div class="seg-bay seg-bay-mini">
+                  <span id="hud-weap" class="telem-seg weap-badge"></span>
+                </div>
+              </div>
+              <div class="telem-mini">
+                <span class="telem-label">RPM</span>
+                <div class="seg-bay seg-bay-mini">
+                  <span id="hud-rpm" class="telem-seg"></span>
+                  <span id="hud-cadence" class="telem-seg seg-unit"></span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="hud-right">
-          <div class="hud-panel hud-telemetry">
-            <div class="telem-item">
-              <span class="telem-label">ALT</span>
-              <div class="seg-bay">
-                <span id="hud-alt" class="telem-seg"></span>
-                <span class="telem-unit">FT</span>
-              </div>
-            </div>
-            <div class="telem-item">
-              <span class="telem-label">SPD</span>
-              <div class="seg-bay">
-                <span id="hud-spd" class="telem-seg"></span>
-                <span id="hud-spd-unit" class="telem-seg seg-unit"></span>
-              </div>
-            </div>
-            <div class="telem-item">
+        <div class="hud-top-center">
+          <div class="hud-panel hud-compass">
+            <canvas id="hud-compass-canvas" aria-label="Heading compass tape"></canvas>
+            <div class="compass-hdg">
               <span class="telem-label">HDG</span>
-              <div class="seg-bay">
-                <span id="hud-hdg" class="telem-seg"></span>
-              </div>
+              <span id="hud-hdg" class="telem-seg"></span>
             </div>
-            <div class="telem-item">
-              <span class="telem-label">MODE</span>
-              <div class="seg-bay">
-                <span id="hud-mode" class="telem-seg mode-badge"></span>
-              </div>
+          </div>
+          <div id="hud-toast" class="hud-panel hud-toast is-hidden" aria-live="polite"></div>
+        </div>
+
+        <div class="hud-top-right">
+          <div id="hud-mission" class="hud-panel hud-mission">
+            <div class="mission-header">
+              <span class="telem-label">JENSEN'S MISTAKE</span>
+              <span id="hud-mission-status" class="telem-seg boost-status"></span>
             </div>
-            <div class="telem-item">
-              <span class="telem-label">GEAR</span>
-              <div class="seg-bay">
-                <span id="hud-gear" class="telem-seg"></span>
-              </div>
-            </div>
-            <div class="telem-item">
-              <span class="telem-label">WEAP</span>
-              <div class="seg-bay">
-                <span id="hud-weap" class="telem-seg weap-badge"></span>
-              </div>
-            </div>
-            <div class="telem-item">
-              <span class="telem-label">ROTOR</span>
-              <div class="seg-bay">
-                <span id="hud-rpm" class="telem-seg"></span>
-                <span id="hud-cadence" class="telem-seg seg-unit"></span>
+            <div class="mission-row">
+              <span class="telem-label">TRUCKS</span>
+              <div class="seg-bay seg-bay-mini">
+                <span id="hud-trucks-rem" class="telem-seg"></span>
+                <span class="telem-unit">/ 06</span>
               </div>
             </div>
           </div>
 
           <div id="hud-boost" class="hud-panel hud-boost">
             <div class="boost-header">
-              <span class="telem-label">TURBO BOOST</span>
+              <span class="telem-label">TURBO</span>
               <span id="hud-boost-status" class="telem-seg boost-status"></span>
             </div>
             <div class="boost-row">
               <div id="hud-boost-bars" class="seg-bay boost-bars" aria-label="Turbo boost fuel level"></div>
-              <div class="seg-bay">
+              <div class="seg-bay seg-bay-mini">
                 <span id="hud-boost-pct" class="telem-seg"></span>
                 <span class="telem-unit">%</span>
-              </div>
-            </div>
-          </div>
-
-          <div id="hud-mission" class="hud-panel hud-mission">
-            <div class="mission-header">
-              <span class="telem-label">LVL 01 // JENSEN'S MISTAKE</span>
-              <span id="hud-mission-status" class="telem-seg boost-status"></span>
-            </div>
-            <div class="mission-row">
-              <span class="telem-label">TRUCKS</span>
-              <div class="seg-bay">
-                <span id="hud-trucks-rem" class="telem-seg"></span>
-                <span class="telem-unit">/ 06</span>
               </div>
             </div>
           </div>
@@ -104,8 +102,6 @@
       </div>
 
       <div id="hud-targets" class="hud-targets is-hidden" aria-hidden="true"></div>
-
-      <div id="hud-toast" class="hud-panel hud-toast is-hidden" aria-live="polite"></div>
 
       <div id="hud-reticle" class="hud-reticle" aria-hidden="true">
         <div class="reticle-ring"></div>
@@ -128,30 +124,41 @@
       </div>
 
       <div class="hud-bottom">
-        <div id="hud-controls" class="hud-panel hud-controls">
+        <div class="hud-bottom-left">
+          <div id="hud-radar-panel" class="hud-panel hud-radar is-hidden">
+            <div class="radar-header">
+              <span class="telem-label">TAC RADAR</span>
+              <span class="telem-label">900M</span>
+            </div>
+            <canvas id="hud-radar-canvas" aria-label="Tactical radar scope"></canvas>
+          </div>
+        </div>
+
+        <div class="hud-bottom-right">
           <button
-            id="hud-controls-close"
-            class="hud-controls-close"
+            id="hud-controls-open"
+            class="hud-panel hud-controls-open is-hidden"
             type="button"
-            aria-label="Close controls panel"
-            title="Hide controls (~)"
-          >×</button>
-          <span><kbd>W/S</kbd> THRUST</span>
-          <span><kbd>A/D</kbd> YAW</span>
-          <span><kbd>Q/E</kbd> STRAFE</span>
-          <span><kbd>SPACE/SHIFT</kbd> CLIMB/DESCEND</span>
-          <span><kbd>HOLD F</kbd> TURBO 300 MPH</span>
-          <span><kbd>G</kbd> GEAR</span>
-          <span><kbd>X</kbd> WEAPONS</span>
-          <span><kbd>LMB/J</kbd> GUNS</span>
-          <span><kbd>RMB/K</kbd> MISSILE</span>
-          <span><kbd>R</kbd> SPOOL</span>
-          <span><kbd>C</kbd> 24FPS</span>
-          <span><kbd>⌥+SCROLL</kbd> ORBIT</span>
-          <span><kbd>V</kbd> RESET CAM</span>
-          <span><kbd>TAB</kbd> VIEW</span>
-          <span><kbd>M</kbd> AUDIO</span>
-          <span><kbd>~</kbd> KEYS</span>
+            title="Show controls (~)"
+          ><kbd>~</kbd> KEYS</button>
+          <div id="hud-controls" class="hud-panel hud-controls">
+            <button
+              id="hud-controls-close"
+              class="hud-controls-close"
+              type="button"
+              aria-label="Close controls panel"
+              title="Hide controls (~)"
+            >×</button>
+            <span><kbd>WASD</kbd> FLY</span>
+            <span><kbd>Q/E</kbd> STRAFE</span>
+            <span><kbd>SPACE/SHIFT</kbd> ALT</span>
+            <span><kbd>HOLD F</kbd> TURBO</span>
+            <span><kbd>G</kbd> GEAR</span>
+            <span><kbd>LMB/J</kbd> GUNS</span>
+            <span><kbd>RMB/K</kbd> MISSILE</span>
+            <span><kbd>TAB</kbd> VIEW</span>
+            <span><kbd>M</kbd> AUDIO</span>
+          </div>
         </div>
       </div>
     </div>

@@ -24,6 +24,7 @@ const hudCrashStatsEl = document.getElementById('hud-crash-stats');
 const hudCrashRetryBtnEl = document.getElementById('hud-crash-retry-btn');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
+const controlsOpenBtnEl = document.getElementById('hud-controls-open');
 const levelScreenEl = document.getElementById('level-screen');
 const levelCodeEl = document.getElementById('level-code');
 const levelTitleEl = document.getElementById('level-title');
@@ -285,6 +286,9 @@ function setControlsVisible(visible) {
   if (controlsPanelEl) {
     controlsPanelEl.classList.toggle('is-hidden', !controlsVisible);
   }
+  if (controlsOpenBtnEl) {
+    controlsOpenBtnEl.classList.toggle('is-hidden', controlsVisible);
+  }
 }
 
 function relaunchFromLair() {
@@ -353,6 +357,7 @@ window.addEventListener('pointerdown', (event) => {
   if (!levelStarted) return;
   if (
     (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target)) ||
+    (controlsOpenBtnEl && controlsOpenBtnEl.contains(event.target)) ||
     (hudReplayBtnEl && hudReplayBtnEl.contains(event.target)) ||
     (hudCrashRetryBtnEl && hudCrashRetryBtnEl.contains(event.target))
   ) {
@@ -387,6 +392,13 @@ if (controlsCloseBtnEl) {
   controlsCloseBtnEl.addEventListener('click', (event) => {
     event.stopPropagation();
     setControlsVisible(false);
+  });
+}
+
+if (controlsOpenBtnEl) {
+  controlsOpenBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setControlsVisible(true);
   });
 }
 
