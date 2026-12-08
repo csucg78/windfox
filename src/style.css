@@ -192,17 +192,6 @@ body {
   transform: translateX(-50%);
 }
 
-.reticle-tag {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  margin-top: 6px;
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  white-space: nowrap;
-}
-
 .hud-bottom {
   display: flex;
   justify-content: center;
