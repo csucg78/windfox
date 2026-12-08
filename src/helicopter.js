@@ -400,6 +400,7 @@ export function createWindFox() {
   let loadedModel = null;
   let canopyGlazing = null;
   let viewMode = 'external';
+  let matrixWorldDirty = true;
 
   function applyViewVisibility() {
     const isCockpit = viewMode === 'cockpit';
@@ -435,7 +436,10 @@ export function createWindFox() {
   const freeLookQuat = new THREE.Quaternion();
 
   function getCockpitCameraTransform(outPos, outQuat, lookYaw = 0, lookPitch = 0) {
-    group.updateMatrixWorld(true);
+    if (matrixWorldDirty) {
+      group.updateMatrixWorld(true);
+      matrixWorldDirty = false;
+    }
     cockpitEyeAnchor.getWorldPosition(outPos);
     hullPivot.getWorldQuaternion(outQuat);
     if (lookYaw !== 0 || lookPitch !== 0) {
@@ -451,7 +455,10 @@ export function createWindFox() {
   const hullWorldQuat = new THREE.Quaternion();
 
   function getWeaponMuzzles(outLeft, outRight, outVentral, outForward) {
-    group.updateMatrixWorld(true);
+    if (matrixWorldDirty) {
+      group.updateMatrixWorld(true);
+      matrixWorldDirty = false;
+    }
     outLeft.copy(localLeftMuzzle).applyMatrix4(modelContainer.matrixWorld);
     outRight.copy(localRightMuzzle).applyMatrix4(modelContainer.matrixWorld);
     outVentral.copy(localVentralMuzzle).applyMatrix4(modelContainer.matrixWorld);
@@ -492,6 +499,12 @@ export function createWindFox() {
     group.position.copy(state.position);
     group.rotation.set(0, 0, 0);
     hullPivot.rotation.set(0, 0, 0);
+    if (mixer) {
+      if (gearAction && gearClip) gearAction.time = state.gearProgress * gearClip.duration;
+      if (weaponsAction && weaponsClip) weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
+      mixer.update(0);
+    }
+    matrixWorldDirty = true;
   }
 
   function update(dt, input, getGroundHeight, lair = null) {
@@ -513,7 +526,9 @@ export function createWindFox() {
       rotorStrobe.discrete24fps = state.discrete24fps;
     }
 
-    // Interpolate gear & weapons animation progress
+    // Interpolate gear & weapons animation progress (skip mixer work when stationary)
+    const prevGearProgress = state.gearProgress;
+    const prevWeaponsProgress = state.weaponsProgress;
     state.gearProgress = moveTowards(state.gearProgress, state.gearDown ? 1 : 0, 1.8 * clampedDt);
     state.weaponsProgress = moveTowards(state.weaponsProgress, state.weaponsOut ? 1 : 0, 2.2 * clampedDt);
 
@@ -532,7 +547,7 @@ export function createWindFox() {
       }
     }
 
-    if (mixer) {
+    if (mixer && (state.gearProgress !== prevGearProgress || state.weaponsProgress !== prevWeaponsProgress)) {
       if (gearAction && gearClip) {
         gearAction.time = state.gearProgress * gearClip.duration;
       }
@@ -779,6 +794,7 @@ export function createWindFox() {
     }
 
     state.speed = horizSpeed;
+    matrixWorldDirty = true;
   }
 
   return {

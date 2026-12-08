@@ -111,9 +111,15 @@ const missionStatusDisplay = new SegmentDisplay(document.getElementById('hud-mis
 });
 
 // Renderer setup
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+let viewportWidth = window.innerWidth;
+let viewportHeight = window.innerHeight;
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(viewportWidth, viewportHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
@@ -198,6 +204,13 @@ function getMarkerNode(id) {
     chevron: el.querySelector('.target-chevron'),
     tag: el.querySelector('.target-tag'),
     hpFill: el.querySelector('.target-hp-fill'),
+    lastDisplay: '',
+    lastTransform: '',
+    lastTag: '',
+    lastHpWidth: '',
+    lastLocked: false,
+    lastOffscreen: false,
+    lastChevronRot: '',
   };
   markerNodes.set(id, entry);
   return entry;
@@ -223,9 +236,12 @@ const preventedKeys = new Set([
 
 let controlsVisible = true;
 let levelStarted = false;
+let shadersCompiled = false;
+let needsStaticRender = true;
 
 function showLevelBriefing(briefing) {
   levelStarted = false;
+  needsStaticRender = true;
   keys.clear();
   mouseFireCannon = false;
   if (briefing) {
@@ -254,6 +270,7 @@ function dismissLevelBriefing() {
     levelScreenEl.classList.add('is-hidden');
   }
   cockpitAudio.unlock();
+  updateHUD();
 }
 
 showLevelBriefing(mission.briefing);
@@ -588,6 +605,14 @@ function computeCrosshairAimPoint(lockedTruck) {
 }
 
 let lastTime = performance.now();
+const EMPTY_CONTACTS = [];
+const activeMarkerIds = new Set();
+let lastLitBars = -1;
+let lastEmerged = null;
+let lastToastVisible = null;
+let lastToastText = '';
+let lastCompleteVisible = null;
+let lastCompleteStats = '';
 
 function updateHUD() {
   const {
@@ -623,8 +648,11 @@ function updateHUD() {
 
   const fuelPct = Math.round(turboFuel * 100);
   const litBars = turboFuel <= 0 ? 0 : Math.max(1, Math.ceil(turboFuel * BOOST_BAR_COUNT));
-  for (let i = 0; i < BOOST_BAR_COUNT; i++) {
-    boostBars[i].classList.toggle('on', i < litBars);
+  if (litBars !== lastLitBars) {
+    lastLitBars = litBars;
+    for (let i = 0; i < BOOST_BAR_COUNT; i++) {
+      boostBars[i].classList.toggle('on', i < litBars);
+    }
   }
   boostPctDisplay.setText(String(fuelPct).padStart(3, '0'));
   const gearLocked = gearDown || gearProgress > 0.1;
@@ -650,14 +678,17 @@ function updateHUD() {
 
   // Mission HUD, Tactical Radar visibility & 2D target brackets (hidden inside Lair)
   const emerged = Boolean(windfox.state.hasExitedLair);
-  if (hudRadarPanelEl) {
-    hudRadarPanelEl.classList.toggle('is-hidden', !emerged);
-  }
-  if (hudTargetsEl) {
-    hudTargetsEl.classList.toggle('is-hidden', !emerged);
+  if (emerged !== lastEmerged) {
+    lastEmerged = emerged;
+    if (hudRadarPanelEl) {
+      hudRadarPanelEl.classList.toggle('is-hidden', !emerged);
+    }
+    if (hudTargetsEl) {
+      hudTargetsEl.classList.toggle('is-hidden', !emerged);
+    }
   }
 
-  const hudMission = mission.getHudState(camera, window.innerWidth, window.innerHeight);
+  const hudMission = mission.getHudState(camera, viewportWidth, viewportHeight);
   trucksRemDisplay.setText(String(hudMission.remainingTrucks).padStart(2, '0'));
   missionStatusDisplay.setText(
     !emerged ? 'IN LAIR' : hudMission.complete ? 'CLEARED' : hudMission.locked ? 'LOCKED ' : 'HUNTING'
@@ -670,39 +701,79 @@ function updateHUD() {
 
   if (hudToastEl) {
     const showToast = hudMission.killMessageTimer > 0 && !hudMission.complete;
-    hudToastEl.classList.toggle('is-hidden', !showToast);
-    if (showToast) {
+    if (showToast !== lastToastVisible) {
+      lastToastVisible = showToast;
+      hudToastEl.classList.toggle('is-hidden', !showToast);
+    }
+    if (showToast && hudMission.killMessage !== lastToastText) {
+      lastToastText = hudMission.killMessage;
       hudToastEl.textContent = hudMission.killMessage;
     }
   }
 
   if (hudCompleteEl) {
-    hudCompleteEl.classList.toggle('is-hidden', !hudMission.complete);
-    if (hudMission.complete && hudCompleteStatsEl) {
+    const isComplete = Boolean(hudMission.complete);
+    if (isComplete !== lastCompleteVisible) {
+      lastCompleteVisible = isComplete;
+      hudCompleteEl.classList.toggle('is-hidden', !isComplete);
+    }
+    if (isComplete && hudCompleteStatsEl) {
       const totalSec = Math.floor(hudMission.elapsedTime);
       const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
       const secs = String(totalSec % 60).padStart(2, '0');
-      hudCompleteStatsEl.textContent = `ILLEGAL GPUS VAPORIZED: ${hudMission.chipsVaporized.toLocaleString()} · TIME: ${mins}:${secs}`;
+      const statsText = `ILLEGAL GPUS VAPORIZED: ${hudMission.chipsVaporized.toLocaleString()} · TIME: ${mins}:${secs}`;
+      if (statsText !== lastCompleteStats) {
+        lastCompleteStats = statsText;
+        hudCompleteStatsEl.textContent = statsText;
+      }
     }
   }
 
-  const activeIds = new Set();
-  for (const m of hudMission.markers) {
-    activeIds.add(m.id);
+  activeMarkerIds.clear();
+  for (let i = 0; i < hudMission.markers.length; i++) {
+    const m = hudMission.markers[i];
+    activeMarkerIds.add(m.id);
     const node = getMarkerNode(m.id);
-    node.el.style.display = 'block';
-    node.el.style.transform = `translate3d(${m.sx.toFixed(1)}px, ${m.sy.toFixed(1)}px, 0)`;
-    node.el.classList.toggle('is-locked', m.isLocked);
-    node.el.classList.toggle('is-offscreen', !m.onScreen);
-    if (!m.onScreen) {
-      const deg = ((m.edgeAngle * 180) / Math.PI + 45).toFixed(1);
-      node.chevron.style.transform = `rotate(${deg}deg)`;
+    if (node.lastDisplay !== 'block') {
+      node.lastDisplay = 'block';
+      node.el.style.display = 'block';
     }
-    node.tag.textContent = m.isLocked ? `LOCK ${m.distMeters}M` : `${m.distMeters}M`;
-    node.hpFill.style.width = `${Math.round(m.hpRatio * 100)}%`;
+    const transformStr = `translate3d(${m.sx.toFixed(1)}px, ${m.sy.toFixed(1)}px, 0)`;
+    if (transformStr !== node.lastTransform) {
+      node.lastTransform = transformStr;
+      node.el.style.transform = transformStr;
+    }
+    if (m.isLocked !== node.lastLocked) {
+      node.lastLocked = m.isLocked;
+      node.el.classList.toggle('is-locked', m.isLocked);
+    }
+    const offscreen = !m.onScreen;
+    if (offscreen !== node.lastOffscreen) {
+      node.lastOffscreen = offscreen;
+      node.el.classList.toggle('is-offscreen', offscreen);
+    }
+    if (offscreen) {
+      const deg = ((m.edgeAngle * 180) / Math.PI + 45).toFixed(1);
+      const rotStr = `rotate(${deg}deg)`;
+      if (rotStr !== node.lastChevronRot) {
+        node.lastChevronRot = rotStr;
+        node.chevron.style.transform = rotStr;
+      }
+    }
+    const tagStr = m.isLocked ? `LOCK ${m.distMeters}M` : `${m.distMeters}M`;
+    if (tagStr !== node.lastTag) {
+      node.lastTag = tagStr;
+      node.tag.textContent = tagStr;
+    }
+    const hpStr = `${Math.round(m.hpRatio * 100)}%`;
+    if (hpStr !== node.lastHpWidth) {
+      node.lastHpWidth = hpStr;
+      node.hpFill.style.width = hpStr;
+    }
   }
   for (const [id, node] of markerNodes.entries()) {
-    if (!activeIds.has(id)) {
+    if (!activeMarkerIds.has(id) && node.lastDisplay !== 'none') {
+      node.lastDisplay = 'none';
       node.el.style.display = 'none';
     }
   }
@@ -714,37 +785,59 @@ function animate(now) {
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
 
-  const input = readInput();
   if (!levelStarted) {
+    const assetsReady = Boolean(windfox.state.modelLoaded && desert.lair.loaded);
     if (levelPromptEl) {
-      const assetsReady = Boolean(windfox.state.modelLoaded && desert.lair.loaded);
-      levelPromptEl.textContent = assetsReady
+      const promptText = assetsReady
         ? 'SYSTEMS ONLINE — PRESS ANY KEY TO START'
         : 'LOADING AIRFRAME & LAIR — PRESS ANY KEY TO START';
-      levelPromptEl.classList.toggle('is-ready', assetsReady);
-    }
-  } else {
-    windfox.update(dt, input, desert.getGroundHeight, desert.lair);
-    cockpitAudio.update(dt, windfox.state, input);
-
-    // Fire weapons toward center crosshair / locked smuggling truck
-    if (input.fireCannon || input.fireMissile) {
-      windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
-      const locked = mission.getLockedTruck();
-      const aimPt = computeCrosshairAimPoint(locked);
-      if (input.fireCannon) {
-        mission.fireCannon(leftMuzzlePos, rightMuzzlePos, aimPt, windfox.state.position);
-      }
-      if (input.fireMissile) {
-        mission.fireMissile(ventralMuzzlePos, aimPt, locked, heliForwardVec);
+      if (levelPromptEl.textContent !== promptText) {
+        levelPromptEl.textContent = promptText;
+        levelPromptEl.classList.toggle('is-ready', assetsReady);
       }
     }
-
-    mission.update(dt, windfox.state, camera);
+    if (assetsReady && !shadersCompiled) {
+      shadersCompiled = true;
+      renderer.compile(scene, camera);
+      needsStaticRender = true;
+    }
+    if (needsStaticRender) {
+      needsStaticRender = false;
+      desert.update(windfox.state.position);
+      camera.lookAt(chaseTarget);
+      updateHUD();
+      renderer.render(scene, camera);
+    }
+    return;
   }
 
+  const input = readInput();
+  windfox.update(dt, input, desert.getGroundHeight, desert.lair);
+  cockpitAudio.update(dt, windfox.state, input);
+
+  // Fire weapons toward center crosshair / locked smuggling truck
+  if (input.fireCannon || input.fireMissile) {
+    windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
+    const locked = mission.getLockedTruck();
+    const aimPt = computeCrosshairAimPoint(locked);
+    if (input.fireCannon) {
+      mission.fireCannon(leftMuzzlePos, rightMuzzlePos, aimPt, windfox.state.position);
+    }
+    if (input.fireMissile) {
+      mission.fireMissile(ventralMuzzlePos, aimPt, locked, heliForwardVec);
+    }
+  }
+
+  mission.update(dt, windfox.state, camera);
   desert.update(windfox.state.position);
-  tacticalRadar.update(dt, windfox.state, windfox.state.hasExitedLair ? mission.getRadarContacts() : []);
+  const emerged = Boolean(windfox.state.hasExitedLair);
+  tacticalRadar.update(
+    dt,
+    windfox.state,
+    emerged ? mission.getRadarContacts() : EMPTY_CONTACTS,
+    undefined,
+    emerged
+  );
 
   // Update camera (First-Person Cockpit vs External Chase/Orbit)
   const { position, yaw, turbo, speed } = windfox.state;
@@ -852,9 +945,12 @@ function animate(now) {
 }
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  viewportWidth = window.innerWidth;
+  viewportHeight = window.innerHeight;
+  camera.aspect = viewportWidth / viewportHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(viewportWidth, viewportHeight);
+  needsStaticRender = true;
 });
 
 requestAnimationFrame(animate);

@@ -114,9 +114,40 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   const smokeGeo = new THREE.DodecahedronGeometry(1, 0);
   const flashGeo = new THREE.SphereGeometry(0.45, 6, 6);
 
+  // Shared Army Truck Geometries & Non-Charring Materials
+  const chassisGeo = new THREE.BoxGeometry(2.65, 0.65, 8.2);
+  const hoodGeo = new THREE.BoxGeometry(2.45, 1.05, 1.65);
+  const cabGeo = new THREE.BoxGeometry(2.55, 1.65, 1.75);
+  const windshieldGeo = new THREE.BoxGeometry(2.2, 0.62, 0.12);
+  const bedFloorGeo = new THREE.BoxGeometry(2.75, 0.25, 4.9);
+  const railGeo = new THREE.BoxGeometry(0.14, 0.85, 4.9);
+  const tailgateGeo = new THREE.BoxGeometry(2.72, 0.72, 0.14);
+  const crateGeo = new THREE.BoxGeometry(1.1, 1.05, 1.35);
+  const ledBarGeo = new THREE.BoxGeometry(0.92, 0.09, 0.16);
+  const lightGeo = new THREE.BoxGeometry(0.32, 0.18, 0.12);
+  const wheelGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.44, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x161719,
+    roughness: 0.9,
+  });
+  const crateMat = new THREE.MeshStandardMaterial({
+    map: gpuCrateTex,
+    emissiveMap: gpuCrateTex,
+    emissive: 0x62d94e,
+    emissiveIntensity: 0.68,
+    roughness: 0.4,
+    metalness: 0.2,
+  });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0x76b900 });
+  const headLightMat = new THREE.MeshBasicMaterial({ color: 0xffe09a });
+  const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+
   function createArmyTruckMesh() {
     const group = new THREE.Group();
 
+    // Per-truck hull materials so destroyed trucks char black individually
     const oliveMat = new THREE.MeshStandardMaterial({
       color: 0x3f4c2e,
       roughness: 0.78,
@@ -127,63 +158,46 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       roughness: 0.82,
       metalness: 0.2,
     });
-    const tireMat = new THREE.MeshStandardMaterial({
-      color: 0x161719,
-      roughness: 0.9,
-    });
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0x142228,
       roughness: 0.18,
       metalness: 0.55,
     });
-    const crateMat = new THREE.MeshStandardMaterial({
-      map: gpuCrateTex,
-      emissiveMap: gpuCrateTex,
-      emissive: 0x62d94e,
-      emissiveIntensity: 0.68,
-      roughness: 0.4,
-      metalness: 0.2,
-    });
-    const beaconMat = new THREE.MeshBasicMaterial({ color: 0x76b900 });
-    const headLightMat = new THREE.MeshBasicMaterial({ color: 0xffe09a });
-    const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
 
     // Lower armored chassis frame (oriented forward along -Z)
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.65, 8.2), trimMat);
+    const chassis = new THREE.Mesh(chassisGeo, trimMat);
     chassis.position.set(0, 0.95, 0);
     group.add(chassis);
 
     // Armored cab nose & cabin (-Z front)
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(2.45, 1.05, 1.65), oliveMat);
+    const hood = new THREE.Mesh(hoodGeo, oliveMat);
     hood.position.set(0, 1.55, -3.15);
     group.add(hood);
 
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.65, 1.75), oliveMat);
+    const cab = new THREE.Mesh(cabGeo, oliveMat);
     cab.position.set(0, 2.05, -1.75);
     group.add(cab);
 
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.62, 0.12), glassMat);
+    const windshield = new THREE.Mesh(windshieldGeo, glassMat);
     windshield.position.set(0, 2.32, -2.62);
     group.add(windshield);
 
     // Rear open-top flatbed & side stake rails
-    const bedFloor = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.25, 4.9), oliveMat);
+    const bedFloor = new THREE.Mesh(bedFloorGeo, oliveMat);
     bedFloor.position.set(0, 1.38, 1.45);
     group.add(bedFloor);
 
-    const railGeo = new THREE.BoxGeometry(0.14, 0.85, 4.9);
     for (const side of [-1, 1]) {
       const rail = new THREE.Mesh(railGeo, oliveMat);
       rail.position.set(side * 1.31, 1.9, 1.45);
       group.add(rail);
     }
-    const tailgate = new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.72, 0.14), oliveMat);
+    const tailgate = new THREE.Mesh(tailgateGeo, oliveMat);
     tailgate.position.set(0, 1.82, 3.85);
     group.add(tailgate);
 
     // Contraband GPU crates stacked in cargo bed with glowing green silicon beacons
     const gpuGroup = new THREE.Group();
-    const crateGeo = new THREE.BoxGeometry(1.1, 1.05, 1.35);
     const crateOffsets = [
       [-0.58, 2.02, 0.45],
       [0.58, 2.02, 0.45],
@@ -196,14 +210,13 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       crate.position.set(cx, cy, cz);
       gpuGroup.add(crate);
 
-      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.09, 0.16), beaconMat);
+      const ledBar = new THREE.Mesh(ledBarGeo, beaconMat);
       ledBar.position.set(cx, cy + 0.56, cz);
       gpuGroup.add(ledBar);
     }
     group.add(gpuGroup);
 
     // Headlights & taillights
-    const lightGeo = new THREE.BoxGeometry(0.32, 0.18, 0.12);
     for (const side of [-1, 1]) {
       const hl = new THREE.Mesh(lightGeo, headLightMat);
       hl.position.set(side * 0.9, 1.38, -4.02);
@@ -216,8 +229,6 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
     // 6 rotating tires
     const wheels = [];
-    const wheelGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.44, 12);
-    wheelGeo.rotateZ(Math.PI / 2);
     for (const wz of [-2.85, 0.55, 2.55]) {
       for (const side of [-1, 1]) {
         const wheel = new THREE.Mesh(wheelGeo, tireMat);
@@ -236,160 +247,264 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   const trucks = [];
-  const projectiles = [];
-  const particles = [];
+  const activeProjectiles = [];
+  const activeParticles = [];
+
+  // Pre-allocated Particle Pools (zero per-frame mesh/material/vector churn)
+  function createParticlePool(count, geo, defaultColor, { side = THREE.FrontSide, depthWrite = false } = {}) {
+    const pool = [];
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: defaultColor,
+        transparent: true,
+        opacity: 1,
+        side,
+        depthWrite,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      missionRoot.add(mesh);
+      pool.push({
+        mesh,
+        mat,
+        type: 'smoke',
+        velocity: new THREE.Vector3(),
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 1,
+        startScale: 1,
+        endScale: 1,
+        startOpacity: 1,
+        active: false,
+      });
+    }
+    return pool;
+  }
+
+  const smokePool = createParticlePool(96, smokeGeo, 0x1e1d1e, { depthWrite: false });
+  const flashPool = createParticlePool(24, flashGeo, 0xffe48f, { depthWrite: false });
+  const fireballPool = createParticlePool(18, fireballGeo, 0xff9a3c, { depthWrite: false });
+  const shockRingPool = createParticlePool(10, shockRingGeo, 0xffcc66, {
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const shardPool = createParticlePool(64, chipShardGeo, 0x4dff91, { depthWrite: true });
+
+  function spawnFromPool(pool, type, x, y, z, colorHex, opacity, scale, endScale, maxAge) {
+    let p = null;
+    let oldest = pool[0];
+    let maxFrac = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const item = pool[i];
+      if (!item.active) {
+        p = item;
+        break;
+      }
+      const frac = item.age / item.maxAge;
+      if (frac > maxFrac) {
+        maxFrac = frac;
+        oldest = item;
+      }
+    }
+    if (!p) {
+      p = oldest;
+    } else {
+      p.active = true;
+      activeParticles.push(p);
+    }
+
+    p.type = type;
+    p.age = 0;
+    p.maxAge = maxAge;
+    p.startScale = scale;
+    p.endScale = endScale;
+    p.startOpacity = opacity;
+    p.mat.color.setHex(colorHex);
+    p.mat.opacity = opacity;
+    p.mesh.position.set(x, y, z);
+    p.mesh.rotation.set(0, 0, 0);
+    p.mesh.scale.setScalar(scale);
+    p.mesh.visible = true;
+    return p;
+  }
+
+  // Pre-allocated Projectile Pools
+  const cannonPool = Array.from({ length: 36 }, () => {
+    const mesh = new THREE.Mesh(tracerGeo, tracerMat);
+    mesh.visible = false;
+    missionRoot.add(mesh);
+    return {
+      type: 'cannon',
+      mesh,
+      prevPos: new THREE.Vector3(),
+      velocity: new THREE.Vector3(),
+      age: 0,
+      maxAge: 1.8,
+      target: null,
+      smokeTimer: 0,
+      active: false,
+    };
+  });
+
+  const missilePool = Array.from({ length: 10 }, () => {
+    const missileGroup = new THREE.Group();
+    const body = new THREE.Mesh(missileBodyGeo, missileBodyMat);
+    const nose = new THREE.Mesh(missileConeGeo, missileConeMat);
+    nose.position.z = 1.15;
+    const plume = new THREE.Mesh(missilePlumeGeo, missilePlumeMat);
+    plume.position.z = -1.5;
+    missileGroup.add(body, nose, plume);
+    missileGroup.visible = false;
+    missionRoot.add(missileGroup);
+    return {
+      type: 'missile',
+      mesh: missileGroup,
+      prevPos: new THREE.Vector3(),
+      velocity: new THREE.Vector3(),
+      age: 0,
+      maxAge: 4.2,
+      target: null,
+      smokeTimer: 0,
+      active: false,
+    };
+  });
+
+  function acquireProjectile(pool) {
+    let proj = null;
+    let oldest = pool[0];
+    let maxFrac = -1;
+    for (let i = 0; i < pool.length; i++) {
+      const item = pool[i];
+      if (!item.active) {
+        proj = item;
+        break;
+      }
+      const frac = item.age / item.maxAge;
+      if (frac > maxFrac) {
+        maxFrac = frac;
+        oldest = item;
+      }
+    }
+    if (!proj) {
+      proj = oldest;
+    } else {
+      proj.active = true;
+      activeProjectiles.push(proj);
+    }
+    return proj;
+  }
 
   function spawnSmoke(x, y, z, scale = 1.0, dark = true, life = 1.6) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: dark ? 0x1e1d1e : 0xb87c52,
-      transparent: true,
-      opacity: dark ? 0.62 : 0.34,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(smokeGeo, mat);
-    mesh.position.set(x, y, z);
-    mesh.scale.setScalar(scale);
-    missionRoot.add(mesh);
-
-    particles.push({
-      mesh,
-      type: 'smoke',
-      velocity: new THREE.Vector3(
-        (Math.random() - 0.5) * 3.5,
-        3.5 + Math.random() * 4.0,
-        (Math.random() - 0.5) * 3.5
-      ),
-      age: 0,
-      maxAge: life,
-      startScale: scale,
-      endScale: scale * 2.8,
-      startOpacity: mat.opacity,
-    });
+    const p = spawnFromPool(
+      smokePool,
+      'smoke',
+      x,
+      y,
+      z,
+      dark ? 0x1e1d1e : 0xb87c52,
+      dark ? 0.62 : 0.34,
+      scale,
+      scale * 2.8,
+      life
+    );
+    p.velocity.set(
+      (Math.random() - 0.5) * 3.5,
+      3.5 + Math.random() * 4.0,
+      (Math.random() - 0.5) * 3.5
+    );
   }
 
   function spawnMuzzleFlash(pos) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffe48f,
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(flashGeo, mat);
-    mesh.position.copy(pos);
-    missionRoot.add(mesh);
-    particles.push({
-      mesh,
-      type: 'flash',
-      velocity: new THREE.Vector3(),
-      age: 0,
-      maxAge: 0.06,
-      startScale: 1.0,
-      endScale: 0.2,
-      startOpacity: 0.95,
-    });
+    const p = spawnFromPool(
+      flashPool,
+      'flash',
+      pos.x,
+      pos.y,
+      pos.z,
+      0xffe48f,
+      0.95,
+      1.0,
+      0.2,
+      0.06
+    );
+    p.velocity.set(0, 0, 0);
   }
 
   function spawnImpactSparks(pos, scale = 1.0) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xff9a3c,
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-    });
-    const mesh = new THREE.Mesh(fireballGeo, mat);
-    mesh.position.copy(pos);
-    mesh.scale.setScalar(0.8 * scale);
-    missionRoot.add(mesh);
-    particles.push({
-      mesh,
-      type: 'flash',
-      velocity: new THREE.Vector3(0, 2, 0),
-      age: 0,
-      maxAge: 0.24,
-      startScale: 0.9 * scale,
-      endScale: 3.4 * scale,
-      startOpacity: 0.95,
-    });
+    const p = spawnFromPool(
+      fireballPool,
+      'flash',
+      pos.x,
+      pos.y,
+      pos.z,
+      0xff9a3c,
+      0.95,
+      0.9 * scale,
+      3.4 * scale,
+      0.24
+    );
+    p.velocity.set(0, 2, 0);
     spawnSmoke(pos.x, pos.y + 0.5, pos.z, 1.1 * scale, false, 0.9);
   }
 
   function spawnTruckExplosion(pos) {
     // 1. Bright fireball core
-    const fbMat = new THREE.MeshBasicMaterial({
-      color: 0xffa63b,
-      transparent: true,
-      opacity: 0.98,
-      depthWrite: false,
-    });
-    const fb = new THREE.Mesh(fireballGeo, fbMat);
-    fb.position.set(pos.x, pos.y + 2.4, pos.z);
-    missionRoot.add(fb);
-    particles.push({
-      mesh: fb,
-      type: 'flash',
-      velocity: new THREE.Vector3(0, 6.5, 0),
-      age: 0,
-      maxAge: 0.85,
-      startScale: 2.0,
-      endScale: 12.5,
-      startOpacity: 0.98,
-    });
+    const fb = spawnFromPool(
+      fireballPool,
+      'flash',
+      pos.x,
+      pos.y + 2.4,
+      pos.z,
+      0xffa63b,
+      0.98,
+      2.0,
+      12.5,
+      0.85
+    );
+    fb.velocity.set(0, 6.5, 0);
 
     // 2. Ground shockwave ring
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffcc66,
-      transparent: true,
-      opacity: 0.85,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(shockRingGeo, ringMat);
-    ring.position.set(pos.x, pos.y + 0.6, pos.z);
-    missionRoot.add(ring);
-    particles.push({
-      mesh: ring,
-      type: 'flash',
-      velocity: new THREE.Vector3(),
-      age: 0,
-      maxAge: 0.72,
-      startScale: 1.8,
-      endScale: 22.0,
-      startOpacity: 0.85,
-    });
+    const ring = spawnFromPool(
+      shockRingPool,
+      'flash',
+      pos.x,
+      pos.y + 0.6,
+      pos.z,
+      0xffcc66,
+      0.85,
+      1.8,
+      22.0,
+      0.72
+    );
+    ring.velocity.set(0, 0, 0);
 
     // 3. Flying illegal GPU silicon chip shards (glowing green) + fiery debris
     for (let i = 0; i < 16; i++) {
       const isChip = i < 10;
-      const mat = new THREE.MeshBasicMaterial({
-        color: isChip ? 0x4dff91 : 0xff6e2e,
-        transparent: true,
-        opacity: 1.0,
-      });
-      const shard = new THREE.Mesh(chipShardGeo, mat);
-      shard.position.set(pos.x, pos.y + 2.5, pos.z);
-      missionRoot.add(shard);
-
       const angle = Math.random() * Math.PI * 2;
       const speed = 10 + Math.random() * 20;
-      particles.push({
-        mesh: shard,
-        type: 'debris',
-        velocity: new THREE.Vector3(
-          Math.cos(angle) * speed,
-          14 + Math.random() * 18,
-          Math.sin(angle) * speed
-        ),
-        rotVel: new THREE.Vector3(
-          (Math.random() - 0.5) * 14,
-          (Math.random() - 0.5) * 14,
-          (Math.random() - 0.5) * 14
-        ),
-        age: 0,
-        maxAge: 1.6 + Math.random() * 0.7,
-        startScale: isChip ? 1.1 : 0.8,
-        endScale: 0.25,
-        startOpacity: 1.0,
-      });
+      const shard = spawnFromPool(
+        shardPool,
+        'debris',
+        pos.x,
+        pos.y + 2.5,
+        pos.z,
+        isChip ? 0x4dff91 : 0xff6e2e,
+        1.0,
+        isChip ? 1.1 : 0.8,
+        0.25,
+        1.6 + Math.random() * 0.7
+      );
+      shard.velocity.set(
+        Math.cos(angle) * speed,
+        14 + Math.random() * 18,
+        Math.sin(angle) * speed
+      );
+      shard.rotVel.set(
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14,
+        (Math.random() - 0.5) * 14
+      );
     }
 
     // 4. Heavy smoke plumes
@@ -527,20 +642,15 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     dir.z += (Math.random() - 0.5) * 0.012;
     dir.normalize();
 
-    const mesh = new THREE.Mesh(tracerGeo, tracerMat);
-    mesh.position.copy(muzzlePos);
-    mesh.lookAt(muzzlePos.x + dir.x * 10, muzzlePos.y + dir.y * 10, muzzlePos.z + dir.z * 10);
-    missionRoot.add(mesh);
-
-    projectiles.push({
-      type: 'cannon',
-      mesh,
-      prevPos: muzzlePos.clone(),
-      velocity: dir.clone().multiplyScalar(CANNON_SPEED),
-      age: 0,
-      maxAge: 1.8,
-      target: null,
-    });
+    const proj = acquireProjectile(cannonPool);
+    proj.mesh.position.copy(muzzlePos);
+    proj.mesh.lookAt(muzzlePos.x + dir.x * 10, muzzlePos.y + dir.y * 10, muzzlePos.z + dir.z * 10);
+    proj.mesh.visible = true;
+    proj.prevPos.copy(muzzlePos);
+    proj.velocity.copy(dir).multiplyScalar(CANNON_SPEED);
+    proj.age = 0;
+    proj.maxAge = 1.8;
+    proj.target = null;
 
     spawnMuzzleFlash(muzzlePos);
     if (audio && typeof audio.playCannonShot === 'function') {
@@ -571,28 +681,16 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     }
 
     const dir = _tmpDir.subVectors(aimPoint, ventralPos).normalize();
-    const missileGroup = new THREE.Group();
-    const body = new THREE.Mesh(missileBodyGeo, missileBodyMat);
-    const nose = new THREE.Mesh(missileConeGeo, missileConeMat);
-    nose.position.z = 1.15;
-    const plume = new THREE.Mesh(missilePlumeGeo, missilePlumeMat);
-    plume.position.z = -1.5;
-    missileGroup.add(body, nose, plume);
-
-    missileGroup.position.copy(ventralPos);
-    missileGroup.lookAt(ventralPos.x + dir.x * 10, ventralPos.y + dir.y * 10, ventralPos.z + dir.z * 10);
-    missionRoot.add(missileGroup);
-
-    projectiles.push({
-      type: 'missile',
-      mesh: missileGroup,
-      prevPos: ventralPos.clone(),
-      velocity: dir.clone().multiplyScalar(MISSILE_SPEED),
-      age: 0,
-      maxAge: 4.2,
-      target: chosenTarget,
-      smokeTimer: 0,
-    });
+    const proj = acquireProjectile(missilePool);
+    proj.mesh.position.copy(ventralPos);
+    proj.mesh.lookAt(ventralPos.x + dir.x * 10, ventralPos.y + dir.y * 10, ventralPos.z + dir.z * 10);
+    proj.mesh.visible = true;
+    proj.prevPos.copy(ventralPos);
+    proj.velocity.copy(dir).multiplyScalar(MISSILE_SPEED);
+    proj.age = 0;
+    proj.maxAge = 4.2;
+    proj.target = chosenTarget;
+    proj.smokeTimer = 0;
 
     if (audio && typeof audio.playMissileLaunch === 'function') {
       audio.playMissileLaunch();
@@ -691,9 +789,9 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       }
     }
 
-    // 2. Update projectiles & segment-to-sphere collisions
-    for (let i = projectiles.length - 1; i >= 0; i--) {
-      const proj = projectiles[i];
+    // 2. Update pooled projectiles & segment-to-sphere collisions
+    for (let i = activeProjectiles.length - 1; i >= 0; i--) {
+      const proj = activeProjectiles[i];
       proj.age += clampedDt;
       proj.prevPos.copy(proj.mesh.position);
 
@@ -767,21 +865,28 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       }
 
       if (hit || proj.age >= proj.maxAge) {
-        missionRoot.remove(proj.mesh);
-        projectiles.splice(i, 1);
+        proj.active = false;
+        proj.mesh.visible = false;
+        const lastProj = activeProjectiles.pop();
+        if (i < activeProjectiles.length) {
+          activeProjectiles[i] = lastProj;
+        }
       } else {
         proj.mesh.position.copy(_tmpNext);
       }
     }
 
-    // 3. Update explosion & smoke particles
-    for (let i = particles.length - 1; i >= 0; i--) {
-      const p = particles[i];
+    // 3. Update pooled explosion & smoke particles
+    for (let i = activeParticles.length - 1; i >= 0; i--) {
+      const p = activeParticles[i];
       p.age += clampedDt;
       if (p.age >= p.maxAge) {
-        missionRoot.remove(p.mesh);
-        p.mesh.material.dispose();
-        particles.splice(i, 1);
+        p.active = false;
+        p.mesh.visible = false;
+        const lastP = activeParticles.pop();
+        if (i < activeParticles.length) {
+          activeParticles[i] = lastP;
+        }
         continue;
       }
       const t = p.age / p.maxAge;
@@ -803,7 +908,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       }
       const s = p.startScale + (p.endScale - p.startScale) * t;
       p.mesh.scale.setScalar(s);
-      p.mesh.material.opacity = p.startOpacity * (1 - t);
+      p.mat.opacity = p.startOpacity * (1 - t);
     }
 
     // Refresh target lock relative to current camera crosshair
@@ -840,23 +945,69 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     return currentLockedTruck;
   }
 
+  const EMPTY_CONTACTS = [];
+  const EMPTY_MARKERS = [];
+  const hudMarkers = [];
+  const markerPool = Array.from({ length: TRUCK_COUNT }, () => ({
+    id: 0,
+    sx: 0,
+    sy: 0,
+    onScreen: false,
+    edgeAngle: 0,
+    distMeters: 0,
+    hpRatio: 1,
+    isLocked: false,
+  }));
+  const radarContacts = Array.from({ length: TRUCK_COUNT }, () => ({
+    x: 0,
+    z: 0,
+    destroyed: false,
+    isLocked: false,
+  }));
+  const hudStateResult = {
+    levelTitle: state.levelTitle,
+    totalTrucks: TRUCK_COUNT,
+    remainingTrucks: TRUCK_COUNT,
+    destroyedTrucks: 0,
+    chipsVaporized: 0,
+    elapsedTime: 0,
+    complete: false,
+    hitMarkerTimer: 0,
+    killMessage: '',
+    killMessageTimer: 0,
+    cameraShake: 0,
+    locked: false,
+    markers: hudMarkers,
+  };
+
   function getHudState(camera, width, height) {
     if (!convoyActive) {
       currentLockedTruck = null;
-      return {
-        ...state,
-        locked: false,
-        markers: [],
-      };
+      hudStateResult.remainingTrucks = state.remainingTrucks;
+      hudStateResult.destroyedTrucks = state.destroyedTrucks;
+      hudStateResult.chipsVaporized = state.chipsVaporized;
+      hudStateResult.elapsedTime = state.elapsedTime;
+      hudStateResult.complete = state.complete;
+      hudStateResult.hitMarkerTimer = state.hitMarkerTimer;
+      hudStateResult.killMessage = state.killMessage;
+      hudStateResult.killMessageTimer = state.killMessageTimer;
+      hudStateResult.cameraShake = state.cameraShake;
+      hudStateResult.locked = false;
+      hudStateResult.markers = EMPTY_MARKERS;
+      return hudStateResult;
     }
-    updateTargetLock(camera);
+
+    if (currentLockedTruck && currentLockedTruck.destroyed) {
+      currentLockedTruck = null;
+    }
     camera.getWorldDirection(_camForward);
 
-    const markers = [];
+    let markerCount = 0;
     const padX = 36;
     const padY = 44;
 
-    for (const truck of trucks) {
+    for (let i = 0; i < trucks.length; i++) {
+      const truck = trucks[i];
       if (truck.destroyed) continue;
       _tmpTarget.set(truck.position.x, truck.position.y + 2.5, truck.position.z);
       const dist = camera.position.distanceTo(_tmpTarget);
@@ -891,36 +1042,48 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         clampedY = cy + dy / scale;
       }
 
-      markers.push({
-        id: truck.id,
-        sx: clampedX,
-        sy: clampedY,
-        onScreen,
-        edgeAngle,
-        distMeters: Math.round(dist),
-        hpRatio: truck.hp / truck.maxHp,
-        isLocked: truck === currentLockedTruck,
-      });
+      const m = markerPool[markerCount];
+      m.id = truck.id;
+      m.sx = clampedX;
+      m.sy = clampedY;
+      m.onScreen = onScreen;
+      m.edgeAngle = edgeAngle;
+      m.distMeters = Math.round(dist);
+      m.hpRatio = truck.hp / truck.maxHp;
+      m.isLocked = truck === currentLockedTruck;
+      hudMarkers[markerCount] = m;
+      markerCount++;
     }
+    hudMarkers.length = markerCount;
 
-    return {
-      ...state,
-      locked: Boolean(currentLockedTruck),
-      markers,
-    };
+    hudStateResult.remainingTrucks = state.remainingTrucks;
+    hudStateResult.destroyedTrucks = state.destroyedTrucks;
+    hudStateResult.chipsVaporized = state.chipsVaporized;
+    hudStateResult.elapsedTime = state.elapsedTime;
+    hudStateResult.complete = state.complete;
+    hudStateResult.hitMarkerTimer = state.hitMarkerTimer;
+    hudStateResult.killMessage = state.killMessage;
+    hudStateResult.killMessageTimer = state.killMessageTimer;
+    hudStateResult.cameraShake = state.cameraShake;
+    hudStateResult.locked = Boolean(currentLockedTruck);
+    hudStateResult.markers = hudMarkers;
+    return hudStateResult;
   }
 
   function reset() {
-    for (const proj of projectiles) {
-      missionRoot.remove(proj.mesh);
+    for (let i = 0; i < activeProjectiles.length; i++) {
+      const proj = activeProjectiles[i];
+      proj.active = false;
+      proj.mesh.visible = false;
     }
-    projectiles.length = 0;
+    activeProjectiles.length = 0;
 
-    for (const p of particles) {
-      missionRoot.remove(p.mesh);
-      p.mesh.material.dispose();
+    for (let i = 0; i < activeParticles.length; i++) {
+      const p = activeParticles[i];
+      p.active = false;
+      p.mesh.visible = false;
     }
-    particles.length = 0;
+    activeParticles.length = 0;
 
     currentLockedTruck = null;
     cannonCooldown = 0;
@@ -942,14 +1105,17 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
   function getRadarContacts() {
     if (!convoyActive) {
-      return [];
+      return EMPTY_CONTACTS;
     }
-    return trucks.map((truck) => ({
-      x: truck.position.x,
-      z: truck.position.z,
-      destroyed: truck.destroyed,
-      isLocked: truck === currentLockedTruck,
-    }));
+    for (let i = 0; i < trucks.length; i++) {
+      const truck = trucks[i];
+      const entry = radarContacts[i];
+      entry.x = truck.position.x;
+      entry.z = truck.position.z;
+      entry.destroyed = truck.destroyed;
+      entry.isLocked = truck === currentLockedTruck;
+    }
+    return radarContacts;
   }
 
   const briefing = {

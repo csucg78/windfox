@@ -34,6 +34,8 @@ export class WindFoxAudio {
 
     this._nodes = null;
     this._sources = [];
+    this._paramAccum = 0;
+    this._forceParamSync = true;
   }
 
   _applyMasterGain() {
@@ -50,6 +52,9 @@ export class WindFoxAudio {
    */
   setInteriorActive(active) {
     this.interiorActive = Boolean(active);
+    if (this.interiorActive) {
+      this._forceParamSync = true;
+    }
     this._applyMasterGain();
   }
 
@@ -84,6 +89,7 @@ export class WindFoxAudio {
     this.muted = Boolean(muted);
     if (!this.muted) {
       this.unlock();
+      this._forceParamSync = true;
     }
     this._applyMasterGain();
   }
@@ -824,76 +830,83 @@ export class WindFoxAudio {
     }
 
     const now = this.ctx.currentTime;
-    const tau = 0.03;
-    const nodes = this._nodes;
-
     const rpm = Math.max(0, state.rotorRpm || 0);
-    const rpmRatio = clamp(rpm / NOMINAL_ROTOR_RPM, 0, 1.15);
-    const rpmEnvelope = clamp(rpm / 180, 0, 1);
-    const bladePassHz = Math.max(0.5, (rpm / 60) * 2);
 
-    const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
-    const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
-    const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
-    const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
-
-    // Layer 1 updates
-    nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
-    nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
-
-    nodes.rotorLPF.frequency.setTargetAtTime(
-      85 + rpmRatio * 125 + collectiveLoad * 35,
-      now,
-      tau
-    );
-    const thumpBase = (0.24 + collectiveLoad * 0.05) * rpmEnvelope;
-    const thumpMod1 = (0.17 + collectiveLoad * 0.06) * rpmEnvelope;
-    nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
-    nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
-    nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
-
-    nodes.drumOsc.frequency.setTargetAtTime(Math.max(12, 58.6 * rpmRatio), now, tau);
-    nodes.drumVca.gain.setTargetAtTime(0.2 * rpmEnvelope, now, tau);
-    nodes.drumModGain.gain.setTargetAtTime(0.05 * rpmEnvelope, now, tau);
-
-    nodes.mode145Osc.frequency.setTargetAtTime(Math.max(20, 145 * rpmRatio), now, tau);
-    nodes.mode179Osc.frequency.setTargetAtTime(Math.max(24, 179 * rpmRatio), now, tau);
-    nodes.mode249Osc.frequency.setTargetAtTime(Math.max(30, 249 * rpmRatio), now, tau);
-    nodes.modesGain.gain.setTargetAtTime(0.085 * rpmEnvelope, now, tau);
-
-    // Layer 2 updates
-    const turbineScale = 0.45 + 0.55 * rpmRatio;
-    nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
-    nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
-    nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
-    nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
-
-    const invScale = 0.52 + 0.48 * rpmRatio;
-    nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
-    nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
-    nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
-
-    nodes.airflowBPF.frequency.setTargetAtTime(260 + speedRatio * 240, now, tau);
-    nodes.airflowGain.gain.setTargetAtTime(
-      (0.03 + speedRatio * 0.06) * (0.25 + 0.75 * rpmEnvelope),
-      now,
-      tau
-    );
-
-    // Layer 3 updates (300 mph supersonic turbojet)
-    const jl = this.jetLevel;
-    nodes.jetOscA.frequency.setTargetAtTime(620 + jl * 1240, now, tau);
-    nodes.jetOscB.frequency.setTargetAtTime(1040 + jl * 1880, now, tau);
-    nodes.jetWhineGain.gain.setTargetAtTime(jl * 0.048, now, tau);
-
-    nodes.jetRoarBPF.frequency.setTargetAtTime(240 + jl * 920, now, tau);
-    nodes.jetRoarGain.gain.setTargetAtTime(jl * 0.24, now, tau);
-
-    nodes.jetSubLPF.frequency.setTargetAtTime(110 + jl * 80, now, tau);
-    nodes.jetSubGain.gain.setTargetAtTime(jl * 0.28, now, tau);
-
-    // Layer 4: Event-driven tactical edge triggers (only audible in cockpit view)
+    // Skip silent continuous audio param scheduling when in External view or muted
     if (this.interiorActive && !this.muted) {
+      this._paramAccum += clampedDt;
+      if (this._forceParamSync || this._paramAccum >= 1 / 30) {
+        this._paramAccum = 0;
+        this._forceParamSync = false;
+
+        const tau = 0.03;
+        const nodes = this._nodes;
+        const rpmRatio = clamp(rpm / NOMINAL_ROTOR_RPM, 0, 1.15);
+        const rpmEnvelope = clamp(rpm / 180, 0, 1);
+        const bladePassHz = Math.max(0.5, (rpm / 60) * 2);
+
+        const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
+        const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
+        const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
+        const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
+
+        // Layer 1 updates
+        nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
+        nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
+
+        nodes.rotorLPF.frequency.setTargetAtTime(
+          85 + rpmRatio * 125 + collectiveLoad * 35,
+          now,
+          tau
+        );
+        const thumpBase = (0.24 + collectiveLoad * 0.05) * rpmEnvelope;
+        const thumpMod1 = (0.17 + collectiveLoad * 0.06) * rpmEnvelope;
+        nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
+        nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
+        nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
+
+        nodes.drumOsc.frequency.setTargetAtTime(Math.max(12, 58.6 * rpmRatio), now, tau);
+        nodes.drumVca.gain.setTargetAtTime(0.2 * rpmEnvelope, now, tau);
+        nodes.drumModGain.gain.setTargetAtTime(0.05 * rpmEnvelope, now, tau);
+
+        nodes.mode145Osc.frequency.setTargetAtTime(Math.max(20, 145 * rpmRatio), now, tau);
+        nodes.mode179Osc.frequency.setTargetAtTime(Math.max(24, 179 * rpmRatio), now, tau);
+        nodes.mode249Osc.frequency.setTargetAtTime(Math.max(30, 249 * rpmRatio), now, tau);
+        nodes.modesGain.gain.setTargetAtTime(0.085 * rpmEnvelope, now, tau);
+
+        // Layer 2 updates
+        const turbineScale = 0.45 + 0.55 * rpmRatio;
+        nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
+        nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
+        nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
+        nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
+
+        const invScale = 0.52 + 0.48 * rpmRatio;
+        nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
+        nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
+        nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
+
+        nodes.airflowBPF.frequency.setTargetAtTime(260 + speedRatio * 240, now, tau);
+        nodes.airflowGain.gain.setTargetAtTime(
+          (0.03 + speedRatio * 0.06) * (0.25 + 0.75 * rpmEnvelope),
+          now,
+          tau
+        );
+
+        // Layer 3 updates (300 mph supersonic turbojet)
+        const jl = this.jetLevel;
+        nodes.jetOscA.frequency.setTargetAtTime(620 + jl * 1240, now, tau);
+        nodes.jetOscB.frequency.setTargetAtTime(1040 + jl * 1880, now, tau);
+        nodes.jetWhineGain.gain.setTargetAtTime(jl * 0.048, now, tau);
+
+        nodes.jetRoarBPF.frequency.setTargetAtTime(240 + jl * 920, now, tau);
+        nodes.jetRoarGain.gain.setTargetAtTime(jl * 0.24, now, tau);
+
+        nodes.jetSubLPF.frequency.setTargetAtTime(110 + jl * 80, now, tau);
+        nodes.jetSubGain.gain.setTargetAtTime(jl * 0.28, now, tau);
+      }
+
+      // Layer 4: Event-driven tactical edge triggers (only audible in cockpit view)
       if (state.weaponsOut !== this.prevWeaponsOut) {
         this._triggerWeaponsDeploy(Boolean(state.weaponsOut));
       }

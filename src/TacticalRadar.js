@@ -7,6 +7,14 @@ const COMPASS_WIDTH = 240;
 const COMPASS_HEIGHT = 34;
 const COMPASS_HALF_SPAN_DEG = 75;
 const RADAR_SIZE = 172;
+const DEFAULT_HELIPAD = { x: 0, z: 0 };
+const EMPTY_RADAR_CONTACTS = [];
+const CARDINALS = [
+  ['N', 0],
+  ['E', 90],
+  ['S', 180],
+  ['W', 270],
+];
 
 const COMPASS_LABELS = new Map([
   [0, 'N'],
@@ -44,6 +52,20 @@ export class TacticalRadar {
 
     this.compassCtx = this._setupCanvas(this.compassCanvas, COMPASS_WIDTH, COMPASS_HEIGHT);
     this.radarCtx = this._setupCanvas(this.radarCanvas, RADAR_SIZE, RADAR_SIZE);
+    this._proj = { px: 0, py: 0 };
+
+    if (this.compassCtx) {
+      this._fadeLeft = this.compassCtx.createLinearGradient(0, 0, 22, 0);
+      this._fadeLeft.addColorStop(0, 'rgba(2, 8, 5, 0.92)');
+      this._fadeLeft.addColorStop(1, 'rgba(2, 8, 5, 0)');
+
+      this._fadeRight = this.compassCtx.createLinearGradient(COMPASS_WIDTH - 22, 0, COMPASS_WIDTH, 0);
+      this._fadeRight.addColorStop(0, 'rgba(2, 8, 5, 0)');
+      this._fadeRight.addColorStop(1, 'rgba(2, 8, 5, 0.92)');
+    } else {
+      this._fadeLeft = null;
+      this._fadeRight = null;
+    }
   }
 
   _setupCanvas(canvas, cssWidth, cssHeight) {
@@ -59,7 +81,7 @@ export class TacticalRadar {
     return ctx;
   }
 
-  update(dt, heliState, contacts = [], helipadPos = { x: 0, z: 0 }) {
+  update(dt, heliState, contacts = EMPTY_RADAR_CONTACTS, helipadPos = DEFAULT_HELIPAD, showRadar = true) {
     if (!heliState) return;
     const clampedDt = clamp(dt || 0, 0, 0.05);
     this.sweepAngle = (this.sweepAngle + 1.85 * clampedDt) % (Math.PI * 2);
@@ -82,7 +104,7 @@ export class TacticalRadar {
       );
     }
 
-    if (this.radarCtx) {
+    if (showRadar && this.radarCtx) {
       this._drawRadar(
         this.radarCtx,
         heliState,
@@ -115,35 +137,39 @@ export class TacticalRadar {
     ctx.lineTo(w, h - 1);
     ctx.stroke();
 
-    // Degree ticks across +-75 deg around current heading
+    // Degree ticks across +-75 deg around current heading (batched into 2 strokes)
     const startTick = Math.floor((headingDeg - COMPASS_HALF_SPAN_DEG) / 5) * 5;
     const endTick = Math.ceil((headingDeg + COMPASS_HALF_SPAN_DEG) / 5) * 5;
+
+    ctx.strokeStyle = primaryDim;
+    ctx.beginPath();
+    for (let rawDeg = startTick; rawDeg <= endTick; rawDeg += 5) {
+      const normDeg = normalizeDeg(rawDeg);
+      if (normDeg % 15 === 0) continue;
+      const x = cx + (rawDeg - headingDeg) * pxPerDeg;
+      if (x < -8 || x > w + 8) continue;
+      ctx.moveTo(x, h - 5);
+      ctx.lineTo(x, h);
+    }
+    ctx.stroke();
 
     ctx.font = 'bold 10px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-
+    ctx.strokeStyle = primary;
+    ctx.beginPath();
     for (let rawDeg = startTick; rawDeg <= endTick; rawDeg += 5) {
       const normDeg = normalizeDeg(rawDeg);
-      const diff = rawDeg - headingDeg;
-      const x = cx + diff * pxPerDeg;
+      if (normDeg % 15 !== 0) continue;
+      const x = cx + (rawDeg - headingDeg) * pxPerDeg;
       if (x < -8 || x > w + 8) continue;
-
-      const isMajor = normDeg % 15 === 0;
-      const tickTop = isMajor ? h - 10 : h - 5;
-
-      ctx.strokeStyle = isMajor ? primary : primaryDim;
-      ctx.beginPath();
-      ctx.moveTo(x, tickTop);
+      ctx.moveTo(x, h - 10);
       ctx.lineTo(x, h);
-      ctx.stroke();
-
-      if (isMajor) {
-        const label = COMPASS_LABELS.get(normDeg) ?? String(normDeg).padStart(3, '0');
-        ctx.fillStyle = COMPASS_LABELS.has(normDeg) ? '#ffe09e' : primary;
-        ctx.fillText(label, x, 9);
-      }
+      const label = COMPASS_LABELS.get(normDeg) ?? String(normDeg).padStart(3, '0');
+      ctx.fillStyle = COMPASS_LABELS.has(normDeg) ? '#ffe09e' : primary;
+      ctx.fillText(label, x, 9);
     }
+    ctx.stroke();
 
     // Lair Helipad bearing diamond along upper rim
     if (helipadPos) {
@@ -198,18 +224,31 @@ export class TacticalRadar {
     ctx.closePath();
     ctx.fill();
 
-    // Side edge fade mask
-    const fadeLeft = ctx.createLinearGradient(0, 0, 22, 0);
-    fadeLeft.addColorStop(0, 'rgba(2, 8, 5, 0.92)');
-    fadeLeft.addColorStop(1, 'rgba(2, 8, 5, 0)');
-    ctx.fillStyle = fadeLeft;
-    ctx.fillRect(1, 1, 22, h - 2);
+    // Cached side edge fade masks
+    if (this._fadeLeft) {
+      ctx.fillStyle = this._fadeLeft;
+      ctx.fillRect(1, 1, 22, h - 2);
+    }
+    if (this._fadeRight) {
+      ctx.fillStyle = this._fadeRight;
+      ctx.fillRect(w - 22, 1, 21, h - 2);
+    }
+  }
 
-    const fadeRight = ctx.createLinearGradient(w - 22, 0, w, 0);
-    fadeRight.addColorStop(0, 'rgba(2, 8, 5, 0)');
-    fadeRight.addColorStop(1, 'rgba(2, 8, 5, 0.92)');
-    ctx.fillStyle = fadeRight;
-    ctx.fillRect(w - 22, 1, 21, h - 2);
+  _projectLocal(heliState, cosY, sinY, radius, cx, cy, wx, wz) {
+    const dx = wx - heliState.position.x;
+    const dz = wz - heliState.position.z;
+    const localRight = dx * cosY - dz * sinY;
+    const localForward = -dx * sinY - dz * cosY;
+    let nx = localRight / this.rangeMeters;
+    let ny = localForward / this.rangeMeters;
+    const mag = Math.hypot(nx, ny);
+    if (mag > 0.95) {
+      nx = (nx / mag) * 0.95;
+      ny = (ny / mag) * 0.95;
+    }
+    this._proj.px = cx + nx * radius;
+    this._proj.py = cy - ny * radius;
   }
 
   _drawRadar(ctx, heliState, contacts, helipadPos, primary, primaryDim, primaryGlow) {
@@ -272,27 +311,10 @@ export class TacticalRadar {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
 
-    const projectLocal = (wx, wz) => {
-      const dx = wx - heliState.position.x;
-      const dz = wz - heliState.position.z;
-      const localRight = dx * cosY - dz * sinY;
-      const localForward = -dx * sinY - dz * cosY;
-      let nx = localRight / this.rangeMeters;
-      let ny = localForward / this.rangeMeters;
-      const mag = Math.hypot(nx, ny);
-      if (mag > 0.95) {
-        nx = (nx / mag) * 0.95;
-        ny = (ny / mag) * 0.95;
-      }
-      return {
-        px: cx + nx * radius,
-        py: cy - ny * radius,
-      };
-    };
-
     // Lair Helipad ("H")
     if (helipadPos) {
-      const { px, py } = projectLocal(helipadPos.x, helipadPos.z);
+      this._projectLocal(heliState, cosY, sinY, radius, cx, cy, helipadPos.x, helipadPos.z);
+      const { px, py } = this._proj;
       ctx.fillStyle = 'rgba(4, 18, 10, 0.9)';
       ctx.strokeStyle = primary;
       ctx.lineWidth = 1;
@@ -306,8 +328,10 @@ export class TacticalRadar {
     }
 
     // Contacts: destroyed wrecks vs active smuggling trucks
-    for (const c of contacts) {
-      const { px, py } = projectLocal(c.x, c.z);
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i];
+      this._projectLocal(heliState, cosY, sinY, radius, cx, cy, c.x, c.z);
+      const { px, py } = this._proj;
       if (c.destroyed) {
         ctx.strokeStyle = 'rgba(180, 130, 110, 0.45)';
         ctx.lineWidth = 1.2;
@@ -354,18 +378,13 @@ export class TacticalRadar {
     ctx.stroke();
 
     // Rotating N / E / S / W markers around perimeter (heading-up aligned)
-    const cardinals = [
-      ['N', 0],
-      ['E', 90],
-      ['S', 180],
-      ['W', 270],
-    ];
     const headingDeg = (-yaw * 180) / Math.PI;
     ctx.font = 'bold 9px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    for (const [label, worldDeg] of cardinals) {
+    for (let i = 0; i < CARDINALS.length; i++) {
+      const [label, worldDeg] = CARDINALS[i];
       const relRad = ((worldDeg - headingDeg) * Math.PI) / 180;
       const angle = relRad - Math.PI / 2;
       const lx = cx + Math.cos(angle) * (radius + 8.5);

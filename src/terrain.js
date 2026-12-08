@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const CHUNK_SIZE = 320;
 const CHUNK_SEGMENTS = 32;
 const VIEW_RADIUS = 4; // 9x9 grid = 2880m x 2880m around player
+const MAX_CHUNKS_PER_FRAME = 2;
 
 function hash2D(ix, iz) {
   const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
@@ -137,6 +138,8 @@ function createAirwolfLair(scene) {
   });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.position.y = 0.06;
+  ring.matrixAutoUpdate = false;
+  ring.updateMatrix();
   lairGroup.add(ring);
 
   const tickGeo = new THREE.BoxGeometry(0.45, 0.04, 1.4);
@@ -146,6 +149,8 @@ function createAirwolfLair(scene) {
     const tick = new THREE.Mesh(tickGeo, tickMat);
     tick.position.set(Math.sin(a) * 6.5, 0.06, Math.cos(a) * 6.5);
     tick.rotation.y = a;
+    tick.matrixAutoUpdate = false;
+    tick.updateMatrix();
     lairGroup.add(tick);
   }
 
@@ -234,6 +239,12 @@ function createAirwolfLair(scene) {
       });
 
       lairGroup.add(model);
+      lairGroup.updateMatrixWorld(true);
+      model.traverse((c) => {
+        c.matrixAutoUpdate = false;
+      });
+      lairGroup.matrixAutoUpdate = false;
+      lairGroup.updateMatrix();
       lairInfo.loaded = true;
     },
     undefined,
@@ -296,6 +307,8 @@ export function createDesertWorld(scene) {
 
   const activeChunks = new Map();
   const chunkPool = [];
+  const pendingQueue = [];
+  const pendingKeys = new Set();
   let lastChunkX = null;
   let lastChunkZ = null;
 
@@ -312,7 +325,7 @@ export function createDesertWorld(scene) {
     geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3));
 
     const mesh = new THREE.Mesh(geo, terrainMat);
-    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
     terrainRoot.add(mesh);
     return mesh;
   }
@@ -321,6 +334,7 @@ export function createDesertWorld(scene) {
     const offsetX = cx * CHUNK_SIZE;
     const offsetZ = cz * CHUNK_SIZE;
     mesh.position.set(offsetX, 0, offsetZ);
+    mesh.updateMatrix();
 
     const pos = mesh.geometry.attributes.position;
     const col = mesh.geometry.attributes.color;
@@ -352,49 +366,76 @@ export function createDesertWorld(scene) {
 
     pos.needsUpdate = true;
     col.needsUpdate = true;
-    mesh.geometry.computeVertexNormals();
     mesh.geometry.computeBoundingSphere();
   }
 
-  function updateChunks(playerX, playerZ) {
+  function updateChunks(playerX, playerZ, immediate = false) {
     const pcx = Math.floor(playerX / CHUNK_SIZE + 0.5);
     const pcz = Math.floor(playerZ / CHUNK_SIZE + 0.5);
 
-    if (pcx === lastChunkX && pcz === lastChunkZ) {
-      return;
-    }
-    lastChunkX = pcx;
-    lastChunkZ = pcz;
+    if (pcx !== lastChunkX || pcz !== lastChunkZ) {
+      lastChunkX = pcx;
+      lastChunkZ = pcz;
 
-    // Recycle out-of-range chunks into pool
-    for (const [key, entry] of activeChunks.entries()) {
-      if (
-        Math.abs(entry.cx - pcx) > VIEW_RADIUS ||
-        Math.abs(entry.cz - pcz) > VIEW_RADIUS
-      ) {
-        entry.mesh.visible = false;
-        chunkPool.push(entry.mesh);
-        activeChunks.delete(key);
+      // Recycle out-of-range chunks into pool
+      for (const [key, entry] of activeChunks.entries()) {
+        if (
+          Math.abs(entry.cx - pcx) > VIEW_RADIUS ||
+          Math.abs(entry.cz - pcz) > VIEW_RADIUS
+        ) {
+          entry.mesh.visible = false;
+          chunkPool.push(entry.mesh);
+          activeChunks.delete(key);
+        }
+      }
+
+      // Prune out-of-range queued chunks
+      for (let i = pendingQueue.length - 1; i >= 0; i--) {
+        const item = pendingQueue[i];
+        if (Math.abs(item.cx - pcx) > VIEW_RADIUS || Math.abs(item.cz - pcz) > VIEW_RADIUS) {
+          pendingKeys.delete(item.key);
+          pendingQueue.splice(i, 1);
+        }
+      }
+
+      // Queue or immediately build missing chunks around player
+      for (let dz = -VIEW_RADIUS; dz <= VIEW_RADIUS; dz++) {
+        for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+          const cx = pcx + dx;
+          const cz = pcz + dz;
+          const key = `${cx},${cz}`;
+          if (!activeChunks.has(key) && !pendingKeys.has(key)) {
+            if (immediate) {
+              const mesh = acquireChunkMesh();
+              populateChunk(mesh, cx, cz);
+              activeChunks.set(key, { cx, cz, mesh });
+            } else {
+              pendingKeys.add(key);
+              pendingQueue.push({ cx, cz, key, distSq: dx * dx + dz * dz });
+            }
+          }
+        }
+      }
+
+      if (!immediate && pendingQueue.length > 1) {
+        pendingQueue.sort((a, b) => a.distSq - b.distSq);
       }
     }
 
-    // Stream missing chunks around player
-    for (let dz = -VIEW_RADIUS; dz <= VIEW_RADIUS; dz++) {
-      for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
-        const cx = pcx + dx;
-        const cz = pcz + dz;
-        const key = `${cx},${cz}`;
-        if (!activeChunks.has(key)) {
-          const mesh = acquireChunkMesh();
-          populateChunk(mesh, cx, cz);
-          activeChunks.set(key, { cx, cz, mesh });
-        }
+    if (!immediate && pendingQueue.length > 0) {
+      const budget = Math.min(MAX_CHUNKS_PER_FRAME, pendingQueue.length);
+      for (let i = 0; i < budget; i++) {
+        const next = pendingQueue.shift();
+        pendingKeys.delete(next.key);
+        const mesh = acquireChunkMesh();
+        populateChunk(mesh, next.cx, next.cz);
+        activeChunks.set(next.key, { cx: next.cx, cz: next.cz, mesh });
       }
     }
   }
 
   // Initial chunk grid around origin & authentic Airwolf Lair volcanic cavern
-  updateChunks(0, 0);
+  updateChunks(0, 0, true);
   const lair = createAirwolfLair(scene);
 
   return {
@@ -404,7 +445,7 @@ export function createDesertWorld(scene) {
     },
     update(playerPos) {
       skyGroup.position.set(playerPos.x, 0, playerPos.z);
-      updateChunks(playerPos.x, playerPos.z);
+      updateChunks(playerPos.x, playerPos.z, false);
     },
   };
 }

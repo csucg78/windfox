@@ -56,6 +56,7 @@ body {
   padding: 10px 14px;
   backdrop-filter: blur(4px);
   box-shadow: inset 0 0 18px rgba(77, 255, 145, 0.08);
+  contain: layout style paint;
 }
 
 .hud-left {
@@ -224,6 +225,7 @@ body {
   align-items: center;
   gap: 2px;
   transform: skewX(-6deg);
+  filter: drop-shadow(0 0 3px currentColor);
 }
 
 .seg-cell {
@@ -256,7 +258,6 @@ body {
 
 .seg-poly.on {
   opacity: 1;
-  filter: drop-shadow(0 0 3px currentColor);
 }
 
 .mode-badge {
@@ -325,6 +326,7 @@ body {
   inset: 0;
   pointer-events: none;
   overflow: hidden;
+  contain: layout style;
 }
 
 .hud-targets.is-hidden {

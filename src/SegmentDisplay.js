@@ -87,6 +87,14 @@ const SEG14_MAP = {
   ' ': [],
 };
 
+const EMPTY_SEG_SET = new Set();
+const SEG7_SETS = Object.fromEntries(
+  Object.entries(SEG7_MAP).map(([k, v]) => [k, new Set(v)])
+);
+const SEG14_SETS = Object.fromEntries(
+  Object.entries(SEG14_MAP).map(([k, v]) => [k, new Set(v)])
+);
+
 function createSvgElement(tag, attrs) {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -121,6 +129,7 @@ export class SegmentDisplay {
     this.length = length;
     this._lastText = null;
     this._cells = [];
+    this._slots = Array.from({ length }, () => ({ ch: ' ', dp: false, deg: false }));
 
     this.container.classList.add('seg-display', `seg-${mode}`);
     this.container.innerHTML = '';
@@ -134,14 +143,14 @@ export class SegmentDisplay {
         'aria-hidden': 'true',
       });
 
-      const segments = {};
+      const segList = [];
       for (const [segId, points] of Object.entries(polys)) {
         const poly = createSvgElement('polygon', {
           points,
           class: 'seg-poly',
         });
         svg.appendChild(poly);
-        segments[segId] = poly;
+        segList.push({ id: segId, el: poly, on: false });
       }
 
       const dp = createSvgElement('circle', {
@@ -164,7 +173,14 @@ export class SegmentDisplay {
       }
 
       this.container.appendChild(svg);
-      this._cells.push({ segments, dp, deg });
+      this._cells.push({
+        segList,
+        dp,
+        deg,
+        lastCh: null,
+        lastDp: false,
+        lastDeg: false,
+      });
     }
 
     if (initialText) {
@@ -174,7 +190,7 @@ export class SegmentDisplay {
 
   /**
    * Updates the displayed characters & inline decimal/degree indicators.
-   * Short-circuits if text matches the previously rendered value.
+   * Short-circuits unchanged strings and unchanged individual cells.
    * @param {string} rawText
    */
   setText(rawText) {
@@ -185,36 +201,55 @@ export class SegmentDisplay {
     this._lastText = text;
     this.container.setAttribute('aria-label', text.trim());
 
-    const slots = [];
+    const slots = this._slots;
+    let slotIdx = 0;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
-      if (ch === '.' && slots.length > 0) {
-        slots[slots.length - 1].dp = true;
-      } else if (ch === '°' && slots.length > 0) {
-        if (slots[slots.length - 1].hasDegSlot !== false) {
-          slots[slots.length - 1].deg = true;
-        }
-      } else {
-        slots.push({ ch: ch.toUpperCase(), dp: false, deg: false });
+      if (ch === '.' && slotIdx > 0) {
+        slots[slotIdx - 1].dp = true;
+      } else if (ch === '°' && slotIdx > 0) {
+        slots[slotIdx - 1].deg = true;
+      } else if (slotIdx < this.length) {
+        slots[slotIdx].ch = ch.toUpperCase();
+        slots[slotIdx].dp = false;
+        slots[slotIdx].deg = false;
+        slotIdx++;
       }
     }
 
-    while (slots.length < this.length) {
-      slots.push({ ch: ' ', dp: false, deg: false });
+    for (let i = slotIdx; i < this.length; i++) {
+      slots[i].ch = ' ';
+      slots[i].dp = false;
+      slots[i].deg = false;
     }
 
-    const glyphMap = this.mode === '7seg' ? SEG7_MAP : SEG14_MAP;
+    const glyphSets = this.mode === '7seg' ? SEG7_SETS : SEG14_SETS;
 
     for (let i = 0; i < this.length; i++) {
       const cell = this._cells[i];
       const slot = slots[i];
-      const active = new Set(glyphMap[slot.ch] || []);
 
-      for (const [segId, el] of Object.entries(cell.segments)) {
-        el.classList.toggle('on', active.has(segId));
+      if (slot.ch !== cell.lastCh) {
+        cell.lastCh = slot.ch;
+        const active = glyphSets[slot.ch] || EMPTY_SEG_SET;
+        const segList = cell.segList;
+        for (let j = 0; j < segList.length; j++) {
+          const seg = segList[j];
+          const shouldBeOn = active.has(seg.id);
+          if (shouldBeOn !== seg.on) {
+            seg.on = shouldBeOn;
+            seg.el.classList.toggle('on', shouldBeOn);
+          }
+        }
       }
-      cell.dp.classList.toggle('on', slot.dp);
-      if (cell.deg) {
+
+      if (slot.dp !== cell.lastDp) {
+        cell.lastDp = slot.dp;
+        cell.dp.classList.toggle('on', slot.dp);
+      }
+
+      if (cell.deg && slot.deg !== cell.lastDeg) {
+        cell.lastDeg = slot.deg;
         cell.deg.classList.toggle('on', slot.deg);
       }
     }
