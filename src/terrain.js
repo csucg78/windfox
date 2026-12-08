@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 
+const CHUNK_SIZE = 320;
+const CHUNK_SEGMENTS = 32;
+const VIEW_RADIUS = 4; // 9x9 grid = 2880m x 2880m around player
+
 function hash2D(ix, iz) {
   const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
   return n - Math.floor(n);
@@ -42,32 +46,38 @@ function smoothstep(edge0, edge1, x) {
 }
 
 /**
- * Deterministic Monument Valley / desert canyon heightfield.
- * Keeps an open central valley around (0, 0) for the Lair helipad and canyon run.
+ * Infinite deterministic Monument Valley / desert canyon heightfield.
+ * Keeps an open central valley around (0, 0) for the Lair helipad and
+ * transitions seamlessly into infinite canyons, basins, and stepped red-rock mesas.
  */
 export function sampleDesertHeight(x, z) {
   const distFromCenter = Math.hypot(x, z);
   const centerClearance = smoothstep(55, 180, distFromCenter);
 
-  // Broad canyon corridor winding roughly along Z
+  // Takeoff canyon corridor around origin, blending out into infinite desert basins
   const canyonBend = Math.sin(z * 0.008) * 65 + Math.cos(z * 0.0035) * 40;
   const canyonDist = Math.abs(x - canyonBend);
-  const canyonWalls = smoothstep(42, 165, canyonDist);
+  const localCanyonWalls = smoothstep(42, 165, canyonDist);
+  const canyonFade = 1 - smoothstep(450, 900, distFromCenter);
+
+  // Infinite wide desert basins & canyon corridors
+  const basinNoise = fbm(x * 0.0018 + 31.7, z * 0.0018 - 19.4, 3);
+  const infiniteBasin = smoothstep(0.38, 0.58, basinNoise);
+  const canyonMask = infiniteBasin + (localCanyonWalls - infiniteBasin) * canyonFade;
 
   // Rolling desert floor dunes
   const floorDunes = (fbm(x * 0.012 + 11.3, z * 0.012 - 4.7, 3) - 0.5) * 8;
 
   // Stepped flat-topped red-rock mesas & buttes
   const mesaRaw = fbm(x * 0.0055 - 3.2, z * 0.0055 + 7.9, 4);
-  const mesaMask = smoothstep(0.46, 0.62, mesaRaw);
+  const mesaMask = smoothstep(0.45, 0.62, mesaRaw);
   const mesaStep = Math.floor(mesaMask * 3.5 + 0.2) / 3.5;
-  const mesaHeight = (mesaMask * 0.65 + mesaStep * 0.35) * 78;
+  const mesaHeight = (mesaMask * 0.65 + mesaStep * 0.35) * 82;
 
   // Fine rocky ridges along slopes
   const detail = (fbm(x * 0.035 + 2.1, z * 0.035 + 5.4, 2) - 0.5) * 4.5;
 
-  const canyonBoost = Math.max(canyonWalls, smoothstep(260, 520, distFromCenter));
-  return floorDunes * 0.45 + centerClearance * canyonBoost * (mesaHeight + detail);
+  return floorDunes * 0.45 + centerClearance * canyonMask * (mesaHeight + detail);
 }
 
 function createSkyTexture() {
@@ -97,7 +107,6 @@ function createLairHelipad(groundY) {
   const padGroup = new THREE.Group();
   padGroup.position.set(0, groundY + 0.15, 0);
 
-  // Concrete octagonal/circular pad
   const padGeo = new THREE.CylinderGeometry(14, 15.5, 0.7, 16);
   const padMat = new THREE.MeshStandardMaterial({
     color: 0x383a40,
@@ -108,7 +117,6 @@ function createLairHelipad(groundY) {
   pad.receiveShadow = true;
   padGroup.add(pad);
 
-  // Painted yellow/amber ring
   const ringGeo = new THREE.RingGeometry(10.2, 11.4, 32);
   ringGeo.rotateX(-Math.PI / 2);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
@@ -116,7 +124,6 @@ function createLairHelipad(groundY) {
   ring.position.y = 0.37;
   padGroup.add(ring);
 
-  // "W" helipad emblem bars
   const barMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
   const barGeo = new THREE.BoxGeometry(1.1, 0.06, 8);
   const barOffsets = [
@@ -132,7 +139,6 @@ function createLairHelipad(groundY) {
     padGroup.add(bar);
   }
 
-  // Perimeter beacon lights
   const beaconGeo = new THREE.SphereGeometry(0.45, 8, 8);
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0x4dff91 });
   for (let i = 0; i < 8; i++) {
@@ -146,13 +152,17 @@ function createLairHelipad(groundY) {
 }
 
 /**
- * Builds the desert canyon world, sunset sky dome, sun disc, fog, and Lair helipad.
+ * Builds the infinite chunk-streamed desert canyon world, horizon-locked
+ * sunset sky dome, sun disc, fog, and Lair helipad.
  */
 export function createDesertWorld(scene) {
   scene.fog = new THREE.FogExp2(0x8c3e3c, 0.00145);
 
-  // Sky dome
-  const skyGeo = new THREE.SphereGeometry(1200, 32, 24);
+  // Horizon-locked sky & sun group
+  const skyGroup = new THREE.Group();
+  scene.add(skyGroup);
+
+  const skyGeo = new THREE.SphereGeometry(1600, 32, 24);
   const skyMat = new THREE.MeshBasicMaterial({
     map: createSkyTexture(),
     side: THREE.BackSide,
@@ -160,60 +170,19 @@ export function createDesertWorld(scene) {
     fog: false,
   });
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
-  scene.add(skyDome);
+  skyGroup.add(skyDome);
 
-  // Retro 80s glowing desert sun disc near the horizon
-  const sunGeo = new THREE.CircleGeometry(72, 48);
+  const sunGeo = new THREE.CircleGeometry(96, 48);
   const sunMat = new THREE.MeshBasicMaterial({
     color: 0xffbe5c,
     fog: false,
   });
   const sunDisc = new THREE.Mesh(sunGeo, sunMat);
-  sunDisc.position.set(160, 145, -880);
-  sunDisc.lookAt(0, 40, 0);
-  scene.add(sunDisc);
+  sunDisc.position.set(220, 190, -1250);
+  sunDisc.lookAt(0, 50, 0);
+  skyGroup.add(sunDisc);
 
-  // Terrain mesh
-  const size = 1600;
-  const segments = 160;
-  const terrainGeo = new THREE.PlaneGeometry(size, size, segments, segments);
-  terrainGeo.rotateX(-Math.PI / 2);
-
-  const pos = terrainGeo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-
-  const cValley = new THREE.Color(0xc27b43);
-  const cSlope = new THREE.Color(0xa6492c);
-  const cCliff = new THREE.Color(0x7d2c24);
-  const cMesaTop = new THREE.Color(0xd18a52);
-  const scratch = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const y = sampleDesertHeight(x, z);
-    pos.setY(i, y);
-
-    if (y < 6) {
-      scratch.copy(cValley).lerp(cSlope, smoothstep(0, 6, y));
-    } else if (y < 32) {
-      scratch.copy(cSlope).lerp(cCliff, smoothstep(6, 32, y));
-    } else if (y < 52) {
-      scratch.copy(cCliff).lerp(cMesaTop, smoothstep(32, 52, y));
-    } else {
-      scratch.copy(cMesaTop);
-    }
-
-    // Subtle per-vertex variation
-    const tint = (hash2D(Math.round(x), Math.round(z)) - 0.5) * 0.06;
-    colors[i * 3] = Math.min(1, Math.max(0, scratch.r + tint));
-    colors[i * 3 + 1] = Math.min(1, Math.max(0, scratch.g + tint * 0.7));
-    colors[i * 3 + 2] = Math.min(1, Math.max(0, scratch.b + tint * 0.5));
-  }
-
-  terrainGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  terrainGeo.computeVertexNormals();
-
+  // Shared terrain material
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.92,
@@ -221,17 +190,124 @@ export function createDesertWorld(scene) {
     flatShading: true,
   });
 
-  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
-  terrainMesh.receiveShadow = true;
-  scene.add(terrainMesh);
+  const cValley = new THREE.Color(0xc27b43);
+  const cSlope = new THREE.Color(0xa6492c);
+  const cCliff = new THREE.Color(0x7d2c24);
+  const cMesaTop = new THREE.Color(0xd18a52);
+  const scratch = new THREE.Color();
 
-  // Lair helipad at valley origin
+  const terrainRoot = new THREE.Group();
+  scene.add(terrainRoot);
+
+  const activeChunks = new Map();
+  const chunkPool = [];
+  let lastChunkX = null;
+  let lastChunkZ = null;
+
+  function acquireChunkMesh() {
+    if (chunkPool.length > 0) {
+      const reused = chunkPool.pop();
+      reused.visible = true;
+      return reused;
+    }
+
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, CHUNK_SEGMENTS, CHUNK_SEGMENTS);
+    geo.rotateX(-Math.PI / 2);
+    const vertCount = geo.attributes.position.count;
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3));
+
+    const mesh = new THREE.Mesh(geo, terrainMat);
+    mesh.receiveShadow = true;
+    terrainRoot.add(mesh);
+    return mesh;
+  }
+
+  function populateChunk(mesh, cx, cz) {
+    const offsetX = cx * CHUNK_SIZE;
+    const offsetZ = cz * CHUNK_SIZE;
+    mesh.position.set(offsetX, 0, offsetZ);
+
+    const pos = mesh.geometry.attributes.position;
+    const col = mesh.geometry.attributes.color;
+    const colors = col.array;
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = offsetX + pos.getX(i);
+      const wz = offsetZ + pos.getZ(i);
+      const y = sampleDesertHeight(wx, wz);
+      pos.setY(i, y);
+
+      if (y < 6) {
+        scratch.copy(cValley).lerp(cSlope, smoothstep(0, 6, y));
+      } else if (y < 32) {
+        scratch.copy(cSlope).lerp(cCliff, smoothstep(6, 32, y));
+      } else if (y < 52) {
+        scratch.copy(cCliff).lerp(cMesaTop, smoothstep(32, 52, y));
+      } else {
+        scratch.copy(cMesaTop);
+      }
+
+      const tint = (hash2D(Math.round(wx), Math.round(wz)) - 0.5) * 0.06;
+      colors[i * 3] = Math.min(1, Math.max(0, scratch.r + tint));
+      colors[i * 3 + 1] = Math.min(1, Math.max(0, scratch.g + tint * 0.7));
+      colors[i * 3 + 2] = Math.min(1, Math.max(0, scratch.b + tint * 0.5));
+    }
+
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingSphere();
+  }
+
+  function updateChunks(playerX, playerZ) {
+    const pcx = Math.floor(playerX / CHUNK_SIZE + 0.5);
+    const pcz = Math.floor(playerZ / CHUNK_SIZE + 0.5);
+
+    if (pcx === lastChunkX && pcz === lastChunkZ) {
+      return;
+    }
+    lastChunkX = pcx;
+    lastChunkZ = pcz;
+
+    // Recycle out-of-range chunks into pool
+    for (const [key, entry] of activeChunks.entries()) {
+      if (
+        Math.abs(entry.cx - pcx) > VIEW_RADIUS ||
+        Math.abs(entry.cz - pcz) > VIEW_RADIUS
+      ) {
+        entry.mesh.visible = false;
+        chunkPool.push(entry.mesh);
+        activeChunks.delete(key);
+      }
+    }
+
+    // Stream missing chunks around player
+    for (let dz = -VIEW_RADIUS; dz <= VIEW_RADIUS; dz++) {
+      for (let dx = -VIEW_RADIUS; dx <= VIEW_RADIUS; dx++) {
+        const cx = pcx + dx;
+        const cz = pcz + dz;
+        const key = `${cx},${cz}`;
+        if (!activeChunks.has(key)) {
+          const mesh = acquireChunkMesh();
+          populateChunk(mesh, cx, cz);
+          activeChunks.set(key, { cx, cz, mesh });
+        }
+      }
+    }
+  }
+
+  // Initial chunk grid around origin & Lair helipad
+  updateChunks(0, 0);
   const originY = sampleDesertHeight(0, 0);
   scene.add(createLairHelipad(originY));
 
   return {
     getGroundHeight(x, z) {
       return sampleDesertHeight(x, z);
+    },
+    update(playerPos) {
+      skyGroup.position.set(playerPos.x, 0, playerPos.z);
+      updateChunks(playerPos.x, playerPos.z);
     },
   };
 }

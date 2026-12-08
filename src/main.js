@@ -278,6 +278,7 @@ function animate(now) {
 
   const input = readInput();
   windfox.update(dt, input, desert.getGroundHeight);
+  desert.update(windfox.state.position);
 
   // Update chase & orbital camera
   const { position, yaw, turbo, speed } = windfox.state;

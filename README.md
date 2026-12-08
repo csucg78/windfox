@@ -42,7 +42,7 @@ npm run preview
 
 - `index.html` — Viewport canvas and retro 1980s phosphor-green/amber CRT tactical HUD
 - `src/style.css` — Full-bleed dark styling, HUD overlay layout, and Turbo/Weapons HUD states
-- `src/terrain.js` — Procedural Monument Valley canyon heightfield, sunset sky dome, fog, and Lair helipad
+- `src/terrain.js` — Infinite chunk-streamed Monument Valley canyon heightfield, horizon-locked sunset sky dome, fog, and Lair helipad
 - `src/RotorStrobeSystem.js` — Self-contained 1980s 35mm 24 fps / 180° shutter rotor GLSL shader & stroboscopic drift controller
 - `src/helicopter.js` — Bell 222A `windfox.glb` loader, 35mm main rotor strobe integration, tail rotor, animated gear/weapons, afterburners, and arcade flight physics
 - `src/main.js` — Three.js renderer, sunset PMREM environment & lighting, damped chase camera, input handling, and HUD telemetry loop

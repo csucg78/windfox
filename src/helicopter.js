@@ -212,13 +212,8 @@ export function createWindFox() {
       state.velocity.z *= scale;
     }
 
-    // Integrate position
+    // Integrate position (infinite world — no horizontal bounds)
     state.position.addScaledVector(state.velocity, clampedDt);
-
-    // World bounds
-    const worldLimit = 720;
-    state.position.x = Math.max(-worldLimit, Math.min(worldLimit, state.position.x));
-    state.position.z = Math.max(-worldLimit, Math.min(worldLimit, state.position.z));
 
     // Ground clearance floor clamp
     const floorHeight = getGroundHeight(state.position.x, state.position.z) + 2.2;
