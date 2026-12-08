@@ -46,6 +46,13 @@ function smoothstep(edge0, edge1, x) {
 }
 
 /**
+ * Deterministic X centerline of the desert smuggling canyon road.
+ */
+export function sampleCanyonCenterX(z) {
+  return Math.sin(z * 0.008) * 65 + Math.cos(z * 0.0035) * 40;
+}
+
+/**
  * Infinite deterministic Monument Valley / desert canyon heightfield.
  * Keeps an open central valley around (0, 0) for the Lair helipad and
  * transitions seamlessly into infinite canyons, basins, and stepped red-rock mesas.
@@ -54,11 +61,12 @@ export function sampleDesertHeight(x, z) {
   const distFromCenter = Math.hypot(x, z);
   const centerClearance = smoothstep(55, 180, distFromCenter);
 
-  // Takeoff canyon corridor around origin, blending out into infinite desert basins
-  const canyonBend = Math.sin(z * 0.008) * 65 + Math.cos(z * 0.0035) * 40;
+  // Takeoff & convoy canyon corridor extending north (-Z), blending into infinite desert basins
+  const canyonBend = sampleCanyonCenterX(z);
   const canyonDist = Math.abs(x - canyonBend);
   const localCanyonWalls = smoothstep(42, 165, canyonDist);
-  const canyonFade = 1 - smoothstep(450, 900, distFromCenter);
+  const canyonFade =
+    z < 0 ? 1 - smoothstep(1800, 2600, -z) : 1 - smoothstep(450, 900, distFromCenter);
 
   // Infinite wide desert basins & canyon corridors
   const basinNoise = fbm(x * 0.0018 + 31.7, z * 0.0018 - 19.4, 3);

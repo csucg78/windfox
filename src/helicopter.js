@@ -439,6 +439,20 @@ export function createWindFox() {
     }
   }
 
+  const localLeftMuzzle = new THREE.Vector3(1.75, 0.68, 1.75);
+  const localRightMuzzle = new THREE.Vector3(-1.75, 0.68, 1.75);
+  const localVentralMuzzle = new THREE.Vector3(0, 0.42, 3.65);
+  const hullWorldQuat = new THREE.Quaternion();
+
+  function getWeaponMuzzles(outLeft, outRight, outVentral, outForward) {
+    group.updateMatrixWorld(true);
+    outLeft.copy(localLeftMuzzle).applyMatrix4(modelContainer.matrixWorld);
+    outRight.copy(localRightMuzzle).applyMatrix4(modelContainer.matrixWorld);
+    outVentral.copy(localVentralMuzzle).applyMatrix4(modelContainer.matrixWorld);
+    hullPivot.getWorldQuaternion(hullWorldQuat);
+    outForward.set(0, 0, -1).applyQuaternion(hullWorldQuat).normalize();
+  }
+
   function moveTowards(current, target, maxDelta) {
     if (Math.abs(target - current) <= maxDelta) return target;
     return current + Math.sign(target - current) * maxDelta;
@@ -452,6 +466,8 @@ export function createWindFox() {
     }
     if (input.toggleWeapons) {
       state.weaponsOut = !state.weaponsOut;
+    } else if (input.fireCannon || input.fireMissile) {
+      state.weaponsOut = true;
     }
     if (input.toggleRotorSpool) {
       state.engineRunning = !state.engineRunning;
@@ -655,6 +671,7 @@ export function createWindFox() {
     rotorStrobe,
     setViewMode,
     getCockpitCameraTransform,
+    getWeaponMuzzles,
     update,
   };
 }

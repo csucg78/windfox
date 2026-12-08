@@ -38,8 +38,11 @@ export class WindFoxAudio {
 
   _applyMasterGain() {
     if (!this.ctx || !this._nodes) return;
-    const targetGain = this.interiorActive && !this.muted ? MASTER_NOMINAL_GAIN : 0;
-    this._nodes.masterGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.06);
+    const now = this.ctx.currentTime;
+    const interiorTarget = this.interiorActive && !this.muted ? MASTER_NOMINAL_GAIN : 0;
+    const sfxTarget = this.muted ? 0 : 0.85;
+    this._nodes.masterGain.gain.setTargetAtTime(interiorTarget, now, 0.06);
+    this._nodes.sfxGain.gain.setTargetAtTime(sfxTarget, now, 0.03);
   }
 
   /**
@@ -193,6 +196,13 @@ export class WindFoxAudio {
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(0, now);
 
+    // Combat SFX bus plays in both External and Cockpit views (still respects mute)
+    const sfxBus = ctx.createGain();
+    sfxBus.gain.value = 1.0;
+
+    const sfxGain = ctx.createGain();
+    sfxGain.gain.setValueAtTime(this.muted ? 0 : 0.85, now);
+
     // Avionics bus bypasses heavy low-end cabin coloration so telemetry pings stay crisp
     const avionicsBus = ctx.createGain();
     avionicsBus.gain.value = 1.0;
@@ -200,9 +210,13 @@ export class WindFoxAudio {
     cabinSum.connect(cabinLowShelf);
     cabinLowShelf.connect(cabinAirLPF);
     avionicsBus.connect(cabinAirLPF);
-    cabinAirLPF.connect(compressor);
-    compressor.connect(masterGain);
-    masterGain.connect(ctx.destination);
+    cabinAirLPF.connect(masterGain);
+    masterGain.connect(compressor);
+
+    sfxBus.connect(sfxGain);
+    sfxGain.connect(compressor);
+
+    compressor.connect(ctx.destination);
 
     // Looping noise sources
     const brownSrcRotor = ctx.createBufferSource();
@@ -415,6 +429,10 @@ export class WindFoxAudio {
     this._sources = allSources;
     this._nodes = {
       masterGain,
+      sfxBus,
+      sfxGain,
+      brownBuffer,
+      pinkBuffer,
       avionicsBus,
       rotorLPF,
       rotorThumpVca,
@@ -477,6 +495,195 @@ export class WindFoxAudio {
 
     osc.start(startTime);
     osc.stop(startTime + duration + 0.01);
+  }
+
+  /**
+   * 30mm sponson autocannon round punch + muzzle crack.
+   */
+  playCannonShot() {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const { sfxBus, pinkBuffer } = this._nodes;
+
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(170, now);
+    thump.frequency.exponentialRampToValueAtTime(52, now + 0.06);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.24, now + 0.004);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+    thump.connect(thumpGain);
+    thumpGain.connect(sfxBus);
+    thump.onended = () => {
+      thump.disconnect();
+      thumpGain.disconnect();
+    };
+    thump.start(now);
+    thump.stop(now + 0.075);
+
+    const crack = ctx.createBufferSource();
+    crack.buffer = pinkBuffer;
+    const bpf = ctx.createBiquadFilter();
+    bpf.type = 'bandpass';
+    bpf.frequency.value = 950;
+    bpf.Q.value = 1.3;
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.001, now);
+    crackGain.gain.linearRampToValueAtTime(0.28, now + 0.003);
+    crackGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+    crack.connect(bpf);
+    bpf.connect(crackGain);
+    crackGain.connect(sfxBus);
+    crack.onended = () => {
+      crack.disconnect();
+      bpf.disconnect();
+      crackGain.disconnect();
+    };
+    crack.start(now, Math.random() * 2.5, 0.065);
+  }
+
+  /**
+   * Ventral air-to-ground tactical missile ignition whoosh.
+   */
+  playMissileLaunch() {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.005;
+    const { sfxBus, pinkBuffer } = this._nodes;
+
+    const thump = ctx.createOscillator();
+    const thumpGain = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(120, now);
+    thump.frequency.exponentialRampToValueAtTime(45, now + 0.22);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(0.28, now + 0.015);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    thump.connect(thumpGain);
+    thumpGain.connect(sfxBus);
+    thump.onended = () => {
+      thump.disconnect();
+      thumpGain.disconnect();
+    };
+    thump.start(now);
+    thump.stop(now + 0.26);
+
+    const whoosh = ctx.createBufferSource();
+    whoosh.buffer = pinkBuffer;
+    const bpf = ctx.createBiquadFilter();
+    bpf.type = 'bandpass';
+    bpf.Q.value = 1.1;
+    bpf.frequency.setValueAtTime(380, now);
+    bpf.frequency.exponentialRampToValueAtTime(1750, now + 0.14);
+    bpf.frequency.exponentialRampToValueAtTime(620, now + 0.45);
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(0.001, now);
+    wGain.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    wGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+    whoosh.connect(bpf);
+    bpf.connect(wGain);
+    wGain.connect(sfxBus);
+    whoosh.onended = () => {
+      whoosh.disconnect();
+      bpf.disconnect();
+      wGain.disconnect();
+    };
+    whoosh.start(now, Math.random() * 2.0, 0.48);
+  }
+
+  /**
+   * Distance-attenuated 1980s shockwave explosion.
+   */
+  playExplosion(distance = 60) {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.005;
+    const { sfxBus, brownBuffer } = this._nodes;
+    const atten = clamp(1 - distance / 650, 0.22, 1.0);
+
+    const sub = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(82, now);
+    sub.frequency.exponentialRampToValueAtTime(20, now + 0.85);
+    subGain.gain.setValueAtTime(0.001, now);
+    subGain.gain.linearRampToValueAtTime(0.55 * atten, now + 0.02);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.88);
+    sub.connect(subGain);
+    subGain.connect(sfxBus);
+    sub.onended = () => {
+      sub.disconnect();
+      subGain.disconnect();
+    };
+    sub.start(now);
+    sub.stop(now + 0.9);
+
+    const blast = ctx.createBufferSource();
+    blast.buffer = brownBuffer;
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.Q.value = 1.2;
+    lpf.frequency.setValueAtTime(720, now);
+    lpf.frequency.exponentialRampToValueAtTime(95, now + 1.25);
+    const bGain = ctx.createGain();
+    bGain.gain.setValueAtTime(0.001, now);
+    bGain.gain.linearRampToValueAtTime(0.75 * atten, now + 0.015);
+    bGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+    blast.connect(lpf);
+    lpf.connect(bGain);
+    bGain.connect(sfxBus);
+    blast.onended = () => {
+      blast.disconnect();
+      lpf.disconnect();
+      bGain.disconnect();
+    };
+    blast.start(now, Math.random() * 1.5, 1.28);
+  }
+
+  /**
+   * 1980s ascending synth arpeggio when all targets are destroyed.
+   */
+  playMissionComplete() {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.02;
+    const { sfxBus } = this._nodes;
+    const notes = [440, 554.37, 659.25, 880];
+
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.11;
+      const dur = idx === notes.length - 1 ? 0.65 : 0.22;
+      for (const [type, detune, peak] of [
+        ['triangle', 0, 0.14],
+        ['sine', 1.004, 0.09],
+      ]) {
+        const osc = ctx.createOscillator();
+        const env = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(detune ? freq * detune : freq, start);
+        env.gain.setValueAtTime(0.0001, start);
+        env.gain.linearRampToValueAtTime(peak, start + 0.012);
+        env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(env);
+        env.connect(sfxBus);
+        osc.onended = () => {
+          osc.disconnect();
+          env.disconnect();
+        };
+        osc.start(start);
+        osc.stop(start + dur + 0.02);
+      }
+    });
   }
 
   _triggerAmbientTelemetry() {

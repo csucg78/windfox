@@ -3,11 +3,19 @@ import { createDesertWorld } from './terrain.js';
 import { createWindFox } from './helicopter.js';
 import { SegmentDisplay } from './SegmentDisplay.js';
 import { WindFoxAudio } from './WindFoxAudio.js';
+import { createLevel1Mission } from './mission.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
+const hudMissionEl = document.getElementById('hud-mission');
+const hudTargetsEl = document.getElementById('hud-targets');
+const hudToastEl = document.getElementById('hud-toast');
+const hudReticleEl = document.getElementById('hud-reticle');
+const hudCompleteEl = document.getElementById('hud-complete');
+const hudCompleteStatsEl = document.getElementById('hud-complete-stats');
+const hudReplayBtnEl = document.getElementById('hud-replay-btn');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const cockpitAudio = new WindFoxAudio();
@@ -78,6 +86,16 @@ const boostStatusDisplay = new SegmentDisplay(document.getElementById('hud-boost
   length: 7,
   initialText: 'STANDBY',
 });
+const trucksRemDisplay = new SegmentDisplay(document.getElementById('hud-trucks-rem'), {
+  mode: '7seg',
+  length: 2,
+  initialText: '06',
+});
+const missionStatusDisplay = new SegmentDisplay(document.getElementById('hud-mission-status'), {
+  mode: '14seg',
+  length: 7,
+  initialText: 'HUNTING',
+});
 
 // Renderer setup
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -143,17 +161,43 @@ const rimLight = new THREE.DirectionalLight(0x6eb6ff, 0.85);
 rimLight.position.set(-120, 90, 200);
 scene.add(rimLight);
 
-// World & player aircraft
+// World, player aircraft, and Level 1 mission ("Jensen's Mistake")
 const desert = createDesertWorld(scene);
 const windfox = createWindFox();
 scene.add(windfox.group);
+const mission = createLevel1Mission(scene, desert.getGroundHeight, cockpitAudio);
 
-// Keyboard input state
+// Pre-allocated DOM marker pool for smuggling trucks
+const markerNodes = new Map();
+function getMarkerNode(id) {
+  let entry = markerNodes.get(id);
+  if (entry) return entry;
+  const el = document.createElement('div');
+  el.className = 'target-marker';
+  el.innerHTML =
+    '<div class="target-diamond"></div>' +
+    '<div class="target-chevron"></div>' +
+    '<div class="target-tag"></div>' +
+    '<div class="target-hp"><div class="target-hp-fill"></div></div>';
+  hudTargetsEl.appendChild(el);
+  entry = {
+    el,
+    chevron: el.querySelector('.target-chevron'),
+    tag: el.querySelector('.target-tag'),
+    hpFill: el.querySelector('.target-hp-fill'),
+  };
+  markerNodes.set(id, entry);
+  return entry;
+}
+
+// Keyboard & combat input state
 const keys = new Set();
 let gearToggleQueued = false;
 let weaponsToggleQueued = false;
 let rotorSpoolToggleQueued = false;
 let filmCadenceToggleQueued = false;
+let missileFireQueued = false;
+let mouseFireCannon = false;
 
 const preventedKeys = new Set([
   'Space',
@@ -181,6 +225,8 @@ window.addEventListener('keydown', (event) => {
   if (!event.repeat) {
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
+    if (event.code === 'KeyK') missileFireQueued = true;
+    if (event.code === 'KeyP' && mission.state.complete) mission.reset();
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
     if (event.code === 'KeyV') resetOrbitCamera();
@@ -197,11 +243,25 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.addEventListener('pointerdown', (event) => {
-  if (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target)) {
+  if (
+    (controlsCloseBtnEl && controlsCloseBtnEl.contains(event.target)) ||
+    (hudReplayBtnEl && hudReplayBtnEl.contains(event.target))
+  ) {
     return;
   }
   cockpitAudio.unlock();
 });
+
+canvas.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+});
+
+if (hudReplayBtnEl) {
+  hudReplayBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    mission.reset();
+  });
+}
 
 if (controlsCloseBtnEl) {
   controlsCloseBtnEl.addEventListener('click', (event) => {
@@ -214,8 +274,15 @@ window.addEventListener('keyup', (event) => {
   keys.delete(event.code);
 });
 
+window.addEventListener('pointerup', (event) => {
+  if (event.button === 0) {
+    mouseFireCannon = false;
+  }
+});
+
 window.addEventListener('blur', () => {
   keys.clear();
+  mouseFireCannon = false;
 });
 
 function readInput() {
@@ -230,6 +297,9 @@ function readInput() {
     (keys.has('Space') ? 1 : 0) -
     (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
   const turboHeld = keys.has('KeyF');
+  const fireCannon = mouseFireCannon || keys.has('KeyJ');
+  const fireMissile = missileFireQueued;
+  missileFireQueued = false;
 
   const toggleGear = gearToggleQueued;
   const toggleWeapons = weaponsToggleQueued;
@@ -246,6 +316,8 @@ function readInput() {
     strafe,
     vertical,
     turboHeld,
+    fireCannon,
+    fireMissile,
     toggleGear,
     toggleWeapons,
     toggleRotorSpool,
@@ -363,6 +435,12 @@ canvas.addEventListener('pointerdown', (event) => {
     lastPointerX = event.clientX;
     lastPointerY = event.clientY;
     canvas.setPointerCapture(event.pointerId);
+    return;
+  }
+  if (event.button === 0) {
+    mouseFireCannon = true;
+  } else if (event.button === 2) {
+    missileFireQueued = true;
   }
 });
 
@@ -406,6 +484,34 @@ const camOffset = new THREE.Vector3();
 const lookOffset = new THREE.Vector3();
 const cockpitCamPos = new THREE.Vector3();
 const cockpitCamQuat = new THREE.Quaternion();
+const leftMuzzlePos = new THREE.Vector3();
+const rightMuzzlePos = new THREE.Vector3();
+const ventralMuzzlePos = new THREE.Vector3();
+const heliForwardVec = new THREE.Vector3();
+const camAimDir = new THREE.Vector3();
+const aimTargetPoint = new THREE.Vector3();
+const raySamplePos = new THREE.Vector3();
+
+function computeCrosshairAimPoint(lockedTruck) {
+  if (lockedTruck && !lockedTruck.destroyed) {
+    aimTargetPoint.set(
+      lockedTruck.position.x,
+      lockedTruck.position.y + 2.0,
+      lockedTruck.position.z
+    );
+    return aimTargetPoint;
+  }
+  camera.getWorldDirection(camAimDir);
+  for (let d = 35; d <= 320; d += 18) {
+    raySamplePos.copy(camera.position).addScaledVector(camAimDir, d);
+    if (raySamplePos.y <= desert.getGroundHeight(raySamplePos.x, raySamplePos.z) + 1.0) {
+      aimTargetPoint.copy(raySamplePos);
+      return aimTargetPoint;
+    }
+  }
+  aimTargetPoint.copy(camera.position).addScaledVector(camAimDir, 240);
+  return aimTargetPoint;
+}
 
 let lastTime = performance.now();
 
@@ -467,6 +573,57 @@ function updateHUD() {
   hudBoostEl.classList.toggle('boost-low', turboFuel <= 0.25 && turboFuel > 0 && !refueling);
   hudBoostEl.classList.toggle('boost-empty', turboFuel <= 0);
   hudBoostEl.classList.toggle('boost-refuel', refueling);
+
+  // Mission HUD & 2D target brackets
+  const hudMission = mission.getHudState(camera, window.innerWidth, window.innerHeight);
+  trucksRemDisplay.setText(String(hudMission.remainingTrucks).padStart(2, '0'));
+  missionStatusDisplay.setText(
+    hudMission.complete ? 'CLEARED' : hudMission.locked ? 'LOCKED ' : 'HUNTING'
+  );
+  hudMissionEl.classList.toggle('is-locked', hudMission.locked && !hudMission.complete);
+  hudMissionEl.classList.toggle('is-complete', hudMission.complete);
+  if (hudReticleEl) {
+    hudReticleEl.classList.toggle('hit-flash', hudMission.hitMarkerTimer > 0);
+  }
+
+  if (hudToastEl) {
+    const showToast = hudMission.killMessageTimer > 0 && !hudMission.complete;
+    hudToastEl.classList.toggle('is-hidden', !showToast);
+    if (showToast) {
+      hudToastEl.textContent = hudMission.killMessage;
+    }
+  }
+
+  if (hudCompleteEl) {
+    hudCompleteEl.classList.toggle('is-hidden', !hudMission.complete);
+    if (hudMission.complete && hudCompleteStatsEl) {
+      const totalSec = Math.floor(hudMission.elapsedTime);
+      const mins = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const secs = String(totalSec % 60).padStart(2, '0');
+      hudCompleteStatsEl.textContent = `ILLEGAL GPUS VAPORIZED: ${hudMission.chipsVaporized.toLocaleString()} · TIME: ${mins}:${secs}`;
+    }
+  }
+
+  const activeIds = new Set();
+  for (const m of hudMission.markers) {
+    activeIds.add(m.id);
+    const node = getMarkerNode(m.id);
+    node.el.style.display = 'block';
+    node.el.style.transform = `translate3d(${m.sx.toFixed(1)}px, ${m.sy.toFixed(1)}px, 0)`;
+    node.el.classList.toggle('is-locked', m.isLocked);
+    node.el.classList.toggle('is-offscreen', !m.onScreen);
+    if (!m.onScreen) {
+      const deg = ((m.edgeAngle * 180) / Math.PI + 45).toFixed(1);
+      node.chevron.style.transform = `rotate(${deg}deg)`;
+    }
+    node.tag.textContent = m.isLocked ? `LOCK ${m.distMeters}M` : `${m.distMeters}M`;
+    node.hpFill.style.width = `${Math.round(m.hpRatio * 100)}%`;
+  }
+  for (const [id, node] of markerNodes.entries()) {
+    if (!activeIds.has(id)) {
+      node.el.style.display = 'none';
+    }
+  }
 }
 
 function animate(now) {
@@ -479,6 +636,21 @@ function animate(now) {
   windfox.update(dt, input, desert.getGroundHeight);
   desert.update(windfox.state.position);
   cockpitAudio.update(dt, windfox.state, input);
+
+  // Fire weapons toward center crosshair / locked smuggling truck
+  if (input.fireCannon || input.fireMissile) {
+    windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
+    const locked = mission.getLockedTruck();
+    const aimPt = computeCrosshairAimPoint(locked);
+    if (input.fireCannon) {
+      mission.fireCannon(leftMuzzlePos, rightMuzzlePos, aimPt, windfox.state.position);
+    }
+    if (input.fireMissile) {
+      mission.fireMissile(ventralMuzzlePos, aimPt, locked, heliForwardVec);
+    }
+  }
+
+  mission.update(dt, windfox.state, camera);
 
   // Update camera (First-Person Cockpit vs External Chase/Orbit)
   const { position, yaw, turbo, speed } = windfox.state;
@@ -494,12 +666,13 @@ function animate(now) {
       cockpitLookPitch
     );
 
-    if (turbo && speed > 45) {
-      const microShake = Math.min(0.012, (speed - 45) * 0.00014);
+    if ((turbo && speed > 45) || mission.state.cameraShake > 0.005) {
+      const turboShake = turbo && speed > 45 ? Math.min(0.012, (speed - 45) * 0.00014) : 0;
+      const shake = turboShake + mission.state.cameraShake * 0.25;
       camera.position.set(
-        cockpitCamPos.x + (Math.random() - 0.5) * microShake,
-        cockpitCamPos.y + (Math.random() - 0.5) * microShake,
-        cockpitCamPos.z + (Math.random() - 0.5) * microShake
+        cockpitCamPos.x + (Math.random() - 0.5) * shake,
+        cockpitCamPos.y + (Math.random() - 0.5) * shake,
+        cockpitCamPos.z + (Math.random() - 0.5) * shake
       );
     } else {
       camera.position.copy(cockpitCamPos);
@@ -542,13 +715,14 @@ function animate(now) {
     chasePos.lerp(desiredPos, posSmoothing);
     chaseTarget.lerp(desiredTarget, lookSmoothing);
 
-    // Subtle high-speed airframe vibration in Turbo mode
-    if (turbo && speed > 45) {
-      const shake = Math.min(0.18, (speed - 45) * 0.002);
+    // Subtle high-speed airframe vibration + explosion shockwave shake
+    const turboShake = turbo && speed > 45 ? Math.min(0.18, (speed - 45) * 0.002) : 0;
+    const totalShake = turboShake + mission.state.cameraShake;
+    if (totalShake > 0.005) {
       camera.position.set(
-        chasePos.x + (Math.random() - 0.5) * shake,
-        chasePos.y + (Math.random() - 0.5) * shake,
-        chasePos.z + (Math.random() - 0.5) * shake
+        chasePos.x + (Math.random() - 0.5) * totalShake,
+        chasePos.y + (Math.random() - 0.5) * totalShake,
+        chasePos.z + (Math.random() - 0.5) * totalShake
       );
     } else {
       camera.position.copy(chasePos);

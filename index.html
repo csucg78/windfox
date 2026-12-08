@@ -73,13 +73,38 @@
               </div>
             </div>
           </div>
+
+          <div id="hud-mission" class="hud-panel hud-mission">
+            <div class="mission-header">
+              <span class="telem-label">LVL 01 // JENSEN'S MISTAKE</span>
+              <span id="hud-mission-status" class="telem-seg boost-status"></span>
+            </div>
+            <div class="mission-row">
+              <span class="telem-label">TRUCKS</span>
+              <div class="seg-bay">
+                <span id="hud-trucks-rem" class="telem-seg"></span>
+                <span class="telem-unit">/ 06</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="hud-reticle" aria-hidden="true">
+      <div id="hud-targets" class="hud-targets" aria-hidden="true"></div>
+
+      <div id="hud-toast" class="hud-panel hud-toast is-hidden" aria-live="polite"></div>
+
+      <div id="hud-reticle" class="hud-reticle" aria-hidden="true">
         <div class="reticle-ring"></div>
         <div class="reticle-cross reticle-h"></div>
         <div class="reticle-cross reticle-v"></div>
+      </div>
+
+      <div id="hud-complete" class="hud-panel hud-complete is-hidden">
+        <div class="complete-title">MISSION COMPLETE // JENSEN'S MISTAKE</div>
+        <div class="complete-sub">ALL 6 GPU SMUGGLING TRUCKS DESTROYED</div>
+        <div id="hud-complete-stats" class="complete-stats">ILLEGAL GPUS VAPORIZED: 48,000 · TIME: 00:00</div>
+        <button id="hud-replay-btn" class="hud-replay-btn" type="button">PLAY AGAIN (P)</button>
       </div>
 
       <div class="hud-bottom">
@@ -98,6 +123,8 @@
           <span><kbd>HOLD F</kbd> TURBO 300 MPH</span>
           <span><kbd>G</kbd> GEAR</span>
           <span><kbd>X</kbd> WEAPONS</span>
+          <span><kbd>LMB/J</kbd> GUNS</span>
+          <span><kbd>RMB/K</kbd> MISSILE</span>
           <span><kbd>R</kbd> SPOOL</span>
           <span><kbd>C</kbd> 24FPS</span>
           <span><kbd>⌥+SCROLL</kbd> ORBIT</span>
