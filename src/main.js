@@ -5,6 +5,7 @@ import { SegmentDisplay } from './SegmentDisplay.js';
 import { WindFoxAudio } from './WindFoxAudio.js';
 import { createLevel1Mission } from './mission.js';
 import { TacticalRadar } from './TacticalRadar.js';
+import { AttitudeHud } from './AttitudeHud.js';
 import { MenuGrid } from './MenuGrid.js';
 import { MenuMusic } from './MenuMusic.js';
 
@@ -53,6 +54,13 @@ const authInputEl = document.getElementById('auth-input');
 const authErrorEl = document.getElementById('auth-error');
 
 const ACCESS_COOKIE_NAME = 'airwolf_access';
+const ACCESS_HASH_HEX = '82a1930bd1eea4d1d608e59e027c2d5c69ed633b87b94c2ede3325d6b7f3e431';
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 function hasAccessCookie() {
   return document.cookie.split(';').some((c) => c.trim() === `${ACCESS_COOKIE_NAME}=1`);
@@ -81,13 +89,13 @@ function applyMenuIntroPhase(phase) {
 }
 
 const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
-  logoSrc: '/images/airwolf_logo.png',
+  logoSrc: './images/airwolf_logo.png',
   dockTargetEl: menuLogoImgEl,
   onPhaseChange: applyMenuIntroPhase,
 });
 const cockpitAudio = new WindFoxAudio();
 const menuMusic = new MenuMusic({
-  src: '/audio/airwolf_theme.m4a',
+  src: './audio/airwolf_theme.m4a',
   volume: 0.52,
   onStateChange: () => syncOptionButtons(),
 });
@@ -95,6 +103,7 @@ const tacticalRadar = new TacticalRadar(
   document.getElementById('hud-compass-canvas'),
   document.getElementById('hud-radar-canvas')
 );
+const attitudeHud = new AttitudeHud(document.getElementById('hud-attitude-canvas'));
 
 const BOOST_BAR_COUNT = 16;
 const boostBars = [];
@@ -172,10 +181,21 @@ const missionStatusDisplay = new SegmentDisplay(document.getElementById('hud-mis
   length: 7,
   initialText: 'IN LAIR',
 });
+const fltDisplay = new SegmentDisplay(document.getElementById('hud-flt'), {
+  mode: '14seg',
+  length: 4,
+  initialText: 'SAS ',
+});
+const gloadDisplay = new SegmentDisplay(document.getElementById('hud-gload'), {
+  mode: '7seg',
+  length: 3,
+  initialText: ' 1.0',
+});
 
 // Renderer setup
 let viewportWidth = window.innerWidth;
 let viewportHeight = window.innerHeight;
+attitudeHud.resize(viewportWidth, viewportHeight);
 const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: true,
@@ -305,6 +325,7 @@ function getMarkerNode(id) {
 const keys = new Set();
 let gearToggleQueued = false;
 let weaponsToggleQueued = false;
+let flightModeToggleQueued = false;
 let rotorSpoolToggleQueued = false;
 let filmCadenceToggleQueued = false;
 let missileFireQueued = false;
@@ -313,6 +334,9 @@ let mouseFireCannon = false;
 const preventedKeys = new Set([
   'Space',
   'Tab',
+  'KeyH',
+  'ControlLeft',
+  'ControlRight',
   'ArrowUp',
   'ArrowDown',
   'ArrowLeft',
@@ -350,11 +374,12 @@ const MISSIONS = [
     title: 'CANYON RECON',
     sector: 'MONUMENT CANYON · OPEN AIRSPACE',
     summary:
-      'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 300 MPH turbojet climbs, practice terrain-masking canyon runs, or test-fire live ordnance with no enemy convoys.',
+      'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 300 MPH turbojet climbs, 360° loop-the-loops (Hold F + S), and barrel rolls in SAS or full ACRO mode (H) with no enemy convoys.',
     goals: [
       'Climb out of the Airwolf Lair chimney (HOLD SPACE) & retract landing gear (G)',
-      'Toggle External / Bell 222A Cockpit view (TAB) & engage Turbo (HOLD F)',
-      'Press ESC at any time to return to the Mission Select Console',
+      'Press H to toggle SAS / ACRO flight mode or hold CTRL for manual 6-DOF aerobatics',
+      'Engage Turbo (HOLD F) + pull back (S) for 360° loop-the-loops, or Q/E for barrel rolls',
+      'Toggle External / Cockpit view (TAB) & press ESC to return to Mission Console',
     ],
     badge: 'SANDBOX',
     badgeClass: 'badge-sandbox',
@@ -481,11 +506,30 @@ function renderMissionList() {
   }
 }
 
+function clearInputState() {
+  keys.clear();
+  mouseFireCannon = false;
+  gearToggleQueued = false;
+  weaponsToggleQueued = false;
+  flightModeToggleQueued = false;
+  rotorSpoolToggleQueued = false;
+  filmCadenceToggleQueued = false;
+  missileFireQueued = false;
+  prevGpButtons.fill(0);
+}
+
+function resetChaseCameraState() {
+  chasePos.set(0, 4.2, 13.5);
+  chaseTarget.set(0, 2.2, 0);
+  chaseUp.set(0, 1, 0);
+  camera.up.set(0, 1, 0);
+  aeroBlend = 0;
+}
+
 function openMissionMenu() {
   levelStarted = false;
   needsStaticRender = true;
-  keys.clear();
-  mouseFireCannon = false;
+  clearInputState();
   if (viewMode === 'cockpit') {
     setViewMode('external');
   }
@@ -496,8 +540,7 @@ function openMissionMenu() {
   windfox.resetToLair();
   const cur = MISSIONS[selectedMissionIdx];
   mission.reset(cur && cur.playable ? cur.mode : 'level1');
-  chasePos.set(0, 4.2, 13.5);
-  chaseTarget.set(0, 2.2, 0);
+  resetChaseCameraState();
   lastCrashVisible = null;
   menuGrid.resize(viewportWidth, viewportHeight);
   menuGrid.skipIntro();
@@ -505,6 +548,7 @@ function openMissionMenu() {
   menuMusic.setMuted(cockpitAudio.muted);
   menuMusic.start({ reset: true });
   syncOptionButtons();
+  attitudeHud.update(windfox.state, viewMode);
   if (levelScreenEl) {
     levelScreenEl.classList.remove('is-hidden');
   }
@@ -515,16 +559,12 @@ function launchSelectedMission() {
   const selected = MISSIONS[selectedMissionIdx];
   if (!selected || !selected.playable) return;
 
-  keys.clear();
-  mouseFireCannon = false;
+  clearInputState();
   windfox.resetToLair();
   mission.reset(selected.mode);
   resetOrbitCamera();
+  resetChaseCameraState();
   setViewMode(preferredStartView);
-  if (preferredStartView === 'external') {
-    chasePos.set(0, 4.2, 13.5);
-    chaseTarget.set(0, 2.2, 0);
-  }
   lastCrashVisible = null;
   levelStarted = true;
   if (levelScreenEl) {
@@ -553,10 +593,17 @@ if (isAuthenticated) {
 }
 
 if (authFormEl) {
-  authFormEl.addEventListener('submit', (event) => {
+  authFormEl.addEventListener('submit', async (event) => {
     event.preventDefault();
     const entered = (authInputEl ? authInputEl.value : '').trim().toLowerCase();
-    if (entered === 'santini') {
+    let matched = false;
+    try {
+      matched = (await sha256Hex(entered)) === ACCESS_HASH_HEX;
+    } catch {
+      matched = false;
+    }
+    if (isAuthenticated) return;
+    if (matched) {
       setAccessCookie();
       isAuthenticated = true;
       if (authErrorEl) authErrorEl.textContent = '';
@@ -654,8 +701,7 @@ function setControlsVisible(visible) {
 }
 
 function relaunchFromLair() {
-  keys.clear();
-  mouseFireCannon = false;
+  clearInputState();
   if (viewMode === 'cockpit') {
     setViewMode('external');
   }
@@ -663,8 +709,7 @@ function relaunchFromLair() {
   windfox.resetToLair();
   const selected = MISSIONS[selectedMissionIdx];
   mission.reset(selected && selected.playable ? selected.mode : 'level1');
-  chasePos.set(0, 4.2, 13.5);
-  chaseTarget.set(0, 2.2, 0);
+  resetChaseCameraState();
   lastCrashVisible = null;
   levelStarted = true;
   updateHUD();
@@ -726,13 +771,14 @@ window.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (preventedKeys.has(event.code)) {
+  if (preventedKeys.has(event.code) || (event.ctrlKey && !event.metaKey)) {
     event.preventDefault();
   }
   cockpitAudio.unlock();
   if (!event.repeat) {
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
+    if (event.code === 'KeyH') flightModeToggleQueued = true;
     if (event.code === 'KeyK') missileFireQueued = true;
     if (event.code === 'KeyP' && (mission.state.complete || windfox.state.crashed)) {
       if (windfox.state.crashed) {
@@ -820,44 +866,133 @@ window.addEventListener('blur', () => {
   mouseFireCannon = false;
 });
 
+const GAMEPAD_DEADZONE = 0.12;
+const prevGpButtons = new Uint8Array(16);
+
+function applyDeadzone(value, deadzone = GAMEPAD_DEADZONE) {
+  if (!Number.isFinite(value)) return 0;
+  const abs = Math.abs(value);
+  if (abs <= deadzone) return 0;
+  const scaled = (abs - deadzone) / (1 - deadzone);
+  return value < 0 ? -scaled : scaled;
+}
+
+function getActiveGamepad() {
+  if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+    return null;
+  }
+  const pads = navigator.getGamepads();
+  if (!pads) return null;
+  for (let i = 0; i < pads.length; i++) {
+    const gp = pads[i];
+    if (gp && gp.connected) return gp;
+  }
+  return null;
+}
+
+function isGamepadBtnPressed(gp, index) {
+  const btn = gp.buttons && gp.buttons[index];
+  return Boolean(btn && (btn.pressed || btn.value > 0.35));
+}
+
 const inputState = {
   thrust: 0,
   yaw: 0,
   strafe: 0,
   vertical: 0,
   turboHeld: false,
+  acroHold: false,
   fireCannon: false,
   fireMissile: false,
   toggleGear: false,
   toggleWeapons: false,
+  toggleFlightMode: false,
   toggleRotorSpool: false,
   toggleFilmCadence: false,
 };
 
 function readInput() {
-  inputState.thrust =
+  const kbThrust =
     (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
     (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-  inputState.yaw =
+  const kbYaw =
     (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
     (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-  inputState.strafe = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
-  inputState.vertical =
+  const kbStrafe = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+  const kbVertical =
     (keys.has('Space') ? 1 : 0) -
     (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
-  inputState.turboHeld = keys.has('KeyF');
-  inputState.fireCannon = mouseFireCannon || keys.has('KeyJ');
-  inputState.fireMissile = missileFireQueued;
+
+  let gpThrust = 0;
+  let gpYaw = 0;
+  let gpStrafe = 0;
+  let gpVertical = 0;
+  let gpTurbo = false;
+  let gpAcro = false;
+  let gpCannon = false;
+  let gpFireMissile = false;
+  let gpToggleGear = false;
+  let gpToggleFlightMode = false;
+  let gpToggleWeapons = false;
+  let gpToggleViewMode = false;
+
+  const gp = getActiveGamepad();
+  if (gp) {
+    gpThrust = applyDeadzone(-(gp.axes[3] ?? 0));
+    gpStrafe = applyDeadzone(gp.axes[2] ?? 0);
+    gpYaw = applyDeadzone(-(gp.axes[0] ?? 0));
+    gpVertical = applyDeadzone(-(gp.axes[1] ?? 0));
+
+    gpTurbo = isGamepadBtnPressed(gp, 7) || isGamepadBtnPressed(gp, 0);
+    gpAcro = isGamepadBtnPressed(gp, 2);
+    gpCannon = isGamepadBtnPressed(gp, 5);
+
+    const b1 = isGamepadBtnPressed(gp, 1); // B -> toggleFlightMode
+    const b3 = isGamepadBtnPressed(gp, 3); // Y -> toggleGear
+    const b4 = isGamepadBtnPressed(gp, 4); // LB -> toggleWeapons
+    const b6 = isGamepadBtnPressed(gp, 6); // LT -> fireMissile
+    const b8 = isGamepadBtnPressed(gp, 8); // Back/Select -> toggleViewMode
+
+    gpToggleFlightMode = b1 && !prevGpButtons[1];
+    gpToggleGear = b3 && !prevGpButtons[3];
+    gpToggleWeapons = b4 && !prevGpButtons[4];
+    gpFireMissile = b6 && !prevGpButtons[6];
+    gpToggleViewMode = b8 && !prevGpButtons[8];
+
+    prevGpButtons[1] = b1 ? 1 : 0;
+    prevGpButtons[3] = b3 ? 1 : 0;
+    prevGpButtons[4] = b4 ? 1 : 0;
+    prevGpButtons[6] = b6 ? 1 : 0;
+    prevGpButtons[8] = b8 ? 1 : 0;
+  } else {
+    prevGpButtons.fill(0);
+  }
+
+  inputState.thrust = THREE.MathUtils.clamp(kbThrust + gpThrust, -1, 1);
+  inputState.yaw = THREE.MathUtils.clamp(kbYaw + gpYaw, -1, 1);
+  inputState.strafe = THREE.MathUtils.clamp(kbStrafe + gpStrafe, -1, 1);
+  inputState.vertical = THREE.MathUtils.clamp(kbVertical + gpVertical, -1, 1);
+
+  inputState.turboHeld = keys.has('KeyF') || gpTurbo;
+  inputState.acroHold = keys.has('ControlLeft') || keys.has('ControlRight') || gpAcro;
+  inputState.fireCannon = mouseFireCannon || keys.has('KeyJ') || gpCannon;
+  inputState.fireMissile = missileFireQueued || gpFireMissile;
   missileFireQueued = false;
 
-  inputState.toggleGear = gearToggleQueued;
-  inputState.toggleWeapons = weaponsToggleQueued;
+  inputState.toggleGear = gearToggleQueued || gpToggleGear;
+  inputState.toggleWeapons = weaponsToggleQueued || gpToggleWeapons;
+  inputState.toggleFlightMode = flightModeToggleQueued || gpToggleFlightMode;
   inputState.toggleRotorSpool = rotorSpoolToggleQueued;
   inputState.toggleFilmCadence = filmCadenceToggleQueued;
   gearToggleQueued = false;
   weaponsToggleQueued = false;
+  flightModeToggleQueued = false;
   rotorSpoolToggleQueued = false;
   filmCadenceToggleQueued = false;
+
+  if (gpToggleViewMode) {
+    toggleViewMode();
+  }
 
   return inputState;
 }
@@ -897,15 +1032,53 @@ function setViewMode(nextMode) {
     cockpitAudio.unlock();
   } else {
     // Snap external chase camera neatly behind WindFox on exit from cockpit
-    const { position, yaw } = windfox.state;
-    const totalYaw = yaw + orbitYaw;
-    const horizDist = Math.cos(orbitPitch) * orbitDistance;
-    chasePos.set(
-      position.x + Math.sin(totalYaw) * horizDist,
-      position.y + Math.sin(orbitPitch) * orbitDistance,
-      position.z + Math.cos(totalYaw) * horizDist
-    );
-    chaseTarget.copy(position);
+    const {
+      position,
+      yaw,
+      orientation,
+      inLair,
+      crashed,
+      inverted = false,
+      turbo,
+      acroActive = false,
+    } = windfox.state;
+    const inChimney = inLair && position.y < desert.lair.rimY + 2;
+    if (orientation && !crashed && !inChimney) {
+      updateChaseRigBasis(
+        yaw,
+        orientation,
+        crashed,
+        inChimney,
+        inverted,
+        turbo,
+        acroActive,
+        0,
+        true
+      );
+      const cosOY = Math.cos(orbitYaw);
+      const sinOY = Math.sin(orbitYaw);
+      const cosOP = Math.cos(orbitPitch);
+      const sinOP = Math.sin(orbitPitch);
+      chasePos
+        .copy(position)
+        .addScaledVector(armForward, -cosOY * cosOP * orbitDistance)
+        .addScaledVector(armRight, sinOY * cosOP * orbitDistance)
+        .addScaledVector(armUp, sinOP * orbitDistance);
+      chaseTarget.copy(position).addScaledVector(armForward, 14);
+      chaseUp.copy(armUp);
+    } else {
+      const totalYaw = yaw + orbitYaw;
+      const horizDist = Math.cos(orbitPitch) * orbitDistance;
+      chasePos.set(
+        position.x + Math.sin(totalYaw) * horizDist,
+        position.y + Math.sin(orbitPitch) * orbitDistance,
+        position.z + Math.cos(totalYaw) * horizDist
+      );
+      chaseTarget.copy(position);
+      chaseUp.set(0, 1, 0);
+      aeroBlend = 0;
+    }
+    camera.up.copy(chaseUp);
   }
 }
 
@@ -1018,10 +1191,96 @@ canvas.addEventListener('dblclick', () => {
 
 const chasePos = new THREE.Vector3(0, 4.2, 13.5);
 const chaseTarget = new THREE.Vector3(0, 2.2, 0);
+const chaseUp = new THREE.Vector3(0, 1, 0);
 const desiredPos = new THREE.Vector3();
 const desiredTarget = new THREE.Vector3();
+const desiredUp = new THREE.Vector3(0, 1, 0);
+const worldUpVec = new THREE.Vector3(0, 1, 0);
+const heliFwd = new THREE.Vector3(0, 0, -1);
+const heliUp = new THREE.Vector3(0, 1, 0);
+const heliRight = new THREE.Vector3(1, 0, 0);
+const levelFwd = new THREE.Vector3(0, 0, -1);
+const levelRight = new THREE.Vector3(1, 0, 0);
+const armForward = new THREE.Vector3(0, 0, -1);
+const armUp = new THREE.Vector3(0, 1, 0);
+const armRight = new THREE.Vector3(1, 0, 0);
+const camViewDir = new THREE.Vector3();
+const tmpUpCross = new THREE.Vector3();
 const camOffset = new THREE.Vector3();
 const lookOffset = new THREE.Vector3();
+const identityQuat = new THREE.Quaternion();
+const camUpQuat = new THREE.Quaternion();
+const chaseSlerpQuat = new THREE.Quaternion();
+let aeroBlend = 0;
+
+function updateChaseRigBasis(
+  yaw,
+  orientation,
+  crashed,
+  inChimney,
+  inverted,
+  turbo,
+  acroActive,
+  dt,
+  instant
+) {
+  levelFwd.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+  levelRight.set(Math.cos(yaw), 0, -Math.sin(yaw));
+
+  if (orientation && !crashed) {
+    heliFwd.set(0, 0, -1).applyQuaternion(orientation).normalize();
+    heliUp.set(0, 1, 0).applyQuaternion(orientation).normalize();
+    heliRight.set(1, 0, 0).applyQuaternion(orientation).normalize();
+  } else {
+    heliFwd.copy(levelFwd);
+    heliUp.copy(worldUpVec);
+    heliRight.copy(levelRight);
+  }
+
+  let targetAeroBlend = 0;
+  if (!inChimney && !crashed) {
+    const pitchTrigger = THREE.MathUtils.clamp((Math.abs(heliFwd.y) - 0.35) / 0.35, 0, 1);
+    const bankTrigger = THREE.MathUtils.clamp((0.7 - heliUp.y) / 0.45, 0, 1);
+    const modeTrigger = inverted || turbo || acroActive ? 1 : 0;
+    targetAeroBlend = Math.max(pitchTrigger, bankTrigger, modeTrigger);
+  }
+
+  if (instant) {
+    aeroBlend = targetAeroBlend;
+  } else {
+    const aeroLerp = 1 - Math.exp(-(targetAeroBlend > aeroBlend ? 4.5 : 2.8) * dt);
+    aeroBlend = THREE.MathUtils.lerp(aeroBlend, targetAeroBlend, aeroLerp);
+  }
+
+  armForward.copy(levelFwd).lerp(heliFwd, aeroBlend);
+  if (armForward.lengthSq() < 1e-4) {
+    armForward.copy(heliFwd);
+  }
+  armForward.normalize();
+
+  // Slerp up vector from worldUp toward heliUp so inverted transitions roll cleanly instead of zero-crossing
+  if (worldUpVec.dot(heliUp) < -0.999) {
+    camUpQuat.setFromAxisAngle(armForward, Math.PI);
+  } else {
+    camUpQuat.setFromUnitVectors(worldUpVec, heliUp);
+  }
+  chaseSlerpQuat.slerpQuaternions(identityQuat, camUpQuat, aeroBlend);
+  desiredUp.copy(worldUpVec).applyQuaternion(chaseSlerpQuat).normalize();
+
+  if (armRight.crossVectors(armForward, desiredUp).lengthSq() < 1e-5) {
+    armRight.copy(levelRight).lerp(heliRight, aeroBlend);
+    if (armRight.lengthSq() < 1e-4) armRight.copy(heliRight);
+    armRight.normalize();
+  } else {
+    armRight.normalize();
+  }
+  armUp.crossVectors(armRight, armForward);
+  if (armUp.lengthSq() < 1e-5) {
+    armUp.copy(chaseUp);
+  }
+  armUp.normalize();
+  armRight.crossVectors(armForward, armUp).normalize();
+}
 const cockpitCamPos = new THREE.Vector3();
 const cockpitCamQuat = new THREE.Quaternion();
 const leftMuzzlePos = new THREE.Vector3();
@@ -1073,6 +1332,8 @@ let lastWeapCls = false;
 let lastCockpitCls = false;
 let lastCrashCls = false;
 let lastDmgFlashCls = false;
+let lastAcroCls = false;
+let lastHighGCls = false;
 let lastBoostLockedCls = false;
 let lastBoostLowCls = false;
 let lastBoostEmptyCls = false;
@@ -1085,12 +1346,21 @@ let lastReticleLockedCls = false;
 let lastReticleOverheatCls = false;
 let crashCamYaw = 0;
 
+function formatGLoad(gVal) {
+  const g = Number.isFinite(gVal) ? THREE.MathUtils.clamp(gVal, -9.9, 99.9) : 1.0;
+  const rounded = Math.round(g * 10) / 10;
+  const fixed = (Object.is(rounded, -0) ? 0 : rounded).toFixed(1);
+  // Pad single-digit positive values ("1.0" -> " 1.0") so all 3 7-seg cells display cleanly
+  return fixed.length === 3 ? ` ${fixed}` : fixed;
+}
+
 function updateHUD() {
   const {
     position,
     yaw,
     turbo,
     turboBlockedByGear,
+    gearSpinOut = false,
     turboFuel,
     refueling,
     speed,
@@ -1105,6 +1375,8 @@ function updateHUD() {
     damageFlashTimer,
     crashReason,
     crashSpeedMps,
+    flightMode = 'sas',
+    gLoad = 1.0,
   } = windfox.state;
 
   const altFeet = Math.min(9999, Math.max(0, Math.round(position.y * 12)));
@@ -1117,11 +1389,13 @@ function updateHUD() {
   spdDisplay.setText(String(mph).padStart(3, '0'));
   spdUnitDisplay.setText('MPH ');
   hdgDisplay.setText(`${String(headingDeg).padStart(3, '0')}°`);
-  modeDisplay.setText(crashed ? 'CRASH ' : turbo ? 'TURBO ' : 'CRUISE');
+  modeDisplay.setText(crashed ? 'CRASH ' : gearSpinOut ? 'SPIN! ' : turbo ? 'TURBO ' : 'CRUISE');
   gearDisplay.setText(gearDown ? 'DOWN' : 'UP  ');
   weapDisplay.setText(weaponsOut ? 'ARMED ' : 'STOWED');
   rpmDisplay.setText(String(Math.round(rotorRpm)).padStart(3, '0'));
   cadenceDisplay.setText(discrete24fps ? '24FPS' : '60+  ');
+  fltDisplay.setText(flightMode === 'acro' ? 'ACRO' : 'SAS ');
+  gloadDisplay.setText(formatGLoad(gLoad));
 
   const fuelPct = Math.round(turboFuel * 100);
   const litBars = turboFuel <= 0 ? 0 : Math.max(1, Math.ceil(turboFuel * BOOST_BAR_COUNT));
@@ -1134,15 +1408,17 @@ function updateHUD() {
   boostPctDisplay.setText(String(fuelPct).padStart(3, '0'));
   const gearLocked = gearDown || gearProgress > 0.1;
   boostStatusDisplay.setText(
-    turbo
-      ? 'BURNING'
-      : refueling
-        ? 'RESTOCK'
-        : turboFuel <= 0
-          ? 'DEPLETE'
-          : gearLocked
-            ? 'GEAR DN'
-            : 'STANDBY'
+    gearSpinOut
+      ? 'SPINOUT'
+      : turbo
+        ? 'BURNING'
+        : refueling
+          ? 'RESTOCK'
+          : turboFuel <= 0
+            ? 'DEPLETE'
+            : gearLocked
+              ? 'GEAR DN'
+              : 'STANDBY'
   );
 
   const isCockpit = viewMode === 'cockpit';
@@ -1167,6 +1443,16 @@ function updateHUD() {
   if (isDmgFlash !== lastDmgFlashCls) {
     lastDmgFlashCls = isDmgFlash;
     hudEl.classList.toggle('damage-flash', isDmgFlash);
+  }
+  const isAcroMode = flightMode === 'acro';
+  const isHighG = !crashed && (gLoad >= 3.0 || gLoad <= -0.4);
+  if (isAcroMode !== lastAcroCls) {
+    lastAcroCls = isAcroMode;
+    hudEl.classList.toggle('acro-mode', isAcroMode);
+  }
+  if (isHighG !== lastHighGCls) {
+    lastHighGCls = isHighG;
+    hudEl.classList.toggle('high-g', isHighG);
   }
 
   const hullPctVal = Math.max(0, Math.round((hull / (maxHull || 100)) * 100));
@@ -1383,8 +1669,12 @@ function updateHUD() {
   }
 }
 
+let rafId = null;
+let audioCleanedUp = false;
+
 function animate(now) {
-  requestAnimationFrame(animate);
+  if (audioCleanedUp) return;
+  rafId = requestAnimationFrame(animate);
 
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
@@ -1447,6 +1737,8 @@ function animate(now) {
       windfox.state.crashSmokeTimer = 0.18;
       mission.spawnWreckSmoke(windfox.state.position);
     }
+  }
+  if (windfox.state.crashed || windfox.state.gearSpinOut) {
     const bursts = windfox.state.smokeBurstPositions;
     for (let i = 0; i < bursts.length; i++) {
       mission.spawnWreckSmoke(bursts[i]);
@@ -1478,8 +1770,17 @@ function animate(now) {
     emerged
   );
 
-  // Update camera (First-Person Cockpit vs External Chase/Orbit)
-  const { position, yaw, turbo, speed } = windfox.state;
+  // Update camera (First-Person Cockpit vs Gimbal-Free 360° External Chase/Orbit)
+  const {
+    position,
+    yaw,
+    turbo,
+    speed,
+    orientation,
+    inverted = false,
+    acroActive = false,
+    gLoad = 1.0,
+  } = windfox.state;
   const orbitLerp = 1 - Math.exp(-10 * dt);
 
   if (viewMode === 'cockpit') {
@@ -1492,9 +1793,10 @@ function animate(now) {
       cockpitLookPitch
     );
 
-    if ((turbo && speed > 45) || mission.state.cameraShake > 0.005) {
+    if ((turbo && speed > 45) || windfox.state.gearSpinOut || mission.state.cameraShake > 0.005) {
       const turboShake = turbo && speed > 45 ? Math.min(0.012, (speed - 45) * 0.00014) : 0;
-      const shake = turboShake + mission.state.cameraShake * 0.25;
+      const spinShake = windfox.state.gearSpinOut ? 0.028 : 0;
+      const shake = turboShake + spinShake + mission.state.cameraShake * 0.25;
       camera.position.set(
         cockpitCamPos.x + (Math.random() - 0.5) * shake,
         cockpitCamPos.y + (Math.random() - 0.5) * shake,
@@ -1510,22 +1812,38 @@ function animate(now) {
     orbitDistance = THREE.MathUtils.lerp(orbitDistance, targetOrbitDistance, orbitLerp);
 
     const inChimney = windfox.state.inLair && position.y < desert.lair.rimY + 2;
-    const rawDist = windfox.state.crashed
+    const spinOrCrashed = Boolean(windfox.state.crashed || windfox.state.gearSpinOut);
+    const gPullback = spinOrCrashed
+      ? 0
+      : THREE.MathUtils.clamp((gLoad - 1.2) * 0.85, 0, 2.8);
+    const rawDist = spinOrCrashed
       ? Math.min(28, orbitDistance + 6)
-      : turbo
-        ? orbitDistance + 4
-        : orbitDistance;
-    const dist = inChimney ? Math.min(rawDist, windfox.state.crashed ? 14.0 : 12.0) : rawDist;
+      : (turbo ? orbitDistance + 4 : orbitDistance) + gPullback;
+    const dist = inChimney ? Math.min(rawDist, spinOrCrashed ? 14.0 : 12.0) : rawDist;
     const camBaseYaw = windfox.state.crashed ? crashCamYaw : yaw;
-    const totalYaw = camBaseYaw + orbitYaw;
-    const horizDist = Math.cos(orbitPitch) * dist;
-    const heightAbove = Math.sin(orbitPitch) * dist;
 
-    camOffset.set(
-      Math.sin(totalYaw) * horizDist,
-      heightAbove,
-      Math.cos(totalYaw) * horizDist
+    updateChaseRigBasis(
+      camBaseYaw,
+      orientation,
+      spinOrCrashed,
+      inChimney,
+      inverted,
+      turbo,
+      acroActive,
+      dt,
+      false
     );
+
+    const cosOY = Math.cos(orbitYaw);
+    const sinOY = Math.sin(orbitYaw);
+    const cosOP = Math.cos(orbitPitch);
+    const sinOP = Math.sin(orbitPitch);
+
+    camOffset
+      .copy(armForward)
+      .multiplyScalar(-cosOY * cosOP * dist)
+      .addScaledVector(armRight, sinOY * cosOP * dist)
+      .addScaledVector(armUp, sinOP * dist);
     desiredPos.copy(position).add(camOffset);
 
     // Keep camera above terrain surface
@@ -1546,7 +1864,7 @@ function animate(now) {
     }
 
     // Blend look target from forward chase lead to wreckage center when crashed/orbiting
-    if (windfox.state.crashed) {
+    if (spinOrCrashed) {
       desiredTarget.copy(position);
     } else {
       const orbitDeviation = Math.hypot(orbitYaw, orbitPitch - DEFAULT_ORBIT_PITCH);
@@ -1555,18 +1873,28 @@ function animate(now) {
       const lookLead = 14 * (1 - orbitBlend) * leadScale;
       const lookHeight = THREE.MathUtils.lerp(1.8, 0.8, orbitBlend);
 
-      lookOffset.set(-Math.sin(yaw) * lookLead, lookHeight, -Math.cos(yaw) * lookLead);
+      lookOffset
+        .copy(armForward)
+        .multiplyScalar(lookLead)
+        .addScaledVector(armUp, lookHeight);
       desiredTarget.copy(position).add(lookOffset);
     }
 
     const posSmoothing = 1 - Math.exp(-4.8 * dt);
     const lookSmoothing = 1 - Math.exp(-6.5 * dt);
+    const upSmoothing = 1 - Math.exp(-6.0 * dt);
     chasePos.lerp(desiredPos, posSmoothing);
     chaseTarget.lerp(desiredTarget, lookSmoothing);
+    chaseUp.lerp(armUp, upSmoothing);
+    if (chaseUp.lengthSq() < 1e-4) {
+      chaseUp.copy(armUp);
+    }
+    chaseUp.normalize();
 
     // Subtle high-speed airframe vibration + explosion shockwave shake
     const turboShake = turbo && speed > 45 ? Math.min(0.18, (speed - 45) * 0.002) : 0;
-    const totalShake = turboShake + mission.state.cameraShake;
+    const spinShake = windfox.state.gearSpinOut ? 0.32 : 0;
+    const totalShake = turboShake + spinShake + mission.state.cameraShake;
     if (totalShake > 0.005) {
       camera.position.set(
         chasePos.x + (Math.random() - 0.5) * totalShake,
@@ -1577,18 +1905,37 @@ function animate(now) {
       camera.position.copy(chasePos);
     }
 
+    // Guard against view vector becoming collinear with chaseUp at steep vertical pitch
+    camViewDir.subVectors(chaseTarget, camera.position);
+    const viewLenSq = camViewDir.lengthSq();
+    if (viewLenSq > 1e-6) {
+      camViewDir.divideScalar(Math.sqrt(viewLenSq));
+      if (Math.abs(camViewDir.dot(chaseUp)) > 0.995) {
+        tmpUpCross.crossVectors(armRight, camViewDir);
+        if (tmpUpCross.lengthSq() > 1e-6) {
+          chaseUp.copy(tmpUpCross).normalize();
+        }
+      }
+    }
+    camera.up.copy(chaseUp);
     camera.lookAt(chaseTarget);
   }
 
-  // Dynamic FOV kick in Turbo Mach mode
+  // Dynamic FOV scaling with true 3D airspeed, Turbo Mach mode, and high-G maneuvers
   const baseFov = viewMode === 'cockpit' ? 66 : 60;
-  const targetFov = turbo ? 76 : baseFov;
+  const speedExtra = speed > 60 ? Math.min(1, (speed - 60) / 75) : 0;
+  const gFovKick = windfox.state.crashed ? 0 : THREE.MathUtils.clamp((gLoad - 1.5) * 0.7, 0, 2.5);
+  const targetFov =
+    viewMode === 'cockpit'
+      ? Math.min(80, baseFov + speedExtra * 8 + (turbo ? 5 : 0))
+      : Math.min(80, baseFov + speedExtra * 14 + (turbo ? 6 : 0) + gFovKick);
   if (Math.abs(camera.fov - targetFov) > 0.05) {
     camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * dt));
     camera.updateProjectionMatrix();
   }
 
   updateHUD();
+  attitudeHud.update(windfox.state, viewMode);
   renderer.render(scene, camera);
 }
 
@@ -1599,7 +1946,30 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(viewportWidth, viewportHeight);
   menuGrid.resize(viewportWidth, viewportHeight);
+  attitudeHud.resize(viewportWidth, viewportHeight);
   needsStaticRender = true;
 });
 
-requestAnimationFrame(animate);
+function cleanupAudioOnUnload() {
+  if (audioCleanedUp) return;
+  audioCleanedUp = true;
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  try {
+    menuMusic.stop(0);
+  } catch {
+    // Ignore teardown errors
+  }
+  try {
+    cockpitAudio.dispose();
+  } catch {
+    // Ignore teardown errors
+  }
+}
+
+window.addEventListener('beforeunload', cleanupAudioOnUnload);
+window.addEventListener('pagehide', cleanupAudioOnUnload);
+
+rafId = requestAnimationFrame(animate);

@@ -1,12 +1,21 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RotorStrobeSystem } from './RotorStrobeSystem.js';
+import { TailRotorStrobeSystem } from './TailRotorStrobeSystem.js';
 
 const MPH_PER_MPS = 2.236936;
 const TURBO_SPEED_MPS = 300 / MPH_PER_MPS; // ~134.112 m/s (300 mph)
 const CRUISE_MAX_SPEED_MPS = 190 / MPH_PER_MPS; // ~84.938 m/s (190 mph)
 const TURBO_BURN_RATE = 0.1; // 10s total boost reserve
 const TURBO_RESTOCK_RATE = 0.6; // ~1.7s refill when landed
+const GRAVITY = 16.5; // m/s² stylized world gravity
+const TRAIL_POINTS = 20;
+
+const GEAR_STRUT_NAMES = new Set([
+  'Airwolf_Main_Gear_Strut_Port',
+  'Airwolf_Main_Gear_Strut_Stbd',
+  'Airwolf_Nose_Gear_Strut',
+]);
 
 const BREAKABLE_SPECS = [
   // Tier 0: outer assemblies that tear free immediately on any crash impact
@@ -73,6 +82,17 @@ export function createWindFox() {
   });
   rotorMastPivot.add(rotorStrobe.group);
 
+  // Tail rotor strobe pivot (at glTF tail rotor hub: x=0.24, y=2.22, z=-6.18)
+  const tailRotorPivot = new THREE.Group();
+  tailRotorPivot.position.set(0.24, 2.22, -6.18);
+  modelContainer.add(tailRotorPivot);
+
+  const tailRotorStrobe = new TailRotorStrobeSystem({
+    radius: 1.01,
+    discrete24fps: true,
+  });
+  tailRotorPivot.add(tailRotorStrobe.group);
+
   // Twin rear turbojet afterburner cones (tip pointing rearward along -Z in glTF space)
   const flameGeo = new THREE.ConeGeometry(0.18, 1.7, 14);
   flameGeo.rotateX(-Math.PI / 2);
@@ -94,6 +114,14 @@ export function createWindFox() {
   const state = {
     position: new THREE.Vector3(0, 1.35, 0),
     velocity: new THREE.Vector3(),
+    orientation: new THREE.Quaternion(),
+    angularVelocity: new THREE.Vector3(),
+    flightMode: 'sas',
+    gLoad: 1.0,
+    vsiMps: 0,
+    inverted: false,
+    inGroundEffect: false,
+    acroActive: false,
     yaw: 0,
     yawVelocity: 0,
     pitch: 0,
@@ -103,6 +131,7 @@ export function createWindFox() {
     collective: 0,
     turbo: false,
     turboBlockedByGear: false,
+    gearSpinOut: false,
     turboFuel: 1.0,
     landed: true,
     inLair: true,
@@ -138,7 +167,6 @@ export function createWindFox() {
   const smokePosPool = Array.from({ length: 12 }, () => new THREE.Vector3());
   const crashQuat = new THREE.Quaternion();
   const deltaQuat = new THREE.Quaternion();
-  const crashEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const tmpAxis = new THREE.Vector3();
   const tmpTanVel = new THREE.Vector3();
   const tmpTorque = new THREE.Vector3();
@@ -150,13 +178,36 @@ export function createWindFox() {
   const tmpSize = new THREE.Vector3();
   const tmpBox = new THREE.Box3();
   const tmpInvWorld = new THREE.Matrix4();
+  const localFwd = new THREE.Vector3(0, 0, -1);
+  const localUp = new THREE.Vector3(0, 1, 0);
+  const localRight = new THREE.Vector3(1, 0, 0);
+  const targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const targetQuat = new THREE.Quaternion();
+  const errQuat = new THREE.Quaternion();
+  const angAxis = new THREE.Vector3();
+  const angDeltaQuat = new THREE.Quaternion();
+  const tmpProbe = new THREE.Vector3();
+  const tmpHeadUp = new THREE.Vector3();
+  const tmpHeadFwd = new THREE.Vector3();
+  const tmpTipPos = new THREE.Vector3();
+  const tmpTrailTangent = new THREE.Vector3();
+  const tmpTrailWidthDir = new THREE.Vector3();
   let mainRotorObj = null;
   let mainRotorDetached = false;
   let tailRotorDetached = false;
   let secondaryBroken = false;
   let bounceSfxCooldown = 0;
+  let spinOutTimer = 0;
+  let spinOutDir = 1;
+  let spinOutSmokeTimer = 0;
   let lastGroundY = 0;
   let flightTime = 0;
+  let lastPoleSign = -1;
+  let gHeadOffsetY = 0;
+  let gHeadOffsetZ = 0;
+  let podCtx = null;
+  let podTex = null;
+  let podCrtTimer = 0;
 
   group.position.copy(state.position);
 
@@ -226,6 +277,13 @@ export function createWindFox() {
         mainRotorObj = mainRotor;
       }
 
+      // Keep tailRotor under model so breakableParts registration continues to find it
+      if (tailRotor) {
+        tailRotorPivot.position.copy(tailRotor.position);
+        tailRotorStrobe.setSolidBlades(tailRotor);
+        tailRotorStrobe.update(0, state.rotorRpm);
+      }
+
       // Register breakable structural sub-assemblies with exact local CG & collision radius
       group.updateMatrixWorld(true);
       for (let i = 0; i < BREAKABLE_SPECS.length; i++) {
@@ -275,9 +333,6 @@ export function createWindFox() {
     }
   );
 
-  const forwardVec = new THREE.Vector3();
-  const rightVec = new THREE.Vector3();
-
   // Anchor & flush 1980s CRT avionics faceplates mounted inside the real Blender cockpit
   const cockpitEyeAnchor = new THREE.Object3D();
   cockpitEyeAnchor.position.set(-0.36, 1.5, 3.86);
@@ -296,6 +351,142 @@ export function createWindFox() {
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
+  }
+
+  function drawPodCrt(ctx, w, h) {
+    const isAcro = state.flightMode === 'acro' || state.acroActive;
+    const isTurbo = state.turbo;
+    const primaryCol = isTurbo ? '#ffb84d' : isAcro ? '#63f5ff' : '#4dff91';
+
+    ctx.fillStyle = '#050a0d';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = isTurbo ? '#9e6a1e' : isAcro ? '#2a7c8a' : '#2d8a55';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+
+    // Left live Artificial Horizon CRT
+    const vx = 18;
+    const vy = 16;
+    const vw = 154;
+    const vh = h - 32;
+    const vcx = vx + vw * 0.5;
+    const vcy = vy + vh * 0.5;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vx, vy, vw, vh);
+    ctx.clip();
+
+    ctx.fillStyle = '#03140b';
+    ctx.fillRect(vx, vy, vw, vh);
+
+    // Horizon sphere rotated by bank and shifted by pitch
+    ctx.save();
+    ctx.translate(vcx, vcy);
+    ctx.rotate(state.roll);
+    ctx.translate(0, THREE.MathUtils.clamp(state.pitch * 36, -34, 34));
+
+    ctx.fillStyle = state.inverted ? '#1c0b09' : '#042214';
+    ctx.fillRect(-140, -140, 280, 140);
+    ctx.fillStyle = '#1b1307';
+    ctx.fillRect(-140, 0, 280, 140);
+
+    // Horizon line
+    ctx.strokeStyle = primaryCol;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-110, 0);
+    ctx.lineTo(110, 0);
+    ctx.stroke();
+
+    // Pitch ladder rungs (+15, +30, -15, -30)
+    ctx.lineWidth = 1.4;
+    for (let deg = 15; deg <= 45; deg += 15) {
+      const py = (deg * Math.PI) / 180 * 36;
+      const rw = deg === 30 ? 28 : 18;
+      ctx.strokeStyle = primaryCol;
+      ctx.beginPath();
+      ctx.moveTo(-rw, -py);
+      ctx.lineTo(rw, -py);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffb84d';
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(-rw, py);
+      ctx.lineTo(rw, py);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+
+    // Fixed aircraft waterline symbol
+    ctx.strokeStyle = '#ffb84d';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(vcx - 22, vcy);
+    ctx.lineTo(vcx - 7, vcy);
+    ctx.lineTo(vcx, vcy + 5);
+    ctx.lineTo(vcx + 7, vcy);
+    ctx.lineTo(vcx + 22, vcy);
+    ctx.stroke();
+
+    if (state.inverted) {
+      ctx.fillStyle = '#ff574d';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText('INV', vx + 6, vy + 14);
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = primaryCol;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(vx, vy, vw, vh);
+
+    // Center tactical status readout (Mode, Envelope, G-Load, RPM)
+    ctx.fillStyle = isAcro ? '#ffb84d' : '#4dff91';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(
+      state.flightMode === 'acro' ? 'MODE: ACRO' : 'MODE: SAS ',
+      190,
+      38
+    );
+
+    ctx.fillStyle = isTurbo ? '#ff9b3d' : state.acroActive ? '#63f5ff' : '#8efcc0';
+    ctx.font = 'bold 13px monospace';
+    ctx.fillText(
+      isTurbo ? 'TURBOJET BURN' : state.acroActive ? '6-DOF UNLOCK' : 'BELL 222A NAV',
+      190,
+      64
+    );
+
+    const gVal = THREE.MathUtils.clamp(state.gLoad, -2.5, 6.0);
+    const highG = gVal >= 3.0 || gVal <= -0.4;
+    ctx.fillStyle = highG ? '#ff6b57' : '#8efcc0';
+    ctx.font = 'bold 12px monospace';
+    const gSign = gVal >= 0 ? '+' : '';
+    ctx.fillText(
+      `G ${gSign}${gVal.toFixed(1)} · ${Math.round(state.rotorRpm)} RPM`,
+      190,
+      92
+    );
+
+    // Right status bar matrix (G-load, Speed, Fuel, RPM, Climb, Authority)
+    const gNorm = THREE.MathUtils.clamp((gVal + 1.0) / 5.5, 0.08, 1);
+    const spdNorm = THREE.MathUtils.clamp(state.speed / TURBO_SPEED_MPS, 0.06, 1);
+    const rpmNorm = THREE.MathUtils.clamp(state.rotorRpm / 360, 0.05, 1);
+    const fuelNorm = THREE.MathUtils.clamp(state.turboFuel, 0.04, 1);
+    const vsiNorm = THREE.MathUtils.clamp(0.5 + state.vsiMps / 45, 0.06, 1);
+    const acroNorm = state.acroActive ? 1.0 : 0.35;
+    const barVals = [gNorm, spdNorm, fuelNorm, rpmNorm, vsiNorm, acroNorm];
+    for (let i = 0; i < 6; i++) {
+      const bx = 368 + i * 20;
+      const maxH = 72;
+      const barH = Math.round(maxH * barVals[i]);
+      ctx.fillStyle = 'rgba(77, 255, 145, 0.14)';
+      ctx.fillRect(bx, 28, 12, maxH);
+      ctx.fillStyle = i === 0 && highG ? '#ff6b57' : i < 4 ? primaryCol : '#ffb84d';
+      ctx.fillRect(bx, 28 + (maxH - barH), 12, barH);
+    }
   }
 
   function createCockpitAvionicsOverlay() {
@@ -433,44 +624,9 @@ export function createWindFox() {
     overlay.add(mainDashMesh);
 
     // 2. Upper Center Glare-Shield Pod CRT (flush on Blender face 82: Y=-4.47)
-    const podTex = createCrtTexture(512, 128, (ctx, w, h) => {
-      ctx.fillStyle = '#050a0d';
-      ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = '#2d8a55';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(6, 6, w - 12, h - 12);
-
-      // Left pitch/roll horizon CRT
-      ctx.fillStyle = '#03140b';
-      ctx.fillRect(18, 16, 154, h - 32);
-      ctx.strokeStyle = '#4dff91';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(18, 16, 154, h - 32);
-      ctx.beginPath();
-      ctx.moveTo(30, h / 2);
-      ctx.lineTo(160, h / 2);
-      ctx.moveTo(95, 28);
-      ctx.lineTo(95, h - 28);
-      ctx.stroke();
-      ctx.fillStyle = '#ffb84d';
-      ctx.font = 'bold 12px monospace';
-      ctx.fillText('WINDFOX // MACH-1', 26, 36);
-
-      // Center tactical status readout
-      ctx.fillStyle = '#4dff91';
-      ctx.font = 'bold 14px monospace';
-      ctx.fillText('BELL 222A NAV', 194, 42);
-      ctx.fillStyle = '#ffb84d';
-      ctx.fillText('TURBOJET ARMED', 194, 68);
-      ctx.fillStyle = '#8efcc0';
-      ctx.font = '12px monospace';
-      ctx.fillText('RPM 348  ·  11.6 HZ', 194, 96);
-
-      // Right status bar matrix
-      for (let i = 0; i < 6; i++) {
-        ctx.fillStyle = i < 4 ? '#4dff91' : '#ffb84d';
-        ctx.fillRect(366 + i * 20, 32 + (i % 2) * 12, 12, 62 - (i % 2) * 12);
-      }
+    podTex = createCrtTexture(512, 128, (ctx, w, h) => {
+      podCtx = ctx;
+      drawPodCrt(ctx, w, h);
     });
 
     const podMat = new THREE.MeshStandardMaterial({
@@ -529,6 +685,147 @@ export function createWindFox() {
 
   modelContainer.add(createCockpitAvionicsOverlay());
 
+  // Pre-allocated sponson-tip condensation / vortex streak ribbons (zero per-frame allocations)
+  const wingTrails = [-1, 1].map((sideSign) => {
+    const positions = new Float32Array(TRAIL_POINTS * 2 * 3);
+    const indices = [];
+    for (let i = 0; i < TRAIL_POINTS - 1; i++) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setIndex(indices);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xeaf6ff,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    group.add(mesh);
+
+    return {
+      sideSign,
+      samples: Array.from({ length: TRAIL_POINTS }, () => new THREE.Vector3()),
+      positions,
+      posAttr,
+      mat,
+      mesh,
+    };
+  });
+  let trailSampleTimer = 0;
+  let trailSampleCount = 0;
+  let trailOpacity = 0;
+
+  function resetWingTrails() {
+    trailSampleTimer = 0;
+    trailSampleCount = 0;
+    trailOpacity = 0;
+    for (let s = 0; s < wingTrails.length; s++) {
+      wingTrails[s].mat.opacity = 0;
+      wingTrails[s].mesh.visible = false;
+    }
+  }
+
+  function updateWingTrails(dt, active) {
+    const gStreak = THREE.MathUtils.smoothstep(state.gLoad, 2.2, 3.8);
+    const turboStreak =
+      state.turbo && state.speed > 75
+        ? THREE.MathUtils.smoothstep(state.speed, 75, 115) * 0.72
+        : 0;
+    const targetOp = active
+      ? Math.max(gStreak, turboStreak) * (viewMode === 'cockpit' ? 0.35 : 0.62)
+      : 0;
+    const rate = targetOp > trailOpacity ? 9.0 : 5.5;
+    trailOpacity = THREE.MathUtils.lerp(trailOpacity, targetOp, 1 - Math.exp(-rate * dt));
+
+    if (trailOpacity <= 0.015) {
+      if (trailSampleCount > 0) {
+        resetWingTrails();
+      }
+      return;
+    }
+
+    trailSampleTimer += dt;
+    const shift = trailSampleTimer >= 0.016;
+    if (shift) {
+      trailSampleTimer %= 0.016;
+    }
+
+    for (let s = 0; s < wingTrails.length; s++) {
+      const tr = wingTrails[s];
+      tmpTipPos
+        .copy(state.position)
+        .addScaledVector(localRight, tr.sideSign * 1.88)
+        .addScaledVector(localUp, -0.52)
+        .addScaledVector(localFwd, 0.45);
+
+      if (trailSampleCount === 0) {
+        for (let i = 0; i < TRAIL_POINTS; i++) {
+          tr.samples[i].copy(tmpTipPos);
+        }
+      } else {
+        if (shift) {
+          for (let i = TRAIL_POINTS - 1; i >= 1; i--) {
+            tr.samples[i].copy(tr.samples[i - 1]);
+          }
+        }
+        tr.samples[0].copy(tmpTipPos);
+      }
+
+      const arr = tr.positions;
+      for (let i = 0; i < TRAIL_POINTS; i++) {
+        const cur = tr.samples[i];
+        if (i < TRAIL_POINTS - 1) {
+          tmpTrailTangent.subVectors(cur, tr.samples[i + 1]);
+        } else {
+          tmpTrailTangent.subVectors(tr.samples[i - 1], cur);
+        }
+        if (tmpTrailTangent.lengthSq() < 1e-6) {
+          tmpTrailTangent.copy(localFwd);
+        }
+        tmpTrailWidthDir.crossVectors(tmpTrailTangent, localUp);
+        if (tmpTrailWidthDir.lengthSq() < 1e-6) {
+          tmpTrailWidthDir.copy(localRight);
+        } else {
+          tmpTrailWidthDir.normalize();
+        }
+        const hw = 0.11 * (1 - i / (TRAIL_POINTS - 1)) + 0.004;
+        const rx = cur.x - state.position.x;
+        const ry = cur.y - state.position.y;
+        const rz = cur.z - state.position.z;
+        const dx = tmpTrailWidthDir.x * hw;
+        const dy = tmpTrailWidthDir.y * hw;
+        const dz = tmpTrailWidthDir.z * hw;
+        const idx = i * 6;
+        arr[idx] = rx - dx;
+        arr[idx + 1] = ry - dy;
+        arr[idx + 2] = rz - dz;
+        arr[idx + 3] = rx + dx;
+        arr[idx + 4] = ry + dy;
+        arr[idx + 5] = rz + dz;
+      }
+
+      tr.posAttr.needsUpdate = true;
+      tr.mat.opacity = trailOpacity;
+      tr.mesh.visible = true;
+    }
+    if (trailSampleCount === 0) {
+      trailSampleCount = 1;
+    }
+  }
+
   let loadedModel = null;
   let canopyGlazing = null;
   let viewMode = 'external';
@@ -562,6 +859,11 @@ export function createWindFox() {
   function setViewMode(mode) {
     viewMode = mode === 'cockpit' ? 'cockpit' : 'external';
     applyViewVisibility();
+    if (viewMode === 'cockpit' && podCtx && podTex) {
+      podCrtTimer = 0;
+      drawPodCrt(podCtx, 512, 128);
+      podTex.needsUpdate = true;
+    }
   }
 
   const freeLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -574,6 +876,10 @@ export function createWindFox() {
     }
     cockpitEyeAnchor.getWorldPosition(outPos);
     hullPivot.getWorldQuaternion(outQuat);
+    tmpHeadUp.set(0, 1, 0).applyQuaternion(outQuat);
+    tmpHeadFwd.set(0, 0, -1).applyQuaternion(outQuat);
+    outPos.addScaledVector(tmpHeadUp, gHeadOffsetY);
+    outPos.addScaledVector(tmpHeadFwd, gHeadOffsetZ);
     if (lookYaw !== 0 || lookPitch !== 0) {
       freeLookEuler.set(lookPitch, lookYaw, 0, 'YXZ');
       freeLookQuat.setFromEuler(freeLookEuler);
@@ -648,6 +954,9 @@ export function createWindFox() {
       rotorStrobe._setSolidOpacity(1.0);
     } else if (part.obj === tailRotor) {
       tailRotorDetached = true;
+      tailRotorStrobe.group.visible = false;
+      tailRotor.visible = true;
+      tailRotorStrobe._setSolidOpacity(1.0);
     }
 
     tmpOutDir.subVectors(tmpWorldCom, state.position);
@@ -695,8 +1004,23 @@ export function createWindFox() {
     }
   }
 
+  function detachGearStruts() {
+    debrisGroup.visible = true;
+    group.updateMatrixWorld(true);
+    const speed = Math.max(38, state.velocity.length());
+    for (let i = 0; i < breakableParts.length; i++) {
+      const part = breakableParts[i];
+      if (!part.detached && GEAR_STRUT_NAMES.has(part.obj.name)) {
+        detachPart(part, 0, -0.4, 0, speed, state.velocity);
+      }
+    }
+  }
+
   function triggerCrash(reason, normalX, normalY, normalZ, impactSpeed) {
     if (state.crashed) return;
+    if (state.gearSpinOut) {
+      reason = 'GEAR-DOWN TURBO SPIN-OUT';
+    }
     state.crashed = true;
     state.crashJustHappened = true;
     state.secondaryBlast = false;
@@ -706,6 +1030,7 @@ export function createWindFox() {
     state.engineRunning = false;
     state.turbo = false;
     state.turboBlockedByGear = false;
+    state.gearSpinOut = false;
     state.landed = false;
     state.refueling = false;
     bounceSfxCooldown = 0;
@@ -713,9 +1038,9 @@ export function createWindFox() {
     // Snapshot world orientation into quaternion before switching to 6-DOF ragdoll tumble
     group.position.copy(state.position);
     group.rotation.set(0, 0, 0);
-    crashEuler.set(state.pitch, state.yaw, state.roll, 'YXZ');
-    crashQuat.setFromEuler(crashEuler);
+    crashQuat.copy(state.orientation);
     hullPivot.quaternion.copy(crashQuat);
+    resetWingTrails();
 
     const nx = normalX;
     const ny = normalY;
@@ -805,14 +1130,31 @@ export function createWindFox() {
     debrisGroup.visible = false;
     mainRotorDetached = false;
     tailRotorDetached = false;
+    tailRotorStrobe.group.visible = true;
     secondaryBroken = false;
     bounceSfxCooldown = 0;
+    spinOutTimer = 0;
+    spinOutDir = 1;
+    spinOutSmokeTimer = 0;
     lastGroundY = 0;
     flightTime = 0;
+    lastPoleSign = -1;
+    gHeadOffsetY = 0;
+    gHeadOffsetZ = 0;
+    podCrtTimer = 0;
+    resetWingTrails();
     state.smokeBurstPositions.length = 0;
 
     state.position.set(0, 1.35, 0);
     state.velocity.set(0, 0, 0);
+    state.orientation.identity();
+    state.angularVelocity.set(0, 0, 0);
+    state.flightMode = 'sas';
+    state.gLoad = 1.0;
+    state.vsiMps = 0;
+    state.inverted = false;
+    state.inGroundEffect = false;
+    state.acroActive = false;
     state.yaw = 0;
     state.yawVelocity = 0;
     state.pitch = 0;
@@ -822,6 +1164,7 @@ export function createWindFox() {
     state.collective = 0;
     state.turbo = false;
     state.turboBlockedByGear = false;
+    state.gearSpinOut = false;
     state.turboFuel = 1.0;
     state.landed = true;
     state.inLair = true;
@@ -853,12 +1196,18 @@ export function createWindFox() {
       b.mat.roughness = b.roughness;
     }
     rotorStrobe.update(0, 348);
+    tailRotorStrobe.update(0, 348);
     applyViewVisibility();
 
     group.position.copy(state.position);
     group.rotation.set(0, 0, 0);
     hullPivot.quaternion.identity();
     hullPivot.rotation.set(0, 0, 0);
+    rotorMastPivot.rotation.set(0, 0, 0);
+    if (podCtx && podTex) {
+      drawPodCrt(podCtx, 512, 128);
+      podTex.needsUpdate = true;
+    }
     if (mixer) {
       if (gearAction && gearClip) gearAction.time = state.gearProgress * gearClip.duration;
       if (weaponsAction && weaponsClip) weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
@@ -867,96 +1216,8 @@ export function createWindFox() {
     matrixWorldDirty = true;
   }
 
-  function stepCrashedPhysics(clampedDt, getGroundHeight, lair) {
-    bounceSfxCooldown = Math.max(0, bounceSfxCooldown - clampedDt);
-    state.smokeBurstPositions.length = 0;
-    let smokeCount = 0;
-
-    state.rotorRpm = moveTowards(state.rotorRpm, 0, 420 * clampedDt);
-    rotorStrobe.blurDisc.visible = false;
-    if (!mainRotorDetached) {
-      rotorStrobe.update(clampedDt, state.rotorRpm);
-    }
-    if (tailRotor && !tailRotorDetached) {
-      tailRotor.rotation.x += 34 * (state.rotorRpm / 348) * clampedDt;
-    }
-
-    // Core fuselage 6-DOF quaternion ragdoll motion
-    state.velocity.y -= 26 * clampedDt;
-    state.position.addScaledVector(state.velocity, clampedDt);
-    integrateRagdollQuat(crashQuat, crashAngVel, clampedDt);
-
-    if (lair && state.position.y < lair.rimY + 1.2) {
-      const radialDist = Math.hypot(state.position.x, state.position.z);
-      if (state.inLair) {
-        const maxR = Math.max(2.5, lair.getInnerRadius(state.position.y) - 4.2);
-        if (radialDist > maxR && radialDist > 1e-4) {
-          const nx = state.position.x / radialDist;
-          const nz = state.position.z / radialDist;
-          state.position.x = nx * maxR;
-          state.position.z = nz * maxR;
-          const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
-          if (outwardVel > 0) {
-            state.velocity.x -= 1.3 * outwardVel * nx;
-            state.velocity.z -= 1.3 * outwardVel * nz;
-          }
-        }
-      } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
-        const nx = state.position.x / radialDist;
-        const nz = state.position.z / radialDist;
-        state.position.x = nx * lair.outerRadius;
-        state.position.z = nz * lair.outerRadius;
-        const inwardVel = state.velocity.x * nx + state.velocity.z * nz;
-        if (inwardVel < 0) {
-          state.velocity.x -= 1.3 * inwardVel * nx;
-          state.velocity.z -= 1.3 * inwardVel * nz;
-        }
-      }
-    }
-
-    const crashFloorY = getGroundHeight(state.position.x, state.position.z) + 1.15;
-    if (state.position.y < crashFloorY) {
-      state.position.y = crashFloorY;
-      sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);
-      const vn = -state.velocity.dot(impactNormal);
-      if (vn > 3.5) {
-        // Ragdoll ground-contact rolling torque + bounce
-        tmpTanVel.copy(state.velocity).addScaledVector(impactNormal, vn);
-        tmpTorque.crossVectors(impactNormal, tmpTanVel);
-        crashAngVel.addScaledVector(tmpTorque, 0.22);
-
-        state.velocity.addScaledVector(impactNormal, 1.28 * vn);
-        state.velocity.multiplyScalar(0.74);
-        crashAngVel.multiplyScalar(0.84);
-        state.scrapeIntensity = Math.min(1, vn / 18);
-        state.scrapePoint.copy(state.position);
-
-        if (!secondaryBroken) {
-          secondaryBroken = true;
-          group.position.copy(state.position);
-          group.rotation.set(0, 0, 0);
-          hullPivot.quaternion.copy(crashQuat);
-          detachByMaxTier(1, impactNormal.x, impactNormal.y, impactNormal.z, Math.max(18, vn), state.velocity);
-          state.secondaryBlast = true;
-        }
-      } else {
-        if (vn > 0) {
-          state.velocity.addScaledVector(impactNormal, vn);
-        }
-        const slideFriction = Math.exp(-3.4 * clampedDt);
-        state.velocity.x *= slideFriction;
-        state.velocity.z *= slideFriction;
-        crashAngVel.multiplyScalar(Math.exp(-4.8 * clampedDt));
-      }
-    }
-
-    group.position.copy(state.position);
-    group.rotation.set(0, 0, 0);
-    hullPivot.quaternion.copy(crashQuat);
-    state.speed = Math.hypot(state.velocity.x, state.velocity.z);
-    matrixWorldDirty = true;
-
-    // 6-DOF ragdoll simulation for every detached structural piece
+  function stepDetachedParts(clampedDt, getGroundHeight, lair) {
+    let smokeCount = state.smokeBurstPositions.length;
     const airDrag = Math.exp(-0.16 * clampedDt);
     for (let i = 0; i < breakableParts.length; i++) {
       const part = breakableParts[i];
@@ -1043,6 +1304,102 @@ export function createWindFox() {
     }
   }
 
+  function stepCrashedPhysics(clampedDt, getGroundHeight, lair) {
+    bounceSfxCooldown = Math.max(0, bounceSfxCooldown - clampedDt);
+    state.smokeBurstPositions.length = 0;
+
+    state.rotorRpm = moveTowards(state.rotorRpm, 0, 420 * clampedDt);
+    rotorStrobe.blurDisc.visible = false;
+    if (!mainRotorDetached) {
+      rotorStrobe.update(clampedDt, state.rotorRpm);
+    }
+    if (!tailRotorDetached) {
+      tailRotorStrobe.update(clampedDt, state.rotorRpm);
+    }
+
+    // Core fuselage 6-DOF quaternion ragdoll motion
+    state.velocity.y -= 26 * clampedDt;
+    state.position.addScaledVector(state.velocity, clampedDt);
+    integrateRagdollQuat(crashQuat, crashAngVel, clampedDt);
+
+    if (lair && state.position.y < lair.rimY + 1.2) {
+      const radialDist = Math.hypot(state.position.x, state.position.z);
+      if (state.inLair) {
+        const maxR = Math.max(2.5, lair.getInnerRadius(state.position.y) - 4.2);
+        if (radialDist > maxR && radialDist > 1e-4) {
+          const nx = state.position.x / radialDist;
+          const nz = state.position.z / radialDist;
+          state.position.x = nx * maxR;
+          state.position.z = nz * maxR;
+          const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
+          if (outwardVel > 0) {
+            state.velocity.x -= 1.3 * outwardVel * nx;
+            state.velocity.z -= 1.3 * outwardVel * nz;
+          }
+        }
+      } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
+        const nx = state.position.x / radialDist;
+        const nz = state.position.z / radialDist;
+        state.position.x = nx * lair.outerRadius;
+        state.position.z = nz * lair.outerRadius;
+        const inwardVel = state.velocity.x * nx + state.velocity.z * nz;
+        if (inwardVel < 0) {
+          state.velocity.x -= 1.3 * inwardVel * nx;
+          state.velocity.z -= 1.3 * inwardVel * nz;
+        }
+      }
+    }
+
+    const crashFloorY = getGroundHeight(state.position.x, state.position.z) + 1.15;
+    if (state.position.y < crashFloorY) {
+      state.position.y = crashFloorY;
+      sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);
+      const vn = -state.velocity.dot(impactNormal);
+      if (vn > 3.5) {
+        // Ragdoll ground-contact rolling torque + bounce
+        tmpTanVel.copy(state.velocity).addScaledVector(impactNormal, vn);
+        tmpTorque.crossVectors(impactNormal, tmpTanVel);
+        crashAngVel.addScaledVector(tmpTorque, 0.22);
+
+        state.velocity.addScaledVector(impactNormal, 1.28 * vn);
+        state.velocity.multiplyScalar(0.74);
+        crashAngVel.multiplyScalar(0.84);
+        state.scrapeIntensity = Math.min(1, vn / 18);
+        state.scrapePoint.copy(state.position);
+
+        if (!secondaryBroken) {
+          secondaryBroken = true;
+          group.position.copy(state.position);
+          group.rotation.set(0, 0, 0);
+          hullPivot.quaternion.copy(crashQuat);
+          detachByMaxTier(1, impactNormal.x, impactNormal.y, impactNormal.z, Math.max(18, vn), state.velocity);
+          state.secondaryBlast = true;
+        }
+      } else {
+        if (vn > 0) {
+          state.velocity.addScaledVector(impactNormal, vn);
+        }
+        const slideFriction = Math.exp(-3.4 * clampedDt);
+        state.velocity.x *= slideFriction;
+        state.velocity.z *= slideFriction;
+        crashAngVel.multiplyScalar(Math.exp(-4.8 * clampedDt));
+      }
+    }
+
+    group.position.copy(state.position);
+    group.rotation.set(0, 0, 0);
+    hullPivot.quaternion.copy(crashQuat);
+    state.speed = state.velocity.length();
+    state.vsiMps = state.velocity.y;
+    state.gLoad = 0;
+    state.inGroundEffect = false;
+    state.acroActive = false;
+    matrixWorldDirty = true;
+
+    // 6-DOF ragdoll simulation for every detached structural piece
+    stepDetachedParts(clampedDt, getGroundHeight, lair);
+  }
+
   function checkRotorProbe(px, pz, rotorY, getGroundHeight) {
     if (getGroundHeight(px, pz) > rotorY) {
       sampleGroundNormal(getGroundHeight, px, pz, impactNormal);
@@ -1058,9 +1415,50 @@ export function createWindFox() {
     return false;
   }
 
+  function syncBasisVectors() {
+    localFwd.set(0, 0, -1).applyQuaternion(state.orientation);
+    localUp.set(0, 1, 0).applyQuaternion(state.orientation);
+    localRight.set(1, 0, 0).applyQuaternion(state.orientation);
+  }
+
+  function syncEulerTelemetry() {
+    state.pitch = Math.asin(THREE.MathUtils.clamp(localFwd.y, -1, 1));
+    state.roll = Math.atan2(localRight.y, localUp.y);
+
+    const fx = localFwd.x;
+    const fz = localFwd.z;
+    const fHoriz = Math.hypot(fx, fz);
+    const ux = localUp.x;
+    const uz = localUp.z;
+    const uHoriz = Math.hypot(ux, uz);
+    const absFy = Math.abs(localFwd.y);
+
+    let hx = fx;
+    let hz = fz;
+    if (absFy > 0.88 && uHoriz > 1e-4) {
+      const t = THREE.MathUtils.smoothstep(absFy, 0.88, 0.985);
+      if (fHoriz > 0.12) {
+        lastPoleSign = fx * ux + fz * uz >= 0 ? 1 : -1;
+      }
+      const fux = fHoriz > 1e-4 ? fx / fHoriz : 0;
+      const fuz = fHoriz > 1e-4 ? fz / fHoriz : 0;
+      const uux = (ux / uHoriz) * lastPoleSign;
+      const uuz = (uz / uHoriz) * lastPoleSign;
+      hx = THREE.MathUtils.lerp(fux, uux, t);
+      hz = THREE.MathUtils.lerp(fuz, uuz, t);
+    } else if (fHoriz > 1e-4) {
+      lastPoleSign = fx * ux + fz * uz >= 0 ? 1 : -1;
+    }
+
+    state.yaw = Math.atan2(-hx, -hz);
+    state.yawVelocity = state.angularVelocity.y;
+    state.inverted = localUp.y < -0.15;
+  }
+
   function update(dt, input, getGroundHeight, lair = null) {
     const clampedDt = Math.min(dt, 0.05);
     flightTime += clampedDt;
+    bounceSfxCooldown = Math.max(0, bounceSfxCooldown - clampedDt);
     if (state.damageFlashTimer > 0) {
       state.damageFlashTimer = Math.max(0, state.damageFlashTimer - clampedDt);
     }
@@ -1074,7 +1472,10 @@ export function createWindFox() {
       return;
     }
 
-    if (input.toggleGear) {
+    if (input.toggleFlightMode) {
+      state.flightMode = state.flightMode === 'sas' ? 'acro' : 'sas';
+    }
+    if (input.toggleGear && !state.gearSpinOut) {
       state.gearDown = !state.gearDown;
     }
     if (input.toggleWeapons) {
@@ -1088,7 +1489,14 @@ export function createWindFox() {
     if (input.toggleFilmCadence) {
       state.discrete24fps = !state.discrete24fps;
       rotorStrobe.discrete24fps = state.discrete24fps;
+      tailRotorStrobe.discrete24fps = state.discrete24fps;
     }
+
+    const inThrust = THREE.MathUtils.clamp(input.thrust || 0, -1, 1);
+    const inStrafe = THREE.MathUtils.clamp(input.strafe || 0, -1, 1);
+    const inYaw = THREE.MathUtils.clamp(input.yaw || 0, -1, 1);
+    const inVertical = THREE.MathUtils.clamp(input.vertical || 0, -1, 1);
+    const acroHold = Boolean(input.acroHold);
 
     // Interpolate gear & weapons animation progress (skip mixer work when stationary)
     const prevGearProgress = state.gearProgress;
@@ -1096,14 +1504,35 @@ export function createWindFox() {
     state.gearProgress = moveTowards(state.gearProgress, state.gearDown ? 1 : 0, 1.8 * clampedDt);
     state.weaponsProgress = moveTowards(state.weaponsProgress, state.weaponsOut ? 1 : 0, 2.2 * clampedDt);
 
-    // Hold-to-fire turbojets: locked until landing gear is retracted up and boost fuel remains
+    // Engaging turbojets with landing gear down shears struts & causes an irrecoverable spin-out
     const gearRetracted = !state.gearDown && state.gearProgress <= 0.1;
-    state.turboBlockedByGear = Boolean(
-      input.turboHeld && state.turboFuel > 0 && state.engineRunning && !gearRetracted
-    );
-    state.turbo = Boolean(
-      input.turboHeld && state.turboFuel > 0 && state.engineRunning && gearRetracted
-    );
+    if (!state.gearSpinOut && input.turboHeld && state.turboFuel > 0 && state.engineRunning && !gearRetracted) {
+      state.gearSpinOut = true;
+      spinOutTimer = 0;
+      spinOutSmokeTimer = 0;
+      spinOutDir = Math.random() < 0.5 ? 1 : -1;
+      state.damageFlashTimer = 0.32;
+      state.scrapeIntensity = 1.0;
+      state.scrapePoint.copy(state.position);
+      syncBasisVectors();
+      detachGearStruts();
+      if (state.position.y <= lastGroundY + 2.2) {
+        state.velocity.y = Math.max(state.velocity.y, 11.5);
+        state.velocity.addScaledVector(localFwd, 24);
+        state.velocity.addScaledVector(localRight, spinOutDir * 14);
+      }
+    }
+
+    if (state.gearSpinOut) {
+      spinOutTimer += clampedDt;
+      state.turboBlockedByGear = true;
+      state.turbo = Boolean(state.turboFuel > 0 && spinOutTimer < 1.15);
+    } else {
+      state.turboBlockedByGear = false;
+      state.turbo = Boolean(
+        input.turboHeld && state.turboFuel > 0 && state.engineRunning && gearRetracted
+      );
+    }
     if (state.turbo) {
       state.turboFuel = Math.max(0, state.turboFuel - TURBO_BURN_RATE * clampedDt);
       if (state.turboFuel <= 0) {
@@ -1125,107 +1554,355 @@ export function createWindFox() {
     let targetRpm = 0;
     if (state.engineRunning) {
       targetRpm = 348;
-      if (input.vertical > 0) targetRpm -= 14;
-      else if (input.vertical < 0) targetRpm += 6;
-      if (input.thrust > 0) targetRpm -= 5;
+      if (inVertical > 0.05) targetRpm -= 14 * inVertical;
+      else if (inVertical < -0.05) targetRpm += 6 * -inVertical;
+      if (inThrust > 0.05) targetRpm -= 5 * inThrust;
       if (state.turbo) targetRpm += 8;
     }
     const rpmSlew = state.engineRunning && state.rotorRpm > 280 ? 28 : 95;
     state.rotorRpm = moveTowards(state.rotorRpm, targetRpm, rpmSlew * clampedDt);
-
-    // Rotor lift authority & inertial tail-rotor yaw dynamics
     const rotorAuthority = THREE.MathUtils.clamp((state.rotorRpm - 140) / 180, 0, 1);
-    const yawAccel = (state.turbo ? 2.1 : 2.9) * (0.25 + 0.75 * rotorAuthority);
-    const yawMaxRate = state.turbo ? 1.0 : 1.3;
-    state.yawVelocity += input.yaw * yawAccel * clampedDt;
-    state.yawVelocity *= Math.exp(-2.6 * clampedDt);
-    state.yawVelocity = THREE.MathUtils.clamp(state.yawVelocity, -yawMaxRate, yawMaxRate);
-    state.yaw += state.yawVelocity * clampedDt;
 
-    // Heading basis vectors (-Z is forward in Three.js)
-    forwardVec.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
-    rightVec.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
-
-    // Smooth collective spool & vertical momentum
-    const collRate = input.vertical !== 0 ? 2.6 : 3.2;
-    state.collective = THREE.MathUtils.lerp(
-      state.collective,
-      input.vertical,
-      1 - Math.exp(-collRate * clampedDt)
-    );
-    const verticalAccel = (state.turbo ? 28 : 22) * rotorAuthority;
-    state.velocity.y += state.collective * verticalAccel * clampedDt;
-    if (rotorAuthority < 0.99) {
-      state.velocity.y -= 11.0 * (1 - rotorAuthority) * clampedDt;
-    }
-    state.velocity.y *= Math.exp(-1.45 * clampedDt);
-
-    // Smooth cyclic stick response & ground contact check (uses cached lastGroundY)
-    const floorPreview = lastGroundY + (state.gearDown ? 1.35 : 2.0);
-    const onGround =
-      state.position.y <= floorPreview + 0.15 && state.gearDown && input.vertical <= 0;
-    const pitchRate = input.thrust !== 0 ? 3.2 : 2.2;
-    const rollRate = input.strafe !== 0 ? 3.2 : 2.2;
+    // Smooth cyclic stick deflections for mast tilt & swashplate responsiveness
+    const stickPitchRate = inThrust !== 0 ? 4.2 : 3.2;
+    const stickRollRate = inStrafe !== 0 ? 4.2 : 3.2;
     state.cyclicPitch = THREE.MathUtils.lerp(
       state.cyclicPitch,
-      input.thrust,
-      1 - Math.exp(-pitchRate * clampedDt)
+      inThrust,
+      1 - Math.exp(-stickPitchRate * clampedDt)
     );
     state.cyclicRoll = THREE.MathUtils.lerp(
       state.cyclicRoll,
-      input.strafe,
-      1 - Math.exp(-rollRate * clampedDt)
+      inStrafe,
+      1 - Math.exp(-stickRollRate * clampedDt)
     );
 
-    if (state.turbo) {
-      // Smooth-surging 300 mph turbojet acceleration while F is held
-      const currentFwd = state.velocity.dot(forwardVec);
-      const currentLat = state.velocity.dot(rightVec);
-      const nextFwd = THREE.MathUtils.lerp(
-        currentFwd,
-        TURBO_SPEED_MPS,
-        1 - Math.exp(-4.2 * clampedDt)
+    syncBasisVectors();
+
+    const floorPreview = lastGroundY + (state.gearDown ? 1.35 : 2.0);
+    const onGround =
+      state.position.y <= floorPreview + 0.15 && state.gearDown && inVertical <= 0;
+    const inLairGuard = Boolean(state.inLair);
+    state.acroActive =
+      !inLairGuard &&
+      !state.gearSpinOut &&
+      (state.flightMode === 'acro' || (!state.gearDown && (state.turbo || acroHold)));
+
+    const preSpeed = state.velocity.length();
+    const preVelFwd = state.velocity.dot(localFwd);
+    const preVelRight = state.velocity.dot(localRight);
+
+    // Tail-fin aerodynamic weathercocking above ~18 m/s (reduces side-slip in turns)
+    const yawMaxRate = state.turbo ? 1.25 : 1.55;
+    const weathercockFactor =
+      preVelFwd > 6 ? THREE.MathUtils.smoothstep(preSpeed, 18, 55) : 0;
+    const slipAngle = Math.atan2(preVelRight, Math.max(10, preVelFwd));
+    const weathercockRate =
+      -slipAngle * 1.15 * weathercockFactor * (1 - 0.65 * Math.abs(inYaw));
+
+    // 6-DOF rotational dynamics (body-local angularVelocity: x=pitch, y=yaw, z=roll)
+    if (state.gearSpinOut) {
+      const spinRamp = THREE.MathUtils.clamp(spinOutTimer / 0.65, 0.25, 1.0);
+      const targetPitchRate = -1.65 - 1.2 * spinRamp + Math.cos(spinOutTimer * 14) * 0.8;
+      const targetYawRate = spinOutDir * (7.5 + 4.0 * spinRamp);
+      const targetRollRate =
+        -spinOutDir * (3.2 + 2.2 * spinRamp) + Math.sin(spinOutTimer * 18) * 1.4;
+      const spinAlpha = 1 - Math.exp(-5.5 * clampedDt);
+      state.angularVelocity.x = THREE.MathUtils.lerp(
+        state.angularVelocity.x,
+        targetPitchRate,
+        spinAlpha
       );
-      const nextLat = THREE.MathUtils.clamp(
-        currentLat * Math.exp(-2.2 * clampedDt) + state.cyclicRoll * 38 * clampedDt,
-        -38,
-        38
+      state.angularVelocity.y = THREE.MathUtils.lerp(
+        state.angularVelocity.y,
+        targetYawRate,
+        spinAlpha
       );
-      state.velocity.x = forwardVec.x * nextFwd + rightVec.x * nextLat;
-      state.velocity.z = forwardVec.z * nextFwd + rightVec.z * nextLat;
+      state.angularVelocity.z = THREE.MathUtils.lerp(
+        state.angularVelocity.z,
+        targetRollRate,
+        spinAlpha
+      );
+    } else if (onGround) {
+      targetEuler.set(0, state.yaw, 0, 'YXZ');
+      targetQuat.setFromEuler(targetEuler);
+      errQuat.copy(state.orientation).invert().multiply(targetQuat);
+      if (errQuat.w < 0) {
+        errQuat.set(-errQuat.x, -errQuat.y, -errQuat.z, -errQuat.w);
+      }
+      const sinHalf = Math.sqrt(Math.max(0, 1 - errQuat.w * errQuat.w));
+      const errAngle = 2 * Math.acos(THREE.MathUtils.clamp(errQuat.w, -1, 1));
+      let errX = 0;
+      let errZ = 0;
+      if (sinHalf > 1e-4 && errAngle > 1e-4) {
+        errX = (errQuat.x / sinHalf) * errAngle;
+        errZ = (errQuat.z / sinHalf) * errAngle;
+      }
+      const groundLerp = 1 - Math.exp(-10 * clampedDt);
+      state.angularVelocity.x = THREE.MathUtils.lerp(
+        state.angularVelocity.x,
+        THREE.MathUtils.clamp(errX * 6.0, -2.0, 2.0),
+        groundLerp
+      );
+      state.angularVelocity.z = THREE.MathUtils.lerp(
+        state.angularVelocity.z,
+        THREE.MathUtils.clamp(errZ * 6.0, -2.0, 2.0),
+        groundLerp
+      );
+      state.angularVelocity.y = THREE.MathUtils.lerp(
+        state.angularVelocity.y,
+        inYaw * 1.15 * rotorAuthority,
+        groundLerp
+      );
+    } else if (state.acroActive) {
+      // Unlocked 360-degree rate-command cyclic
+      const targetPitchRate = -inThrust * (state.turbo ? 1.88 : 2.18);
+      const targetRollRate = -inStrafe * 3.0;
+      const targetYawRate =
+        inYaw * yawMaxRate * (0.3 + 0.7 * rotorAuthority) + weathercockRate;
+      const pitchAlpha = 1 - Math.exp(-(inThrust !== 0 ? 9.5 : 7.5) * clampedDt);
+      const rollAlpha = 1 - Math.exp(-(inStrafe !== 0 ? 10.5 : 8.5) * clampedDt);
+      const yawAlpha = 1 - Math.exp(-7.0 * clampedDt);
+      state.angularVelocity.x = THREE.MathUtils.lerp(
+        state.angularVelocity.x,
+        targetPitchRate,
+        pitchAlpha
+      );
+      state.angularVelocity.z = THREE.MathUtils.lerp(
+        state.angularVelocity.z,
+        targetRollRate,
+        rollAlpha
+      );
+      state.angularVelocity.y = THREE.MathUtils.lerp(
+        state.angularVelocity.y,
+        targetYawRate,
+        yawAlpha
+      );
     } else {
-      const preHorizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
-      const groundFactor = onGround ? 0.35 : 1.0;
-      const thrustAccel = (state.cyclicPitch >= 0 ? 45 : 30) * rotorAuthority * groundFactor;
-      const strafeAccel = 24 * rotorAuthority * groundFactor;
-      state.velocity.x +=
-        (forwardVec.x * state.cyclicPitch * thrustAccel +
-          rightVec.x * state.cyclicRoll * strafeAccel) *
-        clampedDt;
-      state.velocity.z +=
-        (forwardVec.z * state.cyclicPitch * thrustAccel +
-          rightVec.z * state.cyclicRoll * strafeAccel) *
-        clampedDt;
+      // SAS angle-command & auto-level (smooth ~0.9s recovery from inverted/steep angles)
+      const maxPitch = inLairGuard || state.gearDown ? 0.5236 : 0.7854;
+      const maxRoll = inLairGuard || state.gearDown ? 0.6981 : 1.0123;
+      const targetPitchAngle = -inThrust * maxPitch;
+      const speedRatio = THREE.MathUtils.clamp(preSpeed / 45, 0, 1);
+      const coordBank =
+        !inLairGuard && !state.gearDown ? inYaw * 0.36 * speedRatio : 0;
+      const targetRollAngle = THREE.MathUtils.clamp(
+        -inStrafe * maxRoll + coordBank,
+        -maxRoll,
+        maxRoll
+      );
 
-      // Realistic low aerodynamic drag in flight vs wheel friction on deck
-      const horizDrag = onGround ? 4.8 : 0.50;
-      const horizFactor = Math.exp(-horizDrag * clampedDt);
-      state.velocity.x *= horizFactor;
-      state.velocity.z *= horizFactor;
+      targetEuler.set(targetPitchAngle, state.yaw, targetRollAngle, 'YXZ');
+      targetQuat.setFromEuler(targetEuler);
+      errQuat.copy(state.orientation).invert().multiply(targetQuat);
+      if (errQuat.w < 0) {
+        errQuat.set(-errQuat.x, -errQuat.y, -errQuat.z, -errQuat.w);
+      }
+      const sinHalf = Math.sqrt(Math.max(0, 1 - errQuat.w * errQuat.w));
+      const errAngle = 2 * Math.acos(THREE.MathUtils.clamp(errQuat.w, -1, 1));
+      let errX = 0;
+      let errZ = 0;
+      if (sinHalf > 1e-4 && errAngle > 1e-4) {
+        errX = (errQuat.x / sinHalf) * errAngle;
+        errZ = (errQuat.z / sinHalf) * errAngle;
+      }
 
-      // Clamp normal cruise acceleration without snapping down from a fresh 300 mph coast
-      if (preHorizSpeed <= CRUISE_MAX_SPEED_MPS + 0.5) {
-        const nextHoriz = Math.hypot(state.velocity.x, state.velocity.z);
-        if (nextHoriz > CRUISE_MAX_SPEED_MPS) {
-          const scale = CRUISE_MAX_SPEED_MPS / nextHoriz;
-          state.velocity.x *= scale;
-          state.velocity.z *= scale;
-        }
+      const targetPitchRate = THREE.MathUtils.clamp(errX * 4.6, -3.5, 3.5);
+      const targetRollRate = THREE.MathUtils.clamp(errZ * 4.8, -3.8, 3.8);
+      const targetYawRate =
+        inYaw * yawMaxRate * (0.25 + 0.75 * rotorAuthority) + weathercockRate;
+      const sasAlpha = 1 - Math.exp(-8.5 * clampedDt);
+      state.angularVelocity.x = THREE.MathUtils.lerp(
+        state.angularVelocity.x,
+        targetPitchRate,
+        sasAlpha
+      );
+      state.angularVelocity.z = THREE.MathUtils.lerp(
+        state.angularVelocity.z,
+        targetRollRate,
+        sasAlpha
+      );
+      state.angularVelocity.y = THREE.MathUtils.lerp(
+        state.angularVelocity.y,
+        targetYawRate,
+        1 - Math.exp(-6.5 * clampedDt)
+      );
+    }
+
+    // Integrate body-local angular velocity into world-space orientation quaternion
+    const angSpeed = state.angularVelocity.length();
+    if (angSpeed > 1e-5) {
+      angAxis.copy(state.angularVelocity).divideScalar(angSpeed);
+      angDeltaQuat.setFromAxisAngle(angAxis, angSpeed * clampedDt);
+      state.orientation.multiply(angDeltaQuat).normalize();
+    }
+
+    // Refresh basis vectors after rotation integration
+    syncBasisVectors();
+
+    // Body-axis velocity projections & aerodynamic factors (IGE, ETL, thin-air ceiling)
+    const velFwd = state.velocity.dot(localFwd);
+    const velUp = state.velocity.dot(localUp);
+    const velRight = state.velocity.dot(localRight);
+
+    const agl = Math.max(0, state.position.y - lastGroundY);
+    const igeFactor =
+      !state.landed && agl <= 12.0 ? 1 - THREE.MathUtils.smoothstep(agl, 0, 12.0) : 0;
+    const igeBonus = 0.22 * igeFactor;
+    const etlBonus = 0.14 * THREE.MathUtils.smoothstep(preSpeed, 8, 22);
+    const altAirFactor =
+      1.0 - 0.72 * THREE.MathUtils.smoothstep(state.position.y, 750, 1050);
+
+    // Smooth collective spool
+    const collRate = inVertical !== 0 ? 3.2 : 4.0;
+    state.collective = THREE.MathUtils.lerp(
+      state.collective,
+      inVertical,
+      1 - Math.exp(-collRate * clampedDt)
+    );
+
+    // Main rotor lift along localUp with SAS bank compensation, IGE, ETL & loop unload
+    const sasUpright = state.flightMode === 'sas' && localUp.y > 0.35;
+    let hoverBase = GRAVITY * rotorAuthority * altAirFactor;
+    if (sasUpright) {
+      hoverBase *= THREE.MathUtils.clamp(1 / localUp.y, 1.0, 1.85);
+      // In calm SAS hover, apply IGE cushion when descending or climbing without floating off pad
+      const activeVert = inVertical > 0.05 || state.velocity.y < -0.5;
+      if (activeVert) {
+        hoverBase *= 1 + igeBonus;
+      }
+      hoverBase *= 1 + etlBonus * (Math.abs(inVertical) > 0.05 ? 1.0 : 0.35);
+    } else {
+      hoverBase *= (1 + igeBonus) * (1 + etlBonus);
+    }
+
+    let collAccel =
+      (state.collective >= 0 ? 23.5 : 13.5) *
+      state.collective *
+      rotorAuthority *
+      (1 + igeBonus * 0.5) *
+      (1 + etlBonus * 0.4) *
+      altAirFactor;
+
+    // Over-the-top / inverted loop assist: smoothly unload rotor when vertical/inverted
+    if (localUp.y < 0.25) {
+      const invertUnload = 1 - THREE.MathUtils.smoothstep(localUp.y, -0.2, 0.25);
+      hoverBase *= 1 - invertUnload;
+      if (state.flightMode === 'sas' || inVertical >= 0) {
+        collAccel *= 1 - invertUnload;
+      }
+    }
+    let rotorLiftMag = hoverBase + collAccel;
+    if (state.gearSpinOut) {
+      rotorLiftMag *= Math.max(0.08, 1 - spinOutTimer * 0.95);
+    }
+
+    // Swashplate cyclic disc lead in upright flight for crisp hover & gun-run responsiveness
+    const cyclicAuthority =
+      Math.max(0, localUp.y) * rotorAuthority * (onGround ? 0.35 : 1.0);
+    const discFwdAccel = !state.turbo ? state.cyclicPitch * 6.5 * cyclicAuthority : 0;
+    const discRightAccel = !state.turbo ? state.cyclicRoll * 9.5 * cyclicAuthority : 0;
+
+    // Twin Turbojets strictly along localFwd up to 300 mph in any 3D direction
+    const turboAccel = state.turbo
+      ? THREE.MathUtils.clamp((TURBO_SPEED_MPS - velFwd) * 2.8, 0, 145)
+      : 0;
+
+    // Sponson/wing centripetal lift for crisp ~3.5-4.5G, ~110-145 m loops (engages in acro/high-speed/flare)
+    const wingBlend =
+      state.acroActive || state.turbo
+        ? 1.0
+        : THREE.MathUtils.smoothstep(preSpeed, 64, 90);
+    const wingAccel =
+      wingBlend *
+      Math.max(0, velFwd) *
+      (-velUp * 0.0068 + state.angularVelocity.x * 0.072);
+
+    // Anisotropic drag (low forward drag for ~95 m/s free dives, crisp lateral & flare drag)
+    const normalDragBlend = THREE.MathUtils.smoothstep(preSpeed, 15, 45);
+    const upLinDrag = THREE.MathUtils.lerp(1.15, 2.2, normalDragBlend);
+    const upQuadDrag = 0.02 * normalDragBlend;
+    const levelCruiseMask = !state.turbo
+      ? 1 - THREE.MathUtils.smoothstep(-state.velocity.y, 6, 18)
+      : 0;
+    const rotorHForceDrag =
+      levelCruiseMask * Math.max(0, preSpeed - 44) * 1.25;
+    const fwdDrag = -(0.042 * velFwd + 0.0011 * velFwd * Math.abs(velFwd));
+    const latDrag = -(1.65 * velRight + 0.025 * velRight * Math.abs(velRight));
+    let upDrag;
+    if (velUp < 0) {
+      upDrag = -(upLinDrag * velUp + upQuadDrag * velUp * Math.abs(velUp));
+    } else if (state.acroActive || !sasUpright) {
+      upDrag = -(0.85 * velUp + 0.01 * velUp * Math.abs(velUp));
+    } else {
+      upDrag = 0;
+    }
+
+    const accelFwd = turboAccel + discFwdAccel + fwdDrag;
+    const accelRight = discRightAccel + latDrag;
+    const accelUp = rotorLiftMag + wingAccel + upDrag;
+
+    // Apply gravity + body-axis aerodynamic/propulsive accelerations
+    state.velocity.y -= GRAVITY * clampedDt;
+    state.velocity.addScaledVector(localFwd, accelFwd * clampedDt);
+    state.velocity.addScaledVector(localRight, accelRight * clampedDt);
+    state.velocity.addScaledVector(localUp, accelUp * clampedDt);
+
+    if (rotorHForceDrag > 0 && preSpeed > 1e-3) {
+      const hSpeed = Math.hypot(state.velocity.x, state.velocity.z);
+      if (hSpeed > 1e-3) {
+        const hDrop = Math.min(hSpeed, rotorHForceDrag * clampedDt);
+        const hScale = (hSpeed - hDrop) / hSpeed;
+        state.velocity.x *= hScale;
+        state.velocity.z *= hScale;
       }
     }
 
+    // SAS Vertical Assist & light ACRO vertical damping (disabled during spin-out)
+    if (!state.gearSpinOut) {
+      if (sasUpright && !state.acroActive) {
+        const sasVertDamp = Math.abs(inVertical) < 0.05 ? 2.8 : 1.35;
+        state.velocity.y *= Math.exp(-sasVertDamp * clampedDt);
+      } else if (state.flightMode === 'acro' && !state.acroActive) {
+        const lairVertDamp = Math.abs(inVertical) < 0.05 ? 2.6 : 1.35;
+        state.velocity.y *= Math.exp(-lairVertDamp * clampedDt);
+      } else if (state.flightMode === 'acro') {
+        state.velocity.y *= Math.exp(-0.04 * clampedDt);
+      }
+    }
+
+    if (onGround && !state.gearSpinOut) {
+      const groundDrag = Math.exp(-4.8 * clampedDt);
+      state.velocity.x *= groundDrag;
+      state.velocity.z *= groundDrag;
+    }
+
+    // Felt G-load along rotor/vertical axis (1.0 in level hover, clamped [-2.5, +6.0])
+    const feltUpAccel = rotorLiftMag + wingAccel;
+    const rawG = onGround ? 1.0 : feltUpAccel / GRAVITY;
+    state.gLoad = THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(state.gLoad, rawG, 1 - Math.exp(-14 * clampedDt)),
+      -2.5,
+      6.0
+    );
+
     // Integrate position (infinite world — no horizontal bounds)
     state.position.addScaledVector(state.velocity, clampedDt);
+
+    if (state.gearSpinOut) {
+      spinOutSmokeTimer -= clampedDt;
+      if (spinOutSmokeTimer <= 0 && state.smokeBurstPositions.length < smokePosPool.length) {
+        spinOutSmokeTimer = 0.08;
+        const idx = state.smokeBurstPositions.length;
+        smokePosPool[idx].copy(state.position);
+        state.smokeBurstPositions.push(smokePosPool[idx]);
+      }
+      if (Math.sin(spinOutTimer * 26) > 0.35) {
+        state.scrapeIntensity = Math.max(state.scrapeIntensity, 0.45);
+        state.scrapePoint.copy(state.position);
+      }
+      stepDetachedParts(clampedDt, getGroundHeight, lair);
+    }
 
     // Lair volcanic chimney wall collision & exterior cliff impact checks
     if (lair) {
@@ -1239,7 +1916,7 @@ export function createWindFox() {
             state.position.x = nx * maxR;
             state.position.z = nz * maxR;
             const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
-            if (outwardVel >= 10.0) {
+            if (outwardVel >= 10.0 || state.gearSpinOut) {
               triggerCrash('CAVERN ROCK IMPACT', -nx, 0.15, -nz, outwardVel);
             } else if (outwardVel > 0) {
               state.velocity.x -= 1.35 * outwardVel * nx;
@@ -1256,7 +1933,7 @@ export function createWindFox() {
           state.position.x = nx * lair.outerRadius;
           state.position.z = nz * lair.outerRadius;
           const inwardSpeed = -(state.velocity.x * nx + state.velocity.z * nz);
-          if (inwardSpeed >= 10.5) {
+          if (inwardSpeed >= 10.5 || state.gearSpinOut) {
             triggerCrash('MESA CLIFF IMPACT', nx, 0.15, nz, inwardSpeed);
           } else if (inwardSpeed > 0) {
             state.velocity.x += 1.35 * inwardSpeed * nx;
@@ -1271,24 +1948,21 @@ export function createWindFox() {
         if (state.inLair) {
           state.hasExitedLair = true;
         }
-        state.inLair = radialDist < 16;
+        state.inLair = state.position.y < lair.rimY + 6.0 && radialDist < 16;
       }
     }
 
-    // Rotor-tip rock strike check against steep exterior cliffs / mesa walls (zero allocation)
+    // 3D Rotor-tip rock strike check transformed around mast (0, 2.24, 0) by orientation
     if (!state.crashed && !state.inLair && state.hasExitedLair) {
-      const rotorY = state.position.y + 1.85;
       const probeR = 4.6;
-      const sx = state.position.x;
-      const sz = state.position.z;
-      const fx = forwardVec.x * probeR;
-      const fz = forwardVec.z * probeR;
-      const rx = rightVec.x * probeR;
-      const rz = rightVec.z * probeR;
-      if (!checkRotorProbe(sx + fx, sz + fz, rotorY, getGroundHeight)) {
-        if (!checkRotorProbe(sx - fx, sz - fz, rotorY, getGroundHeight)) {
-          if (!checkRotorProbe(sx + rx, sz + rz, rotorY, getGroundHeight)) {
-            checkRotorProbe(sx - rx, sz - rz, rotorY, getGroundHeight);
+      tmpProbe.set(0, 2.24, -probeR).applyQuaternion(state.orientation).add(state.position);
+      if (!checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight)) {
+        tmpProbe.set(0, 2.24, probeR).applyQuaternion(state.orientation).add(state.position);
+        if (!checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight)) {
+          tmpProbe.set(probeR, 2.24, 0).applyQuaternion(state.orientation).add(state.position);
+          if (!checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight)) {
+            tmpProbe.set(-probeR, 2.24, 0).applyQuaternion(state.orientation).add(state.position);
+            checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight);
           }
         }
       }
@@ -1306,7 +1980,20 @@ export function createWindFox() {
       const gearReady = state.gearDown && state.gearProgress > 0.75;
       const steepSlope = impactNormal.y < 0.86;
 
-      if (steepSlope && (normalImpact >= 9.0 || impactHorizSpeed >= 18.0)) {
+      if (state.gearSpinOut) {
+        if (spinOutTimer >= 0.35) {
+          triggerCrash(
+            'GEAR-DOWN TURBO SPIN-OUT',
+            impactNormal.x,
+            impactNormal.y,
+            impactNormal.z,
+            Math.max(38, normalImpact, downSpeed, impactHorizSpeed)
+          );
+        } else {
+          state.position.y = floorHeight;
+          state.velocity.y = Math.max(state.velocity.y, 4.0);
+        }
+      } else if (steepSlope && (normalImpact >= 9.0 || impactHorizSpeed >= 18.0)) {
         triggerCrash(
           'TERRAIN / CLIFF IMPACT',
           impactNormal.x,
@@ -1326,11 +2013,10 @@ export function createWindFox() {
         downSpeed >= 12.0 ||
         normalImpact >= 13.0 ||
         impactHorizSpeed >= 24.0 ||
-        Math.abs(state.roll) > 0.65 ||
-        Math.abs(state.pitch) > 0.65
+        localUp.y < 0.74
       ) {
         triggerCrash(
-          'HARD GROUND IMPACT',
+          localUp.y < -0.15 ? 'INVERTED GROUND IMPACT' : 'HARD GROUND IMPACT',
           impactNormal.x,
           impactNormal.y,
           impactNormal.z,
@@ -1348,12 +2034,22 @@ export function createWindFox() {
       }
     }
 
+    if (state.gearSpinOut && !state.crashed && spinOutTimer >= 2.5) {
+      triggerCrash(
+        'GEAR-DOWN TURBO SPIN-OUT',
+        0,
+        1,
+        0,
+        Math.max(46, state.velocity.length())
+      );
+    }
+
     if (state.crashed) {
       return;
     }
 
-    // Ceiling limit
-    const maxAltitude = 320;
+    // Hard altitude ceiling (soft thin-air lift taper is 750-1050 m)
+    const maxAltitude = 1200;
     if (state.position.y > maxAltitude) {
       state.position.y = maxAltitude;
       if (state.velocity.y > 0) {
@@ -1367,7 +2063,7 @@ export function createWindFox() {
       state.position.y <= floorHeight + 0.15 &&
       state.gearDown &&
       state.gearProgress > 0.8 &&
-      input.vertical <= 0 &&
+      inVertical <= 0 &&
       !state.turbo &&
       horizSpeed < 14;
 
@@ -1378,32 +2074,18 @@ export function createWindFox() {
       state.refueling = false;
     }
 
-    // Attitude tilt coupled to cyclic deflection, yaw bank & velocity
-    const forwardSpeed = state.velocity.dot(forwardVec);
-    const rightSpeed = state.velocity.dot(rightVec);
-
-    const speedPitch = THREE.MathUtils.clamp(
-      forwardSpeed / (state.turbo ? TURBO_SPEED_MPS : CRUISE_MAX_SPEED_MPS),
-      -1,
-      1
-    );
-    const targetPitch = onGround
-      ? 0
-      : -(state.cyclicPitch * 0.22 + speedPitch * (state.turbo ? 0.24 : 0.1));
-    const latRoll = THREE.MathUtils.clamp(rightSpeed / 40, -1, 1);
-    const targetRoll = onGround
-      ? 0
-      : -(state.cyclicRoll * 0.26 + state.yawVelocity * 0.28 + latRoll * 0.14);
-
-    const tiltLerp = 1 - Math.exp(-4.2 * clampedDt);
-    state.pitch = THREE.MathUtils.lerp(state.pitch, targetPitch, tiltLerp);
-    state.roll = THREE.MathUtils.lerp(state.roll, targetRoll, tiltLerp);
+    // Sync backwards-compatible telemetry fields & 6-DOF hull transform
+    syncEulerTelemetry();
+    state.speed = state.velocity.length();
+    state.vsiMps = state.velocity.y;
+    state.inGroundEffect = !state.landed && Math.max(0, state.position.y - groundAtPos) <= 12.0;
 
     group.position.copy(state.position);
-    group.rotation.set(0, state.yaw, 0);
-    hullPivot.rotation.set(state.pitch, 0, state.roll);
+    group.rotation.set(0, 0, 0);
+    hullPivot.quaternion.copy(state.orientation);
 
     // Cyclic rotor mast tilt (relative to modelContainer rotated 180 deg)
+    const tiltLerp = 1 - Math.exp(-8.0 * clampedDt);
     rotorMastPivot.rotation.x = THREE.MathUtils.lerp(
       rotorMastPivot.rotation.x,
       (state.turbo ? 1 : state.cyclicPitch) * 0.055,
@@ -1417,8 +2099,8 @@ export function createWindFox() {
 
     // Update 35mm main rotor strobe & tail rotor
     rotorStrobe.update(clampedDt, state.rotorRpm);
-    if (tailRotor) {
-      tailRotor.rotation.x += 34 * (state.rotorRpm / 348) * clampedDt;
+    if (!tailRotorDetached) {
+      tailRotorStrobe.update(clampedDt, state.rotorRpm);
     }
 
     // Animate rear turbojet afterburner cones (skip when hidden in cockpit view)
@@ -1431,15 +2113,34 @@ export function createWindFox() {
           flame.material.color.setHex(0xff9b3d);
           flame.material.opacity = 0.9;
         } else {
-          const idleScale = 0.32 + Math.max(0, input.thrust) * 0.35;
+          const idleScale = 0.32 + Math.max(0, inThrust) * 0.35;
           flame.scale.set(0.6, 0.6, idleScale * pulse);
           flame.material.color.setHex(0x3fe0ff);
-          flame.material.opacity = 0.15 + Math.max(0, input.thrust) * 0.15;
+          flame.material.opacity = 0.15 + Math.max(0, inThrust) * 0.15;
         }
       }
     }
 
-    state.speed = horizSpeed;
+    // Subtle cockpit G-force head lag/offset
+    const targetHeadY = THREE.MathUtils.clamp(-(state.gLoad - 1.0) * 0.022, -0.075, 0.055);
+    const targetHeadZ = state.turbo ? 0.032 : THREE.MathUtils.clamp(-accelFwd * 0.0005, -0.02, 0.02);
+    const headLerp = 1 - Math.exp(-10 * clampedDt);
+    gHeadOffsetY = THREE.MathUtils.lerp(gHeadOffsetY, targetHeadY, headLerp);
+    gHeadOffsetZ = THREE.MathUtils.lerp(gHeadOffsetZ, targetHeadZ, headLerp);
+
+    // High-G / high-speed sponson condensation streak ribbons
+    updateWingTrails(clampedDt, !state.landed);
+
+    // Live 20 Hz cockpit glare-shield Artificial Horizon CRT update
+    if (viewMode === 'cockpit' && podCtx && podTex) {
+      podCrtTimer += clampedDt;
+      if (podCrtTimer >= 0.05) {
+        podCrtTimer %= 0.05;
+        drawPodCrt(podCtx, 512, 128);
+        podTex.needsUpdate = true;
+      }
+    }
+
     if (state.landed && state.hull < state.maxHull) {
       state.hull = Math.min(state.maxHull, state.hull + 18 * clampedDt);
     }
@@ -1451,6 +2152,7 @@ export function createWindFox() {
     debrisGroup,
     state,
     rotorStrobe,
+    tailRotorStrobe,
     setViewMode,
     getCockpitCameraTransform,
     getWeaponMuzzles,
