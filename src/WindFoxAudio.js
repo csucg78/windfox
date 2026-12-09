@@ -44,11 +44,17 @@ export class WindFoxAudio {
     this._afterburnerBufferPromise = null;
     this._afterburnerAudioBuffer = null;
     this._activeAfterburner = null;
+    this._extBufferPromise = null;
+    this._extSource = null;
+    this._extLoaded = false;
+    this._lastExtGain = -1;
+    this._lastExtRate = -1;
     this._paramAccum = 0;
     this._forceParamSync = true;
     this._prefetchCockpitSample();
     this._prefetchLairAmbience();
     this._prefetchAfterburnerSample();
+    this._prefetchExternalHover();
   }
 
   _fetchAudioBytes(url) {
@@ -79,6 +85,13 @@ export class WindFoxAudio {
     return this._afterburnerBufferPromise;
   }
 
+  _prefetchExternalHover() {
+    if (!this._extBufferPromise) {
+      this._extBufferPromise = this._fetchAudioBytes('/audio/external_hover_loop.wav');
+    }
+    return this._extBufferPromise;
+  }
+
   _computeLairTargetGain(state) {
     if (this.muted || !state || !state.inLair) return 0;
     const y = state.position ? state.position.y : 0;
@@ -96,7 +109,12 @@ export class WindFoxAudio {
     if (this.muted && this._nodes.lairAmbienceGain) {
       this._nodes.lairAmbienceGain.gain.setTargetAtTime(0, now, 0.06);
     }
+    if ((this.muted || this.interiorActive) && this._nodes.externalHoverGain) {
+      this._nodes.externalHoverGain.gain.setTargetAtTime(0, now, 0.07);
+    }
     this._lastLairGain = -1;
+    this._lastExtGain = -1;
+    this._lastExtRate = -1;
   }
 
   /**
@@ -157,10 +175,7 @@ export class WindFoxAudio {
     if (!this.ctx || !this.ready || this.ctx.state !== 'running') {
       return 'STANDBY';
     }
-    if (this.muted) {
-      return 'MUTE';
-    }
-    return this.interiorActive ? 'ON' : 'EXT OFF';
+    return this.muted ? 'MUTE' : 'ON';
   }
 
   _createNoiseBuffers(ctx) {
@@ -281,6 +296,11 @@ export class WindFoxAudio {
     const lairAmbienceGain = ctx.createGain();
     lairAmbienceGain.gain.setValueAtTime(0, now);
     lairAmbienceGain.connect(compressor);
+
+    // External Bell 222A rotor/turbine hover loop (plays in External view)
+    const externalHoverGain = ctx.createGain();
+    externalHoverGain.gain.setValueAtTime(0, now);
+    externalHoverGain.connect(compressor);
 
     cabinSum.connect(cabinLowShelf);
     cabinLowShelf.connect(cabinAirLPF);
@@ -507,6 +527,7 @@ export class WindFoxAudio {
       synthCabinBedGain,
       cockpitSampleGain,
       lairAmbienceGain,
+      externalHoverGain,
       sfxBus,
       sfxGain,
       brownBuffer,
@@ -546,6 +567,7 @@ export class WindFoxAudio {
     this.ready = true;
     this._attachCockpitSample();
     this._attachLairAmbience();
+    this._attachExternalHover();
     this._decodeAfterburnerSample();
   }
 
@@ -663,6 +685,20 @@ export class WindFoxAudio {
         this._lairSource = src;
         this._lairLoaded = true;
         this._lastLairGain = -1;
+      }
+    );
+  }
+
+  _attachExternalHover() {
+    if (this._extSource || !this._nodes) return;
+    return this._attachLoopingSample(
+      this._prefetchExternalHover(),
+      this._nodes.externalHoverGain,
+      (src) => {
+        this._extSource = src;
+        this._extLoaded = true;
+        this._lastExtGain = -1;
+        this._lastExtRate = -1;
       }
     );
   }
@@ -1201,6 +1237,42 @@ export class WindFoxAudio {
       }
     }
 
+    // External view Bell 222A rotor/turbine hover loop (fades cleanly across Tab views & pad idle)
+    if (this._extLoaded && this._extSource && this._nodes.externalHoverGain) {
+      if (this.muted || this.interiorActive) {
+        if (this._lastExtGain !== 0) {
+          this._lastExtGain = 0;
+          this._nodes.externalHoverGain.gain.setTargetAtTime(0, now, 0.07);
+        }
+      } else {
+        const rpmRatio = clamp(rpm / NOMINAL_ROTOR_RPM, 0, 1.15);
+        const rpmEnvelope = clamp(rpm / 180, 0, 1);
+        const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
+        const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
+        const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
+        const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
+
+        const targetExtRate = clamp(0.42 + 0.58 * rpmRatio + collectiveLoad * 0.04, 0.35, 1.15);
+        const targetExtGain =
+          state.inLair && state.landed
+            ? 0.3 * rpmEnvelope
+            : clamp(
+                (0.68 + collectiveLoad * 0.12 + speedRatio * 0.05) * (state.turbo ? 0.8 : 1.0),
+                0,
+                0.85
+              ) * rpmEnvelope;
+
+        if (Math.abs(targetExtGain - this._lastExtGain) > 0.005) {
+          this._lastExtGain = targetExtGain;
+          this._nodes.externalHoverGain.gain.setTargetAtTime(targetExtGain, now, 0.09);
+        }
+        if (Math.abs(targetExtRate - this._lastExtRate) > 0.004) {
+          this._lastExtRate = targetExtRate;
+          this._extSource.playbackRate.setTargetAtTime(targetExtRate, now, 0.06);
+        }
+      }
+    }
+
     // Skip silent continuous audio param scheduling when in External view or muted
     if (this.interiorActive && !this.muted) {
       this._paramAccum += clampedDt;
@@ -1350,6 +1422,10 @@ export class WindFoxAudio {
     this._lairSource = null;
     this._lairLoaded = false;
     this._lastLairGain = -1;
+    this._extSource = null;
+    this._extLoaded = false;
+    this._lastExtGain = -1;
+    this._lastExtRate = -1;
     this.ready = false;
 
     if (this.ctx) {
