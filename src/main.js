@@ -6,6 +6,7 @@ import { WindFoxAudio } from './WindFoxAudio.js';
 import { createLevel1Mission } from './mission.js';
 import { TacticalRadar } from './TacticalRadar.js';
 import { MenuGrid } from './MenuGrid.js';
+import { MenuMusic } from './MenuMusic.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
@@ -62,6 +63,11 @@ const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
 });
 menuGrid.playIntro();
 const cockpitAudio = new WindFoxAudio();
+const menuMusic = new MenuMusic({
+  src: '/audio/airwolf_theme.m4a',
+  volume: 0.52,
+  onStateChange: () => syncOptionButtons(),
+});
 const tacticalRadar = new TacticalRadar(
   document.getElementById('hud-compass-canvas'),
   document.getElementById('hud-radar-canvas')
@@ -378,7 +384,13 @@ function syncOptionButtons() {
       preferredStartView === 'cockpit' ? 'START VIEW: COCKPIT' : 'START VIEW: EXTERNAL';
   }
   if (optAudioBtnEl) {
-    optAudioBtnEl.textContent = cockpitAudio.muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
+    if (cockpitAudio.muted) {
+      optAudioBtnEl.textContent = 'AUDIO: MUTED';
+    } else if (!levelStarted && menuMusic.awaitingGesture) {
+      optAudioBtnEl.textContent = 'AUDIO: CLICK TO PLAY';
+    } else {
+      optAudioBtnEl.textContent = 'AUDIO: ON';
+    }
   }
 }
 
@@ -468,6 +480,8 @@ function openMissionMenu() {
   menuGrid.resize(viewportWidth, viewportHeight);
   menuGrid.skipIntro();
   selectMission(selectedMissionIdx);
+  menuMusic.setMuted(cockpitAudio.muted);
+  menuMusic.start({ reset: true });
   syncOptionButtons();
   if (levelScreenEl) {
     levelScreenEl.classList.remove('is-hidden');
@@ -494,6 +508,7 @@ function launchSelectedMission() {
   if (levelScreenEl) {
     levelScreenEl.classList.add('is-hidden');
   }
+  menuMusic.stop(320);
   cockpitAudio.unlock();
   updateHUD();
 }
@@ -501,6 +516,7 @@ function launchSelectedMission() {
 renderMissionList();
 selectMission(0);
 syncOptionButtons();
+menuMusic.start();
 
 if (optViewBtnEl) {
   optViewBtnEl.addEventListener('click', () => {
@@ -512,7 +528,12 @@ if (optViewBtnEl) {
 if (optAudioBtnEl) {
   optAudioBtnEl.addEventListener('click', () => {
     cockpitAudio.unlock();
-    cockpitAudio.toggleMute();
+    if (!cockpitAudio.muted && menuMusic.awaitingGesture) {
+      menuMusic.start();
+    } else {
+      cockpitAudio.toggleMute();
+      menuMusic.setMuted(cockpitAudio.muted);
+    }
     syncOptionButtons();
   });
 }
@@ -587,6 +608,16 @@ window.addEventListener('keydown', (event) => {
       }
       return;
     }
+    if (event.code === 'KeyM') {
+      event.preventDefault();
+      if (!event.repeat) {
+        cockpitAudio.unlock();
+        cockpitAudio.toggleMute();
+        menuMusic.setMuted(cockpitAudio.muted);
+        syncOptionButtons();
+      }
+      return;
+    }
     if (event.code === 'ArrowUp' || event.code === 'KeyW') {
       event.preventDefault();
       if (!event.repeat) {
@@ -637,6 +668,7 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyV') resetOrbitCamera();
     if (event.code === 'KeyM') {
       cockpitAudio.toggleMute();
+      menuMusic.setMuted(cockpitAudio.muted);
       syncOptionButtons();
     }
     if (event.code === 'Tab') toggleViewMode();
