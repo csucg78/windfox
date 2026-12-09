@@ -34,8 +34,21 @@ export class WindFoxAudio {
 
     this._nodes = null;
     this._sources = [];
+    this._sampleBufferPromise = null;
+    this._sampleSource = null;
+    this._sampleLoaded = false;
     this._paramAccum = 0;
     this._forceParamSync = true;
+    this._prefetchCockpitSample();
+  }
+
+  _prefetchCockpitSample() {
+    if (!this._sampleBufferPromise && typeof fetch === 'function') {
+      this._sampleBufferPromise = fetch('/audio/cockpit_interior_loop.wav')
+        .then((res) => (res.ok ? res.arrayBuffer() : null))
+        .catch(() => null);
+    }
+    return this._sampleBufferPromise;
   }
 
   _applyMasterGain() {
@@ -213,6 +226,16 @@ export class WindFoxAudio {
     const avionicsBus = ctx.createGain();
     avionicsBus.gain.value = 1.0;
 
+    // Synth cabin bed submix (fades cleanly to 0 once authentic cockpit WAV loop is decoded)
+    const synthCabinBedGain = ctx.createGain();
+    synthCabinBedGain.gain.setValueAtTime(1.0, now);
+    synthCabinBedGain.connect(cabinSum);
+
+    // Authentic clean Airwolf cockpit interior loop (bypasses LPF; gated strictly by masterGain)
+    const cockpitSampleGain = ctx.createGain();
+    cockpitSampleGain.gain.setValueAtTime(0, now);
+    cockpitSampleGain.connect(masterGain);
+
     cabinSum.connect(cabinLowShelf);
     cabinLowShelf.connect(cabinAirLPF);
     avionicsBus.connect(cabinAirLPF);
@@ -266,7 +289,7 @@ export class WindFoxAudio {
 
     brownSrcRotor.connect(rotorLPF);
     rotorLPF.connect(rotorThumpVca);
-    rotorThumpVca.connect(cabinSum);
+    rotorThumpVca.connect(synthCabinBedGain);
 
     bladeLfo1.connect(bladeModGain1);
     bladeLfo2.connect(bladeModGain2);
@@ -285,7 +308,7 @@ export class WindFoxAudio {
     drumModGain.gain.setValueAtTime(0.05, now);
 
     drumOsc.connect(drumVca);
-    drumVca.connect(cabinSum);
+    drumVca.connect(synthCabinBedGain);
     bladeLfo1.connect(drumModGain);
     drumModGain.connect(drumVca.gain);
 
@@ -313,7 +336,7 @@ export class WindFoxAudio {
     mode179Osc.connect(modesLPF);
     mode249Osc.connect(modesLPF);
     modesLPF.connect(modesGain);
-    modesGain.connect(cabinSum);
+    modesGain.connect(synthCabinBedGain);
 
     // Layer 2: Twin Turboshaft 520 Hz Gearbox Hum & 2780 Hz Inverter Shimmer + Cabin Airflow
     const gearboxOscA = ctx.createOscillator();
@@ -335,7 +358,7 @@ export class WindFoxAudio {
     gearboxOscA.connect(gearboxBPF);
     gearboxOscB.connect(gearboxBPF);
     gearboxBPF.connect(gearboxGain);
-    gearboxGain.connect(cabinSum);
+    gearboxGain.connect(synthCabinBedGain);
 
     const invOscA = ctx.createOscillator();
     invOscA.type = 'sine';
@@ -350,7 +373,7 @@ export class WindFoxAudio {
 
     invOscA.connect(invGain);
     invOscB.connect(invGain);
-    invGain.connect(cabinSum);
+    invGain.connect(synthCabinBedGain);
 
     const airflowBPF = ctx.createBiquadFilter();
     airflowBPF.type = 'bandpass';
@@ -362,7 +385,7 @@ export class WindFoxAudio {
 
     pinkSrcAirflow.connect(airflowBPF);
     airflowBPF.connect(airflowGain);
-    airflowGain.connect(cabinSum);
+    airflowGain.connect(synthCabinBedGain);
 
     // Layer 3: 300 MPH Supersonic Turbojet Afterburner & Spool-Up/Down
     const jetOscA = ctx.createOscillator();
@@ -435,6 +458,8 @@ export class WindFoxAudio {
     this._sources = allSources;
     this._nodes = {
       masterGain,
+      synthCabinBedGain,
+      cockpitSampleGain,
       sfxBus,
       sfxGain,
       brownBuffer,
@@ -472,6 +497,37 @@ export class WindFoxAudio {
     };
 
     this.ready = true;
+    this._attachCockpitSample();
+  }
+
+  async _attachCockpitSample() {
+    const ctx = this.ctx;
+    const nodes = this._nodes;
+    if (!ctx || !nodes || this._sampleSource) return;
+
+    try {
+      const arrayBuf = await this._prefetchCockpitSample();
+      if (!arrayBuf || !this.ctx || this.ctx !== ctx || !this._nodes) return;
+
+      const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+      if (!this.ctx || this.ctx !== ctx || !this._nodes || this._sampleSource) return;
+
+      const src = ctx.createBufferSource();
+      src.buffer = audioBuf;
+      src.loop = true;
+      src.connect(nodes.cockpitSampleGain);
+      src.start(ctx.currentTime);
+      this._sources.push(src);
+      this._sampleSource = src;
+      this._sampleLoaded = true;
+      this._forceParamSync = true;
+
+      const now = ctx.currentTime;
+      nodes.synthCabinBedGain.gain.setTargetAtTime(0, now, 0.08);
+      nodes.cockpitSampleGain.gain.setTargetAtTime(0.92, now, 0.08);
+    } catch {
+      // Keep procedural cabin synthesis active if sample fetch/decode fails
+    }
   }
 
   _playTone(freq, startTime, duration, gainPeak, type = 'sine', endFreq = null) {
@@ -1004,48 +1060,61 @@ export class WindFoxAudio {
         const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
         const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
 
-        // Layer 1 updates
-        nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
-        nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
+        if (this._sampleLoaded && this._sampleSource) {
+          this._sampleSource.playbackRate.setTargetAtTime(
+            clamp(0.45 + 0.55 * rpmRatio, 0.35, 1.12),
+            now,
+            tau
+          );
+          nodes.cockpitSampleGain.gain.setTargetAtTime(
+            (0.92 + collectiveLoad * 0.1 + speedRatio * 0.06) * rpmEnvelope,
+            now,
+            tau
+          );
+        } else {
+          // Layer 1 updates
+          nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
+          nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
 
-        nodes.rotorLPF.frequency.setTargetAtTime(
-          85 + rpmRatio * 125 + collectiveLoad * 35,
-          now,
-          tau
-        );
-        const thumpBase = (0.24 + collectiveLoad * 0.05) * rpmEnvelope;
-        const thumpMod1 = (0.17 + collectiveLoad * 0.06) * rpmEnvelope;
-        nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
-        nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
-        nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
+          nodes.rotorLPF.frequency.setTargetAtTime(
+            85 + rpmRatio * 125 + collectiveLoad * 35,
+            now,
+            tau
+          );
+          const thumpBase = (0.24 + collectiveLoad * 0.05) * rpmEnvelope;
+          const thumpMod1 = (0.17 + collectiveLoad * 0.06) * rpmEnvelope;
+          nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
+          nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
+          nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
 
-        nodes.drumOsc.frequency.setTargetAtTime(Math.max(12, 58.6 * rpmRatio), now, tau);
-        nodes.drumVca.gain.setTargetAtTime(0.2 * rpmEnvelope, now, tau);
-        nodes.drumModGain.gain.setTargetAtTime(0.05 * rpmEnvelope, now, tau);
+          nodes.drumOsc.frequency.setTargetAtTime(Math.max(12, 58.6 * rpmRatio), now, tau);
+          nodes.drumVca.gain.setTargetAtTime(0.2 * rpmEnvelope, now, tau);
+          nodes.drumModGain.gain.setTargetAtTime(0.05 * rpmEnvelope, now, tau);
 
-        nodes.mode145Osc.frequency.setTargetAtTime(Math.max(20, 145 * rpmRatio), now, tau);
-        nodes.mode179Osc.frequency.setTargetAtTime(Math.max(24, 179 * rpmRatio), now, tau);
-        nodes.mode249Osc.frequency.setTargetAtTime(Math.max(30, 249 * rpmRatio), now, tau);
-        nodes.modesGain.gain.setTargetAtTime(0.085 * rpmEnvelope, now, tau);
+          nodes.mode145Osc.frequency.setTargetAtTime(Math.max(20, 145 * rpmRatio), now, tau);
+          nodes.mode179Osc.frequency.setTargetAtTime(Math.max(24, 179 * rpmRatio), now, tau);
+          nodes.mode249Osc.frequency.setTargetAtTime(Math.max(30, 249 * rpmRatio), now, tau);
+          nodes.modesGain.gain.setTargetAtTime(0.085 * rpmEnvelope, now, tau);
 
-        // Layer 2 updates
-        const turbineScale = 0.45 + 0.55 * rpmRatio;
-        nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
-        nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
-        nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
-        nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
+          // Layer 2 updates
+          const turbineScale = 0.45 + 0.55 * rpmRatio;
+          nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
+          nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
+          nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
+          nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
 
-        const invScale = 0.52 + 0.48 * rpmRatio;
-        nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
-        nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
-        nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
+          const invScale = 0.52 + 0.48 * rpmRatio;
+          nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
+          nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
+          nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
 
-        nodes.airflowBPF.frequency.setTargetAtTime(260 + speedRatio * 240, now, tau);
-        nodes.airflowGain.gain.setTargetAtTime(
-          (0.03 + speedRatio * 0.06) * (0.25 + 0.75 * rpmEnvelope),
-          now,
-          tau
-        );
+          nodes.airflowBPF.frequency.setTargetAtTime(260 + speedRatio * 240, now, tau);
+          nodes.airflowGain.gain.setTargetAtTime(
+            (0.03 + speedRatio * 0.06) * (0.25 + 0.75 * rpmEnvelope),
+            now,
+            tau
+          );
+        }
 
         // Layer 3 updates (300 mph supersonic turbojet)
         const jl = this.jetLevel;
@@ -1109,6 +1178,8 @@ export class WindFoxAudio {
     }
     this._sources = [];
     this._nodes = null;
+    this._sampleSource = null;
+    this._sampleLoaded = false;
     this.ready = false;
 
     if (this.ctx) {
