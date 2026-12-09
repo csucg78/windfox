@@ -27,7 +27,7 @@ export class MenuMusic {
     if (typeof Audio !== 'undefined') {
       this.audio = new Audio(this.src);
       this.audio.loop = true;
-      this.audio.preload = 'auto';
+      this.audio.preload = 'none';
       this.audio.volume = 0;
     } else {
       this.audio = null;
@@ -154,6 +154,7 @@ export class MenuMusic {
 
     const token = ++this._playToken;
     this._cancelFade();
+    this.audio.preload = 'auto';
     this.audio.volume = 0;
 
     let playResult;

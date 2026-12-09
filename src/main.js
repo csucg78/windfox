@@ -47,6 +47,31 @@ const optAudioBtnEl = document.getElementById('opt-audio-btn');
 const menuLogoBtnEl = document.getElementById('menu-logo-btn');
 const menuLogoImgEl = document.getElementById('menu-airwolf-logo');
 const menuReplayIntroBtnEl = document.getElementById('menu-replay-intro-btn');
+const authGateEl = document.getElementById('auth-gate');
+const authFormEl = document.getElementById('auth-form');
+const authInputEl = document.getElementById('auth-input');
+const authErrorEl = document.getElementById('auth-error');
+
+const ACCESS_COOKIE_NAME = 'airwolf_access';
+
+function hasAccessCookie() {
+  return document.cookie.split(';').some((c) => c.trim() === `${ACCESS_COOKIE_NAME}=1`);
+}
+
+function setAccessCookie() {
+  document.cookie = `${ACCESS_COOKIE_NAME}=1; max-age=31536000; path=/; SameSite=Lax`;
+}
+
+function clearAccessCookie() {
+  document.cookie = `${ACCESS_COOKIE_NAME}=; max-age=0; path=/; SameSite=Lax`;
+}
+
+if (new URLSearchParams(window.location.search).has('lock')) {
+  clearAccessCookie();
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.hash}`);
+}
+
+let isAuthenticated = hasAccessCookie();
 
 function applyMenuIntroPhase(phase) {
   if (!levelScreenEl) return;
@@ -60,7 +85,6 @@ const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
   dockTargetEl: menuLogoImgEl,
   onPhaseChange: applyMenuIntroPhase,
 });
-menuGrid.playIntro();
 const cockpitAudio = new WindFoxAudio();
 const menuMusic = new MenuMusic({
   src: '/audio/airwolf_theme.m4a',
@@ -487,7 +511,7 @@ function openMissionMenu() {
 }
 
 function launchSelectedMission() {
-  if (levelStarted) return;
+  if (!isAuthenticated || levelStarted) return;
   const selected = MISSIONS[selectedMissionIdx];
   if (!selected || !selected.playable) return;
 
@@ -514,7 +538,61 @@ function launchSelectedMission() {
 renderMissionList();
 selectMission(0);
 syncOptionButtons();
-menuMusic.start();
+
+if (isAuthenticated) {
+  if (levelScreenEl) levelScreenEl.classList.remove('auth-locked');
+  if (authGateEl) authGateEl.classList.add('is-hidden');
+  menuGrid.playIntro();
+  menuMusic.start();
+} else {
+  if (levelScreenEl) levelScreenEl.classList.add('auth-locked');
+  if (authGateEl) authGateEl.classList.remove('is-hidden');
+  if (authInputEl) {
+    requestAnimationFrame(() => authInputEl.focus());
+  }
+}
+
+if (authFormEl) {
+  authFormEl.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const entered = (authInputEl ? authInputEl.value : '').trim().toLowerCase();
+    if (entered === 'santini') {
+      setAccessCookie();
+      isAuthenticated = true;
+      if (authErrorEl) authErrorEl.textContent = '';
+      authFormEl.classList.remove('is-error');
+      if (authInputEl) {
+        authInputEl.value = '';
+        authInputEl.blur();
+      }
+      if (authGateEl) authGateEl.classList.add('is-hidden');
+      if (levelScreenEl) levelScreenEl.classList.remove('auth-locked');
+      menuGrid.playIntro();
+      menuMusic.start({ reset: true });
+      syncOptionButtons();
+    } else {
+      if (authErrorEl) authErrorEl.textContent = 'ACCESS DENIED';
+      authFormEl.classList.remove('is-error');
+      void authFormEl.offsetWidth;
+      authFormEl.classList.add('is-error');
+      if (authInputEl) {
+        authInputEl.focus();
+        authInputEl.select();
+      }
+    }
+  });
+}
+
+if (authInputEl) {
+  authInputEl.addEventListener('input', () => {
+    if (authErrorEl && authErrorEl.textContent) {
+      authErrorEl.textContent = '';
+    }
+    if (authFormEl) {
+      authFormEl.classList.remove('is-error');
+    }
+  });
+}
 
 if (optViewBtnEl) {
   optViewBtnEl.addEventListener('click', () => {
@@ -558,6 +636,7 @@ if (menuReplayIntroBtnEl) {
 
 if (levelScreenEl) {
   levelScreenEl.addEventListener('click', () => {
+    if (!isAuthenticated) return;
     if (menuGrid.isIntroActive()) {
       menuGrid.skipIntro();
     }
@@ -593,6 +672,7 @@ function relaunchFromLair() {
 
 window.addEventListener('keydown', (event) => {
   if (!levelStarted) {
+    if (!isAuthenticated) return;
     if (menuGrid.isIntroActive()) {
       if (
         !event.repeat &&

@@ -1020,6 +1020,125 @@ body {
   opacity: 0.72;
 }
 
+.level-screen.auth-locked .menu-stage,
+.level-screen.auth-locked .menu-intro-skip {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.auth-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  transition: opacity 260ms ease, visibility 260ms ease;
+}
+
+.auth-gate.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.auth-card {
+  width: min(360px, 90vw);
+  background: rgba(9, 14, 19, 0.84);
+  border: 1px solid rgba(88, 186, 212, 0.42);
+  border-radius: 5px;
+  padding: 24px 24px 18px;
+  box-shadow:
+    0 0 42px rgba(40, 128, 158, 0.18),
+    inset 0 0 24px rgba(72, 168, 196, 0.08);
+  backdrop-filter: blur(4px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.auth-card.is-error {
+  border-color: rgba(255, 107, 87, 0.65);
+  animation: auth-shake 280ms ease;
+}
+
+@keyframes auth-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-6px);
+  }
+  75% {
+    transform: translateX(6px);
+  }
+}
+
+.auth-label {
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 0.22em;
+  color: #82dff2;
+  text-align: center;
+}
+
+.auth-input {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  letter-spacing: 0.18em;
+  text-align: center;
+  padding: 10px 12px;
+  border-radius: 3px;
+  background: rgba(5, 10, 14, 0.88);
+  border: 1px solid rgba(88, 186, 212, 0.36);
+  color: #e2f8ff;
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.auth-input::placeholder {
+  color: rgba(130, 223, 242, 0.42);
+  letter-spacing: 0.16em;
+}
+
+.auth-input:focus {
+  border-color: #6fdcf7;
+  box-shadow: 0 0 14px rgba(88, 186, 212, 0.25);
+}
+
+.auth-submit {
+  width: 100%;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: bold;
+  letter-spacing: 0.22em;
+  padding: 10px 14px;
+  border-radius: 4px;
+  cursor: pointer;
+  border: 1px solid #4dff91;
+  background: rgba(77, 255, 145, 0.16);
+  color: #c4ffdc;
+  box-shadow: 0 0 16px rgba(77, 255, 145, 0.18);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.auth-submit:hover {
+  background: rgba(77, 255, 145, 0.28);
+  box-shadow: 0 0 22px rgba(77, 255, 145, 0.34);
+}
+
+.auth-error {
+  min-height: 15px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-align: center;
+  color: #ff6b57;
+}
+
 .menu-topbar {
   display: flex;
   align-items: center;

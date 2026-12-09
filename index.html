@@ -172,7 +172,7 @@
       </div>
     </div>
 
-    <div id="level-screen" class="level-screen intro-playing" role="dialog" aria-modal="true" aria-labelledby="level-title">
+    <div id="level-screen" class="level-screen auth-locked" role="dialog" aria-modal="true" aria-labelledby="level-title">
       <canvas id="menu-grid-canvas" class="menu-grid-canvas" aria-hidden="true"></canvas>
       <div class="menu-stage">
         <div class="menu-logo-slot">
@@ -241,6 +241,23 @@
       </div>
 
       <div id="menu-intro-skip" class="menu-intro-skip" aria-hidden="true">CLICK OR PRESS ANY KEY TO SKIP</div>
+
+      <div id="auth-gate" class="auth-gate" role="region" aria-label="Security clearance">
+        <form id="auth-form" class="auth-card" autocomplete="off">
+          <div class="auth-label">SECURITY CLEARANCE</div>
+          <input
+            id="auth-input"
+            class="auth-input"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="ENTER PASSWORD"
+            aria-label="Password"
+          />
+          <button id="auth-submit" class="auth-submit" type="submit">ACCESS</button>
+          <div id="auth-error" class="auth-error" role="alert" aria-live="polite"></div>
+        </form>
+      </div>
     </div>
 
     <script type="module" src="/src/main.js"></script>
