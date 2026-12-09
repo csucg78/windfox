@@ -9,6 +9,11 @@
 const MASTER_NOMINAL_GAIN = 0.78;
 const CRUISE_MAX_SPEED_MPS = 60;
 const NOMINAL_ROTOR_RPM = 348;
+const ROCKET_SAMPLE_URLS = [
+  '/audio/rocket_launch_1.wav',
+  '/audio/rocket_launch_2.wav',
+  '/audio/rocket_launch_3.wav',
+];
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -49,12 +54,16 @@ export class WindFoxAudio {
     this._extLoaded = false;
     this._lastExtGain = -1;
     this._lastExtRate = -1;
+    this._rocketBufferPromises = null;
+    this._rocketAudioBuffers = [null, null, null];
+    this._rocketIndex = 0;
     this._paramAccum = 0;
     this._forceParamSync = true;
     this._prefetchCockpitSample();
     this._prefetchLairAmbience();
     this._prefetchAfterburnerSample();
     this._prefetchExternalHover();
+    this._prefetchRocketSamples();
   }
 
   _fetchAudioBytes(url) {
@@ -90,6 +99,13 @@ export class WindFoxAudio {
       this._extBufferPromise = this._fetchAudioBytes('/audio/external_hover_loop.wav');
     }
     return this._extBufferPromise;
+  }
+
+  _prefetchRocketSamples() {
+    if (!this._rocketBufferPromises) {
+      this._rocketBufferPromises = ROCKET_SAMPLE_URLS.map((url) => this._fetchAudioBytes(url));
+    }
+    return this._rocketBufferPromises;
   }
 
   _computeLairTargetGain(state) {
@@ -569,6 +585,63 @@ export class WindFoxAudio {
     this._attachLairAmbience();
     this._attachExternalHover();
     this._decodeAfterburnerSample();
+    this._decodeRocketSamples();
+  }
+
+  _decodeRocketSamples() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const promises = this._prefetchRocketSamples();
+    for (let i = 0; i < promises.length; i++) {
+      promises[i]
+        .then((arrayBuf) => {
+          if (!arrayBuf || !this.ctx || this.ctx !== ctx) return null;
+          return ctx.decodeAudioData(arrayBuf.slice(0));
+        })
+        .then((decoded) => {
+          if (decoded && this.ctx === ctx) {
+            this._rocketAudioBuffers[i] = decoded;
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  _playRocketSample(gainPeak = 0.72, playbackRate = 1.0) {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return false;
+    }
+    const len = this._rocketAudioBuffers.length;
+    let pickedIdx = -1;
+    for (let k = 0; k < len; k++) {
+      const idx = (this._rocketIndex + k) % len;
+      if (this._rocketAudioBuffers[idx]) {
+        pickedIdx = idx;
+        break;
+      }
+    }
+    if (pickedIdx < 0) return false;
+
+    this._rocketIndex = (pickedIdx + 1) % len;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const src = ctx.createBufferSource();
+    src.buffer = this._rocketAudioBuffers[pickedIdx];
+    src.playbackRate.value = playbackRate;
+    const gain = ctx.createGain();
+    gain.gain.value = gainPeak;
+    src.connect(gain);
+    gain.connect(this._nodes.sfxBus);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+    };
+    src.start(now);
+    return true;
   }
 
   async _decodeAfterburnerSample() {
@@ -788,6 +861,9 @@ export class WindFoxAudio {
     if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
       return;
     }
+    if (this._playRocketSample(0.88, 0.94)) {
+      return;
+    }
     const ctx = this.ctx;
     const now = ctx.currentTime + 0.005;
     const { sfxBus, pinkBuffer } = this._nodes;
@@ -866,6 +942,9 @@ export class WindFoxAudio {
    */
   playRocketShot() {
     if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    if (this._playRocketSample(0.62, 1.0 + (Math.random() - 0.5) * 0.04)) {
       return;
     }
     const ctx = this.ctx;
@@ -1426,6 +1505,8 @@ export class WindFoxAudio {
     this._extLoaded = false;
     this._lastExtGain = -1;
     this._lastExtRate = -1;
+    this._rocketAudioBuffers = [null, null, null];
+    this._rocketIndex = 0;
     this.ready = false;
 
     if (this.ctx) {
