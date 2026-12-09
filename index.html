@@ -15,14 +15,7 @@
         <div class="hud-top-left">
           <div class="hud-panel hud-telemetry">
             <div class="telem-primary">
-              <div class="telem-item">
-                <span class="telem-label">ALT</span>
-                <div class="seg-bay">
-                  <span id="hud-alt" class="telem-seg"></span>
-                  <span class="telem-unit">FT</span>
-                </div>
-              </div>
-              <div class="telem-item">
+              <div class="telem-item telem-item-spd">
                 <span class="telem-label">SPD</span>
                 <div class="seg-bay">
                   <span id="hud-spd" class="telem-seg"></span>
@@ -78,6 +71,35 @@
               <span id="hud-hull-pct" class="telem-unit hull-pct">100%</span>
             </div>
           </div>
+
+          <div id="hud-altitude-panel" class="hud-altitude-crt" aria-label="Altitude indicator">
+            <div class="alt-crt-screen">
+              <div class="alt-crt-track" aria-hidden="true"></div>
+              <svg
+                id="hud-alt-pointer"
+                class="alt-crt-pointer"
+                viewBox="0 0 36 16"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient id="alt-ptr-top" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#f7b182" />
+                    <stop offset="100%" stop-color="#d67847" />
+                  </linearGradient>
+                  <linearGradient id="alt-ptr-bot" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#b64f2a" />
+                    <stop offset="100%" stop-color="#762a12" />
+                  </linearGradient>
+                </defs>
+                <polygon points="0,8 30,1 35,8" fill="url(#alt-ptr-top)" />
+                <polygon points="0,8 35,8 30,15" fill="url(#alt-ptr-bot)" />
+              </svg>
+              <span class="alt-crt-label">ALTITUDE</span>
+            </div>
+            <div class="alt-led-bezel">
+              <span id="hud-alt" class="telem-seg alt-led-seg"></span>
+            </div>
+          </div>
         </div>
 
         <div class="hud-top-center">
@@ -131,6 +153,7 @@
         <div class="reticle-ring"></div>
         <div class="reticle-cross reticle-h"></div>
         <div class="reticle-cross reticle-v"></div>
+        <div id="reticle-stick" class="reticle-stick"></div>
       </div>
 
       <div id="hud-complete" class="hud-panel hud-complete is-hidden">
@@ -173,13 +196,15 @@
               aria-label="Close controls panel"
               title="Hide controls (~)"
             >×</button>
-            <span><kbd>W/S</kbd> PITCH</span>
+            <span><kbd>W/S</kbd> FLY/PITCH</span>
             <span><kbd>Q/E</kbd> ROLL</span>
             <span><kbd>A/D</kbd> YAW</span>
-            <span><kbd>SPACE/SHIFT</kbd> COLL</span>
-            <span><kbd>HOLD F</kbd> TURBO/LOOP</span>
+            <span><kbd>SPACE/SHIFT</kbd> ALT</span>
+            <span><kbd>HOLD F</kbd> TURBO</span>
+            <span><kbd>F+S</kbd> LOOP</span>
+            <span><kbd>F+Q/E</kbd> BARREL</span>
             <span><kbd>H</kbd> SAS/ACRO</span>
-            <span><kbd>CTRL</kbd> ACRO</span>
+            <span><kbd>B</kbd> MOUSE FLY</span>
             <span><kbd>G</kbd> GEAR</span>
             <span><kbd>LMB/J</kbd> GUNS</span>
             <span><kbd>RMB/K</kbd> MISSILE</span>
@@ -193,14 +218,15 @@
 
     <div id="level-screen" class="level-screen auth-locked" role="dialog" aria-modal="true" aria-labelledby="level-title">
       <canvas id="menu-grid-canvas" class="menu-grid-canvas" aria-hidden="true"></canvas>
+      <canvas id="menu-showcase-canvas" class="menu-showcase-canvas" aria-hidden="true"></canvas>
       <div class="menu-stage">
         <div class="menu-logo-slot">
           <button
             id="menu-logo-btn"
             class="menu-logo-btn"
             type="button"
-            title="Replay opening sequence"
-            aria-label="AIRWOLF — replay opening sequence"
+            title="Inspect 3D Airwolf model"
+            aria-label="AIRWOLF — inspect 3D helicopter model"
           >
             <img
               id="menu-airwolf-logo"
@@ -260,6 +286,7 @@
       </div>
 
       <div id="menu-intro-skip" class="menu-intro-skip" aria-hidden="true">CLICK OR PRESS ANY KEY TO SKIP</div>
+      <div id="menu-showcase-hint" class="menu-showcase-hint" aria-hidden="true">DRAG TO ORBIT · CLICK OR PRESS ESC TO RETURN</div>
 
       <div id="auth-gate" class="auth-gate" role="region" aria-label="Security clearance">
         <form id="auth-form" class="auth-card" autocomplete="off">

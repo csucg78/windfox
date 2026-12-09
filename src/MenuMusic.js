@@ -27,7 +27,7 @@ export class MenuMusic {
     if (typeof Audio !== 'undefined') {
       this.audio = new Audio(this.src);
       this.audio.loop = true;
-      this.audio.preload = 'none';
+      this.audio.preload = 'auto';
       this.audio.volume = 0;
     } else {
       this.audio = null;
@@ -89,6 +89,8 @@ export class MenuMusic {
     if (this._gestureAttached || typeof window === 'undefined') return;
     this._gestureAttached = true;
     window.addEventListener('pointerdown', this._onGesture, true);
+    window.addEventListener('touchstart', this._onGesture, true);
+    window.addEventListener('click', this._onGesture, true);
     window.addEventListener('keydown', this._onGesture, true);
   }
 
@@ -96,6 +98,8 @@ export class MenuMusic {
     if (!this._gestureAttached || typeof window === 'undefined') return;
     this._gestureAttached = false;
     window.removeEventListener('pointerdown', this._onGesture, true);
+    window.removeEventListener('touchstart', this._onGesture, true);
+    window.removeEventListener('click', this._onGesture, true);
     window.removeEventListener('keydown', this._onGesture, true);
   }
 
@@ -104,7 +108,7 @@ export class MenuMusic {
       this._detachGestureListeners();
       return;
     }
-    if (event && event.type === 'pointerdown') {
+    if (event && (event.type === 'pointerdown' || event.type === 'touchstart' || event.type === 'click')) {
       const target = event.target;
       if (target && typeof target.closest === 'function' && target.closest('#opt-audio-btn')) {
         return;
@@ -114,6 +118,24 @@ export class MenuMusic {
       return;
     }
     this.start();
+  }
+
+  /**
+   * Synchronously unlocks the HTMLAudio element inside a user gesture (e.g.
+   * before an async password check) so subsequent start() isn't blocked by
+   * browser autoplay policy.
+   */
+  prime() {
+    if (this.muted || !this.audio || !this.audio.paused) return;
+    this.audio.volume = 0;
+    try {
+      const p = this.audio.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Ignore if blocked
+    }
   }
 
   /**

@@ -6,3 +6,5 @@ dist/
 .env.*
 Sound/
 Graphics/
+__pycache__/
+*.pyc

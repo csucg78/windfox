@@ -8,6 +8,7 @@ import { TacticalRadar } from './TacticalRadar.js';
 import { AttitudeHud } from './AttitudeHud.js';
 import { MenuGrid } from './MenuGrid.js';
 import { MenuMusic } from './MenuMusic.js';
+import { MenuShowcase } from './MenuShowcase.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
@@ -23,6 +24,7 @@ const hudRadarPanelEl = document.getElementById('hud-radar-panel');
 const hudTargetsEl = document.getElementById('hud-targets');
 const hudToastEl = document.getElementById('hud-toast');
 const hudReticleEl = document.getElementById('hud-reticle');
+const reticleStickEl = document.getElementById('reticle-stick');
 const hudCompleteEl = document.getElementById('hud-complete');
 const hudCompleteStatsEl = document.getElementById('hud-complete-stats');
 const hudReplayBtnEl = document.getElementById('hud-replay-btn');
@@ -93,6 +95,18 @@ const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
   dockTargetEl: menuLogoImgEl,
   onPhaseChange: applyMenuIntroPhase,
 });
+const menuShowcase = new MenuShowcase(document.getElementById('menu-showcase-canvas'), {
+  modelUrl: './models/windfox.glb',
+  onRequestClose: () => setMenuShowcaseActive(false),
+});
+
+function setMenuShowcaseActive(active) {
+  const next = Boolean(active) && !levelStarted && isAuthenticated && !menuGrid.isAnimatingIntro();
+  if (levelScreenEl) {
+    levelScreenEl.classList.toggle('showcase-active', next);
+  }
+  menuShowcase.setActive(next);
+}
 const cockpitAudio = new WindFoxAudio();
 const menuMusic = new MenuMusic({
   src: './audio/airwolf_theme.m4a',
@@ -115,10 +129,16 @@ for (let i = 0; i < BOOST_BAR_COUNT; i++) {
 }
 
 // Segmented 1980s VFD/LED displays
+const altPointerEl = document.getElementById('hud-alt-pointer');
+const ALT_CEILING_FEET = 89000;
+const ALT_PTR_BOTTOM_Y = 90;
+const ALT_PTR_TOP_Y = 9;
+let lastAltPtrY = -1;
+
 const altDisplay = new SegmentDisplay(document.getElementById('hud-alt'), {
   mode: '7seg',
-  length: 4,
-  initialText: '0000',
+  length: 5,
+  initialText: '00000',
 });
 const spdDisplay = new SegmentDisplay(document.getElementById('hud-spd'), {
   mode: '7seg',
@@ -205,6 +225,8 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(viewportWidth, viewportHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 // Scene & camera (0.5m near plane outside for crisp depth precision; 0.06m in cockpit)
 const scene = new THREE.Scene();
@@ -215,11 +237,14 @@ const camera = new THREE.PerspectiveCamera(
   2400
 );
 
-// Procedural desert sunset environment map so metallic Bell 222A hull & alloy reflect warm light
-function applySunsetEnvironment() {
+// Procedural PMREM environment maps:
+// 1. Desert sunset (warm horizon + sunset hotspot)
+// 2. Airwolf Lair (pitch-black cavern + intense overhead cool-white skylight + steel-blue mist)
+function createEnvironments() {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene();
 
+  // --- Sunset environment ---
+  const sunsetScene = new THREE.Scene();
   const skyGeo = new THREE.SphereGeometry(20, 24, 16);
   const skyCanvas = document.createElement('canvas');
   skyCanvas.width = 16;
@@ -237,30 +262,80 @@ function applySunsetEnvironment() {
   const skyTex = new THREE.CanvasTexture(skyCanvas);
   skyTex.colorSpace = THREE.SRGBColorSpace;
   const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
-  const envDome = new THREE.Mesh(skyGeo, skyMat);
-  envScene.add(envDome);
+  sunsetScene.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // Directional HDR sunset hotspot on the PMREM sphere for Bell 222A hull highlights
   const sunSpotGeo = new THREE.SphereGeometry(2.6, 16, 12);
   const sunSpotMat = new THREE.MeshBasicMaterial({
     color: new THREE.Color(4.5, 2.3, 0.95),
   });
   const sunSpot = new THREE.Mesh(sunSpotGeo, sunSpotMat);
   sunSpot.position.copy(SUN_DIRECTION).multiplyScalar(18);
-  envScene.add(sunSpot);
+  sunsetScene.add(sunSpot);
 
-  const envRT = pmrem.fromScene(envScene, 0.04);
-  scene.environment = envRT.texture;
+  const sunsetRT = pmrem.fromScene(sunsetScene, 0.04);
+
+  // --- Airwolf Lair environment ---
+  const lairScene = new THREE.Scene();
+  const lairCanvas = document.createElement('canvas');
+  lairCanvas.width = 16;
+  lairCanvas.height = 128;
+  const lCtx = lairCanvas.getContext('2d');
+  const lGrad = lCtx.createLinearGradient(0, 0, 0, lairCanvas.height);
+  lGrad.addColorStop(0.0, '#183760');
+  lGrad.addColorStop(0.28, '#0b1c36');
+  lGrad.addColorStop(0.52, '#03060c');
+  lGrad.addColorStop(0.82, '#040303');
+  lGrad.addColorStop(1.0, '#120d08');
+  lCtx.fillStyle = lGrad;
+  lCtx.fillRect(0, 0, lairCanvas.width, lairCanvas.height);
+
+  const lairTex = new THREE.CanvasTexture(lairCanvas);
+  lairTex.colorSpace = THREE.SRGBColorSpace;
+  const lairMat = new THREE.MeshBasicMaterial({ map: lairTex, side: THREE.BackSide });
+  lairScene.add(new THREE.Mesh(skyGeo, lairMat));
+
+  // Crisp zenith skylight hotspot for bright white specular glints on Bell 222A nose, canopy & blades
+  const lairSpotGeo = new THREE.SphereGeometry(3.2, 16, 12);
+  const lairSpotMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(6.2, 6.8, 7.6),
+  });
+  const lairSpot = new THREE.Mesh(lairSpotGeo, lairSpotMat);
+  lairSpot.position.set(0, 18, 0);
+  lairScene.add(lairSpot);
+
+  // Warm floor bounce disc directly below Airwolf from the illuminated cavern floor pool
+  const floorBounceGeo = new THREE.SphereGeometry(3.8, 12, 10);
+  const floorBounceMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.65, 0.48, 0.30),
+  });
+  const floorBounce = new THREE.Mesh(floorBounceGeo, floorBounceMat);
+  floorBounce.position.set(0, -18, 0);
+  lairScene.add(floorBounce);
+
+  const lairRT = pmrem.fromScene(lairScene, 0.04);
 
   skyGeo.dispose();
   skyMat.dispose();
   skyTex.dispose();
   sunSpotGeo.dispose();
   sunSpotMat.dispose();
+  lairMat.dispose();
+  lairTex.dispose();
+  lairSpotGeo.dispose();
+  lairSpotMat.dispose();
+  floorBounceGeo.dispose();
+  floorBounceMat.dispose();
   pmrem.dispose();
+
+  return {
+    sunsetEnvTex: sunsetRT.texture,
+    lairEnvTex: lairRT.texture,
+  };
 }
 
-applySunsetEnvironment();
+const { sunsetEnvTex, lairEnvTex } = createEnvironments();
+scene.environment = lairEnvTex;
+scene.environmentIntensity = 0.85;
 
 // 1980s desert sunset lighting
 const hemiLight = new THREE.HemisphereLight(0xffb884, 0x3a1c2d, 0.95);
@@ -286,6 +361,67 @@ const windfox = createWindFox();
 scene.add(windfox.group);
 scene.add(windfox.debrisGroup);
 const mission = createLevel1Mission(scene, desert.getGroundHeight, cockpitAudio);
+
+// Dynamic Lair cavern-to-sunset lighting transition
+const SUNSET_HEMI_SKY = new THREE.Color(0xffb884);
+const SUNSET_HEMI_GND = new THREE.Color(0x3a1c2d);
+const LAIR_HEMI_SKY = new THREE.Color(0x1e4478);
+const LAIR_HEMI_GND = new THREE.Color(0x020408);
+const SUNSET_FOG_COLOR = new THREE.Color(0x9a463d);
+const LAIR_FOG_COLOR = new THREE.Color(0x040914);
+const SUNSET_FOG_DENSITY = 0.00132;
+const LAIR_FOG_DENSITY = 0.0115;
+let lairLightClock = 0;
+
+function updateLairLighting(pos, inLair, dt) {
+  lairLightClock += dt;
+  const lair = desert.lair;
+  if (lair && lair.beamMat) {
+    lair.beamMat.uniforms.uTime.value = lairLightClock;
+  }
+
+  // Smooth depth factor: 1.0 on/near cavern floor, fading to 0.0 climbing out chimney (y=18..50)
+  let lairDepth = 0;
+  if (inLair) {
+    const heightT = THREE.MathUtils.clamp((pos.y - 18) / 32, 0, 1);
+    lairDepth = 1 - heightT * heightT * (3 - 2 * heightT);
+  }
+
+  // Exterior desert sunset lights smoothly extinguish inside the mountain cavern
+  hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.06, lairDepth);
+  hemiLight.color.copy(SUNSET_HEMI_SKY).lerp(LAIR_HEMI_SKY, lairDepth);
+  hemiLight.groundColor.copy(SUNSET_HEMI_GND).lerp(LAIR_HEMI_GND, lairDepth);
+  sunLight.intensity = THREE.MathUtils.lerp(2.65, 0.0, lairDepth);
+  rimLight.intensity = THREE.MathUtils.lerp(0.88, 0.0, lairDepth);
+
+  // Deep blue-black cavern atmosphere fog vs warm desert sunset haze
+  if (scene.fog) {
+    scene.fog.color.copy(SUNSET_FOG_COLOR).lerp(LAIR_FOG_COLOR, lairDepth);
+    scene.fog.density = THREE.MathUtils.lerp(SUNSET_FOG_DENSITY, LAIR_FOG_DENSITY, lairDepth);
+  }
+
+  // Swap IBL reflection environment for crisp overhead skylight glints inside the lair
+  const useLairEnv = lairDepth > 0.45;
+  const targetEnv = useLairEnv ? lairEnvTex : sunsetEnvTex;
+  if (scene.environment !== targetEnv) {
+    scene.environment = targetEnv;
+  }
+  scene.environmentIntensity = useLairEnv
+    ? THREE.MathUtils.lerp(0.45, 0.88, (lairDepth - 0.45) / 0.55)
+    : THREE.MathUtils.lerp(1.0, 0.45, lairDepth / 0.45);
+
+  // Only cast overhead spotlight shadows while inside the lair (zero combat cost outside)
+  if (lair && lair.spotLight) {
+    lair.spotLight.castShadow = lairDepth > 0.05;
+    lair.spotLight.intensity = THREE.MathUtils.lerp(42, 112, lairDepth);
+  }
+  if (lair && lair.mistLight) {
+    lair.mistLight.intensity = THREE.MathUtils.lerp(6, 28, lairDepth);
+  }
+  if (lair && lair.beamMat) {
+    lair.beamMat.uniforms.uIntensity.value = THREE.MathUtils.lerp(0.35, 1.0, lairDepth);
+  }
+}
 
 // Pre-allocated DOM marker pool for smuggling trucks
 const markerNodes = new Map();
@@ -374,11 +510,11 @@ const MISSIONS = [
     title: 'CANYON RECON',
     sector: 'MONUMENT CANYON · OPEN AIRSPACE',
     summary:
-      'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 300 MPH turbojet climbs, 360° loop-the-loops (Hold F + S), and barrel rolls in SAS or full ACRO mode (H) with no enemy convoys.',
+      'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 300 MPH turbojet runs, 360° loop-the-loops (Hold F + S), barrel rolls (Hold F + Q/E), Mouse-Cyclic (B), or full ACRO mode (H) with no enemy convoys.',
     goals: [
       'Climb out of the Airwolf Lair chimney (HOLD SPACE) & retract landing gear (G)',
-      'Press H to toggle SAS / ACRO flight mode or hold CTRL for manual 6-DOF aerobatics',
-      'Engage Turbo (HOLD F) + pull back (S) for 360° loop-the-loops, or Q/E for barrel rolls',
+      'Hold F for 300 MPH level Turbo, F + S for a 360° loop-the-loop, or F + Q/E to barrel roll',
+      'Press H for full ACRO mode, or B to toggle Mouse-Cyclic virtual flight stick',
       'Toggle External / Cockpit view (TAB) & press ESC to return to Mission Console',
     ],
     badge: 'SANDBOX',
@@ -432,17 +568,48 @@ function syncOptionButtons() {
       preferredStartView === 'cockpit' ? 'START VIEW: COCKPIT' : 'START VIEW: EXTERNAL';
   }
   if (optAudioBtnEl) {
-    if (cockpitAudio.muted) {
-      optAudioBtnEl.textContent = 'AUDIO: MUTED';
-    } else if (!levelStarted && menuMusic.awaitingGesture) {
-      optAudioBtnEl.textContent = 'AUDIO: CLICK TO PLAY';
-    } else {
-      optAudioBtnEl.textContent = 'AUDIO: ON';
-    }
+    optAudioBtnEl.textContent = cockpitAudio.muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
   }
 }
 
-function selectMission(index) {
+let dossierTypeTimer = null;
+let toastTypeTimer = null;
+
+function cancelDossierTypewriter() {
+  if (dossierTypeTimer !== null) {
+    clearInterval(dossierTypeTimer);
+    dossierTypeTimer = null;
+  }
+}
+
+function cancelToastTypewriter() {
+  if (toastTypeTimer !== null) {
+    clearInterval(toastTypeTimer);
+    toastTypeTimer = null;
+  }
+}
+
+function typewriteToast(el, text, msPerChar = 24) {
+  cancelToastTypewriter();
+  if (!el) return;
+  if (!text) {
+    el.textContent = '';
+    return;
+  }
+  el.textContent = '';
+  let i = 0;
+  toastTypeTimer = setInterval(() => {
+    const ch = text[i++];
+    el.textContent += ch;
+    cockpitAudio.playTypingChar(ch, 0.065);
+    if (i >= text.length) {
+      cancelToastTypewriter();
+    }
+  }, msPerChar);
+}
+
+function selectMission(index, { animate = true } = {}) {
+  cancelDossierTypewriter();
   selectedMissionIdx = Math.max(0, Math.min(MISSIONS.length - 1, index));
   const m = MISSIONS[selectedMissionIdx];
 
@@ -456,19 +623,60 @@ function selectMission(index) {
   if (levelCodeEl) levelCodeEl.textContent = m.code || '';
   if (levelTitleEl) levelTitleEl.textContent = m.title || '';
   if (levelSectorEl) levelSectorEl.textContent = m.sector || '';
-  if (levelSummaryEl) levelSummaryEl.textContent = m.summary || '';
-  if (levelGoalsEl) {
-    levelGoalsEl.innerHTML = '';
-    for (let i = 0; i < m.goals.length; i++) {
-      const li = document.createElement('li');
-      li.textContent = m.goals[i];
-      levelGoalsEl.appendChild(li);
-    }
-  }
   if (levelLaunchBtnEl) {
     levelLaunchBtnEl.disabled = !m.playable;
     levelLaunchBtnEl.textContent = m.playable ? 'LAUNCH MISSION' : 'CLASSIFIED — LOCKED';
   }
+
+  const summaryText = m.summary || '';
+  const goalsList = Array.isArray(m.goals) ? m.goals : [];
+
+  if (!animate) {
+    if (levelSummaryEl) levelSummaryEl.textContent = summaryText;
+    if (levelGoalsEl) {
+      levelGoalsEl.innerHTML = '';
+      for (let i = 0; i < goalsList.length; i++) {
+        const li = document.createElement('li');
+        li.textContent = goalsList[i];
+        levelGoalsEl.appendChild(li);
+      }
+    }
+    return;
+  }
+
+  // Queue summary + objective lines for sequential character-by-character reveal
+  const segments = [];
+  if (levelSummaryEl) {
+    levelSummaryEl.textContent = '';
+    if (summaryText) segments.push({ el: levelSummaryEl, text: summaryText });
+  }
+  if (levelGoalsEl) {
+    levelGoalsEl.innerHTML = '';
+    for (let i = 0; i < goalsList.length; i++) {
+      const li = document.createElement('li');
+      li.textContent = '';
+      levelGoalsEl.appendChild(li);
+      if (goalsList[i]) segments.push({ el: li, text: goalsList[i] });
+    }
+  }
+
+  if (segments.length === 0) return;
+
+  let segIdx = 0;
+  let charIdx = 0;
+  dossierTypeTimer = setInterval(() => {
+    const seg = segments[segIdx];
+    const ch = seg.text[charIdx++];
+    seg.el.textContent += ch;
+    cockpitAudio.playTypingChar(ch, 0.07);
+    if (charIdx >= seg.text.length) {
+      segIdx++;
+      charIdx = 0;
+      if (segIdx >= segments.length) {
+        cancelDossierTypewriter();
+      }
+    }
+  }, 20);
 }
 
 function renderMissionList() {
@@ -509,6 +717,7 @@ function renderMissionList() {
 function clearInputState() {
   keys.clear();
   mouseFireCannon = false;
+  setMouseCyclic(false);
   gearToggleQueued = false;
   weaponsToggleQueued = false;
   flightModeToggleQueued = false;
@@ -530,9 +739,12 @@ function openMissionMenu() {
   levelStarted = false;
   needsStaticRender = true;
   clearInputState();
+  cancelDossierTypewriter();
+  cancelToastTypewriter();
   if (viewMode === 'cockpit') {
     setViewMode('external');
   }
+  cockpitAudio.setCannonFiring(false);
   if (cockpitAudio.ctx && cockpitAudio.ctx.state === 'running') {
     cockpitAudio.ctx.suspend().catch(() => {});
   }
@@ -544,7 +756,8 @@ function openMissionMenu() {
   lastCrashVisible = null;
   menuGrid.resize(viewportWidth, viewportHeight);
   menuGrid.skipIntro();
-  selectMission(selectedMissionIdx);
+  setMenuShowcaseActive(false);
+  selectMission(selectedMissionIdx, { animate: false });
   menuMusic.setMuted(cockpitAudio.muted);
   menuMusic.start({ reset: true });
   syncOptionButtons();
@@ -560,6 +773,8 @@ function launchSelectedMission() {
   if (!selected || !selected.playable) return;
 
   clearInputState();
+  cancelDossierTypewriter();
+  cancelToastTypewriter();
   windfox.resetToLair();
   mission.reset(selected.mode);
   resetOrbitCamera();
@@ -567,6 +782,7 @@ function launchSelectedMission() {
   setViewMode(preferredStartView);
   lastCrashVisible = null;
   levelStarted = true;
+  setMenuShowcaseActive(false);
   if (levelScreenEl) {
     levelScreenEl.classList.add('is-hidden');
   }
@@ -576,7 +792,7 @@ function launchSelectedMission() {
 }
 
 renderMissionList();
-selectMission(0);
+selectMission(0, { animate: false });
 syncOptionButtons();
 
 if (isAuthenticated) {
@@ -595,6 +811,8 @@ if (isAuthenticated) {
 if (authFormEl) {
   authFormEl.addEventListener('submit', async (event) => {
     event.preventDefault();
+    cockpitAudio.unlock();
+    menuMusic.prime();
     const entered = (authInputEl ? authInputEl.value : '').trim().toLowerCase();
     let matched = false;
     try {
@@ -618,6 +836,7 @@ if (authFormEl) {
       menuMusic.start({ reset: true });
       syncOptionButtons();
     } else {
+      menuMusic.stop(0);
       if (authErrorEl) authErrorEl.textContent = 'ACCESS DENIED';
       authFormEl.classList.remove('is-error');
       void authFormEl.offsetWidth;
@@ -651,12 +870,8 @@ if (optViewBtnEl) {
 if (optAudioBtnEl) {
   optAudioBtnEl.addEventListener('click', () => {
     cockpitAudio.unlock();
-    if (!cockpitAudio.muted && menuMusic.awaitingGesture) {
-      menuMusic.start();
-    } else {
-      cockpitAudio.toggleMute();
-      menuMusic.setMuted(cockpitAudio.muted);
-    }
+    cockpitAudio.toggleMute();
+    menuMusic.setMuted(cockpitAudio.muted);
     syncOptionButtons();
   });
 }
@@ -670,13 +885,14 @@ if (levelLaunchBtnEl) {
 if (menuLogoBtnEl) {
   menuLogoBtnEl.addEventListener('click', (event) => {
     event.stopPropagation();
-    menuGrid.playIntro();
+    setMenuShowcaseActive(!menuShowcase.isActive());
   });
 }
 
 if (menuReplayIntroBtnEl) {
   menuReplayIntroBtnEl.addEventListener('click', (event) => {
     event.stopPropagation();
+    setMenuShowcaseActive(false);
     menuGrid.playIntro();
   });
 }
@@ -702,6 +918,8 @@ function setControlsVisible(visible) {
 
 function relaunchFromLair() {
   clearInputState();
+  cancelDossierTypewriter();
+  cancelToastTypewriter();
   if (viewMode === 'cockpit') {
     setViewMode('external');
   }
@@ -738,6 +956,13 @@ window.addEventListener('keydown', (event) => {
         cockpitAudio.toggleMute();
         menuMusic.setMuted(cockpitAudio.muted);
         syncOptionButtons();
+      }
+      return;
+    }
+    if (menuShowcase.isActive()) {
+      if (!event.repeat && (event.code === 'Escape' || event.code === 'Space' || event.code === 'Enter')) {
+        event.preventDefault();
+        setMenuShowcaseActive(false);
       }
       return;
     }
@@ -779,6 +1004,7 @@ window.addEventListener('keydown', (event) => {
     if (event.code === 'KeyG') gearToggleQueued = true;
     if (event.code === 'KeyX') weaponsToggleQueued = true;
     if (event.code === 'KeyH') flightModeToggleQueued = true;
+    if (event.code === 'KeyB') setMouseCyclic(!mouseCyclicEnabled);
     if (event.code === 'KeyK') missileFireQueued = true;
     if (event.code === 'KeyP' && (mission.state.complete || windfox.state.crashed)) {
       if (windfox.state.crashed) {
@@ -864,6 +1090,51 @@ window.addEventListener('pointerup', (event) => {
 window.addEventListener('blur', () => {
   keys.clear();
   mouseFireCannon = false;
+  setMouseCyclic(false);
+});
+
+let mouseCyclicEnabled = false;
+let mouseStickX = 0;
+let mouseStickY = 0;
+let lastReticleStickTransform = '';
+let lastMouseCyclicCls = false;
+
+function setMouseCyclic(enabled) {
+  const next = Boolean(enabled) && levelStarted;
+  if (mouseCyclicEnabled === next && !enabled) {
+    mouseStickX = 0;
+    mouseStickY = 0;
+    return;
+  }
+  mouseCyclicEnabled = next;
+  mouseStickX = 0;
+  mouseStickY = 0;
+  if (next) {
+    try {
+      if (canvas.requestPointerLock && document.pointerLockElement !== canvas) {
+        const p = canvas.requestPointerLock();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch {
+      // Relative pointer fallback still works when pointer lock is unavailable
+    }
+  } else if (typeof document !== 'undefined' && document.pointerLockElement === canvas) {
+    try {
+      document.exitPointerLock?.();
+    } catch {
+      // Ignore pointer lock exit errors
+    }
+  }
+  if (hudEl && lastMouseCyclicCls !== mouseCyclicEnabled) {
+    lastMouseCyclicCls = mouseCyclicEnabled;
+    hudEl.classList.toggle('mouse-cyclic', mouseCyclicEnabled);
+  }
+}
+
+document.addEventListener('pointerlockchange', () => {
+  if (mouseCyclicEnabled && document.pointerLockElement !== canvas) {
+    setMouseCyclic(false);
+  }
 });
 
 const GAMEPAD_DEADZONE = 0.12;
@@ -902,6 +1173,7 @@ const inputState = {
   vertical: 0,
   turboHeld: false,
   acroHold: false,
+  analogCyclic: false,
   fireCannon: false,
   fireMissile: false,
   toggleGear: false,
@@ -911,7 +1183,7 @@ const inputState = {
   toggleFilmCadence: false,
 };
 
-function readInput() {
+function readInput(dt = 0.016) {
   const kbThrust =
     (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
     (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
@@ -922,6 +1194,19 @@ function readInput() {
   const kbVertical =
     (keys.has('Space') ? 1 : 0) -
     (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
+
+  if (mouseCyclicEnabled) {
+    const stickDecay = Math.exp(-(windfox.state.flightMode === 'acro' ? 0.85 : 2.2) * dt);
+    mouseStickX *= stickDecay;
+    mouseStickY *= stickDecay;
+    if (Math.abs(mouseStickX) < 0.005) mouseStickX = 0;
+    if (Math.abs(mouseStickY) < 0.005) mouseStickY = 0;
+  } else {
+    mouseStickX = 0;
+    mouseStickY = 0;
+  }
+  const msThrust = mouseCyclicEnabled ? applyDeadzone(mouseStickY, 0.04) : 0;
+  const msStrafe = mouseCyclicEnabled ? applyDeadzone(mouseStickX, 0.04) : 0;
 
   let gpThrust = 0;
   let gpYaw = 0;
@@ -968,10 +1253,15 @@ function readInput() {
     prevGpButtons.fill(0);
   }
 
-  inputState.thrust = THREE.MathUtils.clamp(kbThrust + gpThrust, -1, 1);
+  inputState.thrust = THREE.MathUtils.clamp(kbThrust + gpThrust + msThrust, -1, 1);
   inputState.yaw = THREE.MathUtils.clamp(kbYaw + gpYaw, -1, 1);
-  inputState.strafe = THREE.MathUtils.clamp(kbStrafe + gpStrafe, -1, 1);
+  inputState.strafe = THREE.MathUtils.clamp(kbStrafe + gpStrafe + msStrafe, -1, 1);
   inputState.vertical = THREE.MathUtils.clamp(kbVertical + gpVertical, -1, 1);
+  inputState.analogCyclic = Boolean(
+    (mouseCyclicEnabled && (Math.abs(msThrust) > 0 || Math.abs(msStrafe) > 0)) ||
+      Math.abs(gpThrust) > 0 ||
+      Math.abs(gpStrafe) > 0
+  );
 
   inputState.turboHeld = keys.has('KeyF') || gpTurbo;
   inputState.acroHold = keys.has('ControlLeft') || keys.has('ControlRight') || gpAcro;
@@ -1087,6 +1377,8 @@ function toggleViewMode() {
 }
 
 function resetOrbitCamera() {
+  mouseStickX = 0;
+  mouseStickY = 0;
   if (viewMode === 'cockpit') {
     targetCockpitLookYaw = 0;
     targetCockpitLookPitch = 0;
@@ -1158,18 +1450,33 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 canvas.addEventListener('pointermove', (event) => {
-  if (!isOrbitDragging) return;
-  const dx = event.clientX - lastPointerX;
-  const dy = event.clientY - lastPointerY;
-  lastPointerX = event.clientX;
-  lastPointerY = event.clientY;
-  if (viewMode === 'cockpit') {
-    targetCockpitLookYaw = THREE.MathUtils.clamp(targetCockpitLookYaw - dx * 0.006, -1.25, 1.25);
-    targetCockpitLookPitch = THREE.MathUtils.clamp(targetCockpitLookPitch - dy * 0.005, -0.42, 0.72);
+  if (isOrbitDragging) {
+    const dx = event.clientX - lastPointerX;
+    const dy = event.clientY - lastPointerY;
+    lastPointerX = event.clientX;
+    lastPointerY = event.clientY;
+    if (viewMode === 'cockpit') {
+      targetCockpitLookYaw = THREE.MathUtils.clamp(targetCockpitLookYaw - dx * 0.006, -1.25, 1.25);
+      targetCockpitLookPitch = THREE.MathUtils.clamp(targetCockpitLookPitch - dy * 0.005, -0.42, 0.72);
+      return;
+    }
+    targetOrbitYaw -= dx * 0.008;
+    targetOrbitPitch = THREE.MathUtils.clamp(targetOrbitPitch + dy * 0.006, -0.32, 1.25);
     return;
   }
-  targetOrbitYaw -= dx * 0.008;
-  targetOrbitPitch = THREE.MathUtils.clamp(targetOrbitPitch + dy * 0.006, -0.32, 1.25);
+  if (levelStarted && mouseCyclicEnabled && !windfox.state.crashed) {
+    const dx = event.movementX || 0;
+    const dy = event.movementY || 0;
+    if (dx !== 0 || dy !== 0) {
+      mouseStickX += dx * 0.0038;
+      mouseStickY -= dy * 0.0038;
+      const len = Math.hypot(mouseStickX, mouseStickY);
+      if (len > 1) {
+        mouseStickX /= len;
+        mouseStickY /= len;
+      }
+    }
+  }
 });
 
 canvas.addEventListener('pointerup', (event) => {
@@ -1239,16 +1546,18 @@ function updateChaseRigBasis(
 
   let targetAeroBlend = 0;
   if (!inChimney && !crashed) {
-    const pitchTrigger = THREE.MathUtils.clamp((Math.abs(heliFwd.y) - 0.35) / 0.35, 0, 1);
-    const bankTrigger = THREE.MathUtils.clamp((0.7 - heliUp.y) / 0.45, 0, 1);
-    const modeTrigger = inverted || turbo || acroActive ? 1 : 0;
+    const pitchTrigger = THREE.MathUtils.clamp((Math.abs(heliFwd.y) - 0.58) / 0.28, 0, 1);
+    const bankTrigger = THREE.MathUtils.clamp((0.55 - heliUp.y) / 0.4, 0, 1);
+    const acroTiltTrigger =
+      acroActive && (Math.abs(heliFwd.y) > 0.32 || heliUp.y < 0.82) ? 1 : 0;
+    const modeTrigger = inverted ? 1 : acroTiltTrigger;
     targetAeroBlend = Math.max(pitchTrigger, bankTrigger, modeTrigger);
   }
 
   if (instant) {
     aeroBlend = targetAeroBlend;
   } else {
-    const aeroLerp = 1 - Math.exp(-(targetAeroBlend > aeroBlend ? 4.5 : 2.8) * dt);
+    const aeroLerp = 1 - Math.exp(-(targetAeroBlend > aeroBlend ? 5.5 : 2.6) * dt);
     aeroBlend = THREE.MathUtils.lerp(aeroBlend, targetAeroBlend, aeroLerp);
   }
 
@@ -1379,13 +1688,22 @@ function updateHUD() {
     gLoad = 1.0,
   } = windfox.state;
 
-  const altFeet = Math.min(9999, Math.max(0, Math.round(position.y * 12)));
+  const altFeet = Math.min(99999, Math.max(0, Math.round(position.y * 12)));
   const mph = Math.min(999, Math.round(speed * 2.236936));
 
   // Convert Three.js yaw (0 = -Z North) to compass degrees (0..359)
   const headingDeg = (Math.round((((-yaw * 180) / Math.PI) % 360 + 360) % 360)) % 360;
 
-  altDisplay.setText(String(altFeet).padStart(4, '0'));
+  altDisplay.setText(String(altFeet).padStart(5, '0'));
+  if (altPointerEl) {
+    const altRatio = Math.min(1, Math.max(0, altFeet / ALT_CEILING_FEET));
+    const altNorm = Math.pow(altRatio, 0.45);
+    const ptrY = Math.round((ALT_PTR_BOTTOM_Y - altNorm * (ALT_PTR_BOTTOM_Y - ALT_PTR_TOP_Y)) * 10) / 10;
+    if (ptrY !== lastAltPtrY) {
+      lastAltPtrY = ptrY;
+      altPointerEl.style.transform = `translate3d(0, ${ptrY}px, 0)`;
+    }
+  }
   spdDisplay.setText(String(mph).padStart(3, '0'));
   spdUnitDisplay.setText('MPH ');
   hdgDisplay.setText(`${String(headingDeg).padStart(3, '0')}°`);
@@ -1453,6 +1771,19 @@ function updateHUD() {
   if (isHighG !== lastHighGCls) {
     lastHighGCls = isHighG;
     hudEl.classList.toggle('high-g', isHighG);
+  }
+  if (mouseCyclicEnabled !== lastMouseCyclicCls) {
+    lastMouseCyclicCls = mouseCyclicEnabled;
+    hudEl.classList.toggle('mouse-cyclic', mouseCyclicEnabled);
+  }
+  if (reticleStickEl) {
+    const stickTransform = mouseCyclicEnabled
+      ? `translate3d(${(mouseStickX * 26).toFixed(1)}px, ${(-mouseStickY * 26).toFixed(1)}px, 0)`
+      : 'translate3d(0px, 0px, 0)';
+    if (stickTransform !== lastReticleStickTransform) {
+      lastReticleStickTransform = stickTransform;
+      reticleStickEl.style.transform = stickTransform;
+    }
   }
 
   const hullPctVal = Math.max(0, Math.round((hull / (maxHull || 100)) * 100));
@@ -1565,10 +1896,13 @@ function updateHUD() {
     if (showToast !== lastToastVisible) {
       lastToastVisible = showToast;
       hudToastEl.classList.toggle('is-hidden', !showToast);
+      if (!showToast) {
+        cancelToastTypewriter();
+      }
     }
     if (showToast && hudMission.killMessage !== lastToastText) {
       lastToastText = hudMission.killMessage;
-      hudToastEl.textContent = hudMission.killMessage;
+      typewriteToast(hudToastEl, hudMission.killMessage);
     }
   }
 
@@ -1681,6 +2015,7 @@ function animate(now) {
 
   if (!levelStarted) {
     menuGrid.update(dt);
+    menuShowcase.update(dt);
     const introAnimating = menuGrid.isAnimatingIntro();
     const modelReady = Boolean(windfox.state.modelLoaded);
     const lairReady = Boolean(desert.lair.loaded);
@@ -1713,7 +2048,7 @@ function animate(now) {
     return;
   }
 
-  const input = readInput();
+  const input = readInput(dt);
   windfox.update(dt, input, desert.getGroundHeight, desert.lair);
   cockpitAudio.update(dt, windfox.state, input);
 
@@ -1746,7 +2081,12 @@ function animate(now) {
   }
 
   // Fire weapons toward center crosshair / locked smuggling truck (gated on cannon cooldown)
-  const canCannon = input.fireCannon && mission.canFireCannon();
+  const isFiringCannon = !windfox.state.crashed && input.fireCannon && !mission.isGunOverheated();
+  if (!isFiringCannon) {
+    mission.syncCannonTriggerReleased();
+  }
+  const canCannon = isFiringCannon && mission.canFireCannon();
+  cockpitAudio.setCannonFiring(isFiringCannon, canCannon);
   if (!windfox.state.crashed && (canCannon || input.fireMissile)) {
     windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
     const locked = mission.getLockedTruck();
@@ -1761,6 +2101,7 @@ function animate(now) {
 
   mission.update(dt, windfox.state, camera, windfox.applyDamage, windfox.getWeaponMuzzles);
   desert.update(windfox.state.position, dt);
+  updateLairLighting(windfox.state.position, windfox.state.inLair, dt);
   const emerged = Boolean(windfox.state.hasExitedLair);
   tacticalRadar.update(
     dt,
@@ -1946,6 +2287,7 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   renderer.setSize(viewportWidth, viewportHeight);
   menuGrid.resize(viewportWidth, viewportHeight);
+  menuShowcase.resize(viewportWidth, viewportHeight);
   attitudeHud.resize(viewportWidth, viewportHeight);
   needsStaticRender = true;
 });
@@ -1956,6 +2298,11 @@ function cleanupAudioOnUnload() {
   if (rafId !== null) {
     cancelAnimationFrame(rafId);
     rafId = null;
+  }
+  try {
+    menuShowcase.dispose();
+  } catch {
+    // Ignore teardown errors
   }
   try {
     menuMusic.stop(0);

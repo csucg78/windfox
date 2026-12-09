@@ -4,7 +4,7 @@ import { sampleCanyonCenterX, sampleEastCanyonZ, sampleWestCanyonZ } from './ter
 const TRUCK_COUNT = 15;
 const HAULER_COUNT = 12;
 const CHIPS_PER_TRUCK = 8000;
-const CANNON_COOLDOWN = 0.062; // ~16 rounds/sec
+const CANNON_COOLDOWN = 0.1035; // ~9.66 rounds/sec (580 RPM), synced to chaingun burst audio
 const MISSILE_COOLDOWN = 1.25;
 const SALVO_COOLDOWN = 1.05;
 const CANNON_SPEED = 360;
@@ -1039,10 +1039,11 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
   function fireCannon(leftPos, rightPos, aimPoint) {
     if (cannonCooldown > 0 || state.gunOverheated) return false;
-    cannonCooldown = CANNON_COOLDOWN;
+    // Preserve sub-frame remainder during sustained bursts so bullet cadence stays locked to audio
+    cannonCooldown = Math.max(-CANNON_COOLDOWN * 0.5, cannonCooldown) + CANNON_COOLDOWN;
     barrelToggle = !barrelToggle;
 
-    state.gunHeat = Math.min(1, state.gunHeat + 0.032);
+    state.gunHeat = Math.min(1, state.gunHeat + 0.053);
     if (state.gunHeat >= 1) {
       state.gunOverheated = true;
       state.killMessage = '30MM CHAIN GUNS OVERHEATED — COOLING DOWN';
@@ -1178,7 +1179,9 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     if (!state.complete) {
       state.elapsedTime += clampedDt;
     }
-    if (cannonCooldown > 0) cannonCooldown = Math.max(0, cannonCooldown - clampedDt);
+    if (cannonCooldown > -CANNON_COOLDOWN) {
+      cannonCooldown = Math.max(-CANNON_COOLDOWN, cannonCooldown - clampedDt);
+    }
     if (missileCooldown > 0) missileCooldown = Math.max(0, missileCooldown - clampedDt);
     if (salvoCooldown > 0) salvoCooldown = Math.max(0, salvoCooldown - clampedDt);
     if (lockToneTimer > 0) lockToneTimer = Math.max(0, lockToneTimer - clampedDt);
@@ -1550,8 +1553,8 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
                 audio.playExplosion(playerPos.distanceTo(_tmpTarget));
               }
             } else {
-              damageTruck(truck, 24, playerPos);
-              applySplashDamage(_tmpTarget, 6, 10, playerPos, truck);
+              damageTruck(truck, 36, playerPos);
+              applySplashDamage(_tmpTarget, 6, 14, playerPos, truck);
               spawnImpactSparks(_tmpTarget, 0.95);
             }
             hit = true;
@@ -1583,7 +1586,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
             }
           } else {
             if (proj.type === 'cannon') {
-              applySplashDamage(_tmpNext, 6, 10, playerPos);
+              applySplashDamage(_tmpNext, 6, 14, playerPos);
             }
             spawnImpactSparks(_tmpNext, 0.75);
           }
@@ -2096,10 +2099,22 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     return cannonCooldown <= 0 && !state.gunOverheated;
   }
 
+  function isGunOverheated() {
+    return state.gunOverheated;
+  }
+
+  function syncCannonTriggerReleased() {
+    if (cannonCooldown < 0) {
+      cannonCooldown = 0;
+    }
+  }
+
   return {
     state,
     briefing,
     canFireCannon,
+    isGunOverheated,
+    syncCannonTriggerReleased,
     fireCannon,
     fireMissile,
     spawnCrashExplosion,

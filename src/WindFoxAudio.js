@@ -14,6 +14,13 @@ const ROCKET_SAMPLE_URLS = [
   './audio/rocket_launch_2.mp3',
   './audio/rocket_launch_3.mp3',
 ];
+const CHAINGUN_SAMPLE_URLS = [
+  './audio/chaingun_burst_1.mp3',
+  './audio/chaingun_burst_2.mp3',
+  './audio/chaingun_burst_3.mp3',
+];
+// Active firing windows (before reverb tail) aligned to the 103.5ms (~9.66 Hz) round period
+const CHAINGUN_BURST_ACTIVE_DURATIONS = [4.347, 2.898, 3.312];
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -56,6 +63,8 @@ export class WindFoxAudio {
     this._extBufferPromise = null;
     this._extSource = null;
     this._extLoaded = false;
+    this._uiCtx = null;
+    this._lastTypeTime = 0;
     this._lastExtGain = -1;
     this._lastExtRate = -1;
     this._lastExtShelfGain = -999;
@@ -63,6 +72,11 @@ export class WindFoxAudio {
     this._rocketBufferPromises = null;
     this._rocketAudioBuffers = [null, null, null];
     this._rocketIndex = 0;
+    this._chaingunBufferPromises = null;
+    this._chaingunAudioBuffers = [null, null, null];
+    this._chaingunIndex = 0;
+    this._activeChaingun = null;
+    this._cannonFiring = false;
     this._paramAccum = 0;
     this._forceParamSync = true;
     this._prefetchCockpitSample();
@@ -71,6 +85,7 @@ export class WindFoxAudio {
     this._prefetchGearSample();
     this._prefetchExternalHover();
     this._prefetchRocketSamples();
+    this._prefetchChaingunSamples();
   }
 
   _fetchAudioBytes(url) {
@@ -120,6 +135,13 @@ export class WindFoxAudio {
       this._rocketBufferPromises = ROCKET_SAMPLE_URLS.map((url) => this._fetchAudioBytes(url));
     }
     return this._rocketBufferPromises;
+  }
+
+  _prefetchChaingunSamples() {
+    if (!this._chaingunBufferPromises) {
+      this._chaingunBufferPromises = CHAINGUN_SAMPLE_URLS.map((url) => this._fetchAudioBytes(url));
+    }
+    return this._chaingunBufferPromises;
   }
 
   _computeLairTargetGain(state) {
@@ -192,6 +214,7 @@ export class WindFoxAudio {
     if (this.muted) {
       this._stopAfterburnerEngage(0.05);
       this._stopGearCycle(0.04);
+      this._stopChaingunBurst(0.02);
     } else {
       this.unlock();
       this._forceParamSync = true;
@@ -653,6 +676,129 @@ export class WindFoxAudio {
     this._decodeAfterburnerSample();
     this._decodeGearSample();
     this._decodeRocketSamples();
+    this._decodeChaingunSamples();
+  }
+
+  _decodeChaingunSamples() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const promises = this._prefetchChaingunSamples();
+    for (let i = 0; i < promises.length; i++) {
+      promises[i]
+        .then((arrayBuf) => {
+          if (!arrayBuf || !this.ctx || this.ctx !== ctx) return null;
+          return ctx.decodeAudioData(arrayBuf.slice(0));
+        })
+        .then((decoded) => {
+          if (decoded && this.ctx === ctx) {
+            this._chaingunAudioBuffers[i] = decoded;
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  _hasChaingunSamples() {
+    for (let i = 0; i < this._chaingunAudioBuffers.length; i++) {
+      if (this._chaingunAudioBuffers[i]) return true;
+    }
+    return false;
+  }
+
+  _startChaingunBurst() {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return false;
+    }
+    const len = this._chaingunAudioBuffers.length;
+    let pickedIdx = -1;
+    for (let k = 0; k < len; k++) {
+      const idx = (this._chaingunIndex + k) % len;
+      if (this._chaingunAudioBuffers[idx]) {
+        pickedIdx = idx;
+        break;
+      }
+    }
+    if (pickedIdx < 0) return false;
+
+    this._chaingunIndex = (pickedIdx + 1) % len;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const src = ctx.createBufferSource();
+    src.buffer = this._chaingunAudioBuffers[pickedIdx];
+
+    const gain = ctx.createGain();
+    const peak = this.interiorActive ? 0.58 : 0.72;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
+    src.connect(gain);
+    gain.connect(this._nodes.sfxBus);
+
+    const activeRef = {
+      src,
+      gain,
+      startTime: now,
+      activeDuration: CHAINGUN_BURST_ACTIVE_DURATIONS[pickedIdx] || 3.0,
+    };
+    this._activeChaingun = activeRef;
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+      if (this._activeChaingun === activeRef) {
+        this._activeChaingun = null;
+      }
+    };
+    src.start(now);
+    return true;
+  }
+
+  _stopChaingunBurst(fadeTau = 0.032) {
+    const active = this._activeChaingun;
+    if (!active || !this.ctx) return;
+    this._activeChaingun = null;
+    const now = this.ctx.currentTime;
+    try {
+      active.gain.gain.cancelScheduledValues(now);
+      active.gain.gain.setTargetAtTime(0.0001, now, fadeTau);
+      active.src.stop(now + fadeTau * 5.0);
+    } catch {
+      // Ignore already-stopped source
+    }
+  }
+
+  /**
+   * Drives rotating 3-burst 30mm chaingun audio synced to trigger state.
+   */
+  setCannonFiring(firing, canStart = true) {
+    const active = Boolean(firing);
+    this._cannonFiring = active;
+    if (!active) {
+      if (this._activeChaingun) {
+        this._stopChaingunBurst(0.032);
+      }
+      return;
+    }
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      if (this._activeChaingun) {
+        this._stopChaingunBurst(0.02);
+      }
+      return;
+    }
+    if (!this._hasChaingunSamples()) return;
+
+    const current = this._activeChaingun;
+    if (!current) {
+      if (canStart) {
+        this._startChaingunBurst();
+      }
+    } else if (this.ctx.currentTime - current.startTime >= current.activeDuration) {
+      // Seamless rotation to the next burst sample when held past active fire duration
+      this._stopChaingunBurst(0.025);
+      this._startChaingunBurst();
+    }
   }
 
   _decodeRocketSamples() {
@@ -948,6 +1094,10 @@ export class WindFoxAudio {
    */
   playCannonShot() {
     if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    // Real rotating chaingun burst samples handle cannon audio once decoded
+    if (this._hasChaingunSamples()) {
       return;
     }
     const ctx = this.ctx;
@@ -1400,6 +1550,79 @@ export class WindFoxAudio {
   }
 
   /**
+   * 1980s electronic terminal character chirp (5-step square-wave micro-arpeggio).
+   * Works both in-flight (via sfxBus) and on the menu screen (via a lightweight
+   * dedicated UI AudioContext so suspended helicopter loops stay silent).
+   * @param {string} [char='a'] - Character being revealed; whitespace is silent.
+   * @param {number} [volume=0.08] - Peak gain (6–9.5 kHz is perceptually loud).
+   */
+  playTypingChar(char = 'a', volume = 0.08) {
+    if (this.muted) return;
+    if (char && /\s/.test(char)) return;
+
+    let ctx = null;
+    let destination = null;
+
+    if (this.ready && this.ctx && this.ctx.state === 'running' && this._nodes && this._nodes.sfxBus) {
+      ctx = this.ctx;
+      destination = this._nodes.sfxBus;
+    } else {
+      const AudioCtx =
+        typeof window !== 'undefined' ? window.AudioContext || window.webkitAudioContext : null;
+      if (!AudioCtx) return;
+      if (!this._uiCtx) {
+        try {
+          this._uiCtx = new AudioCtx();
+        } catch {
+          return;
+        }
+      }
+      if (this._uiCtx.state === 'suspended') {
+        this._uiCtx.resume().catch(() => {});
+        return;
+      }
+      if (this._uiCtx.state !== 'running') return;
+      ctx = this._uiCtx;
+      destination = this._uiCtx.destination;
+    }
+
+    const now = ctx.currentTime;
+    // Throttle so rapid text reveals match the ~20 Hz cadence without stacking
+    if (now - this._lastTypeTime < 0.042 && now >= this._lastTypeTime) {
+      return;
+    }
+    this._lastTypeTime = now;
+
+    const steps = [6375, 7260, 8330, 9560, 5512];
+    const stepDur = 0.0062;
+    const totalDur = steps.length * stepDur;
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'square';
+    for (let i = 0; i < steps.length; i++) {
+      osc.frequency.setValueAtTime(steps[i], now + i * stepDur);
+    }
+
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(4500, now);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume * 0.8, now + 0.0015);
+    gain.gain.linearRampToValueAtTime(volume, now + totalDur - 0.004);
+    gain.gain.linearRampToValueAtTime(0.0001, now + totalDur + 0.005);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(destination);
+
+    osc.start(now);
+    osc.stop(now + totalDur + 0.007);
+  }
+
+  /**
    * 1980s dual-tone avionics confirmation chirp on SAS <-> ACRO flight mode transition.
    * Routed through sfxBus so it is audible in both external and cockpit views when unmuted.
    */
@@ -1845,6 +2068,19 @@ export class WindFoxAudio {
     this._lastExtLpfFreq = -1;
     this._rocketAudioBuffers = [null, null, null];
     this._rocketIndex = 0;
+    if (this._activeChaingun) {
+      try {
+        this._activeChaingun.src.stop();
+        this._activeChaingun.src.disconnect();
+        this._activeChaingun.gain.disconnect();
+      } catch {
+        // Ignore already-stopped node
+      }
+      this._activeChaingun = null;
+    }
+    this._chaingunAudioBuffers = [null, null, null];
+    this._chaingunIndex = 0;
+    this._cannonFiring = false;
     this.initializedFlags = false;
     this.prevFlightMode = 'sas';
     this.ready = false;
@@ -1856,6 +2092,15 @@ export class WindFoxAudio {
         // Ignore close errors
       }
       this.ctx = null;
+    }
+
+    if (this._uiCtx) {
+      try {
+        this._uiCtx.close();
+      } catch {
+        // Ignore close errors
+      }
+      this._uiCtx = null;
     }
   }
 }

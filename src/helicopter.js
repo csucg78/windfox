@@ -181,6 +181,8 @@ export function createWindFox() {
   const localFwd = new THREE.Vector3(0, 0, -1);
   const localUp = new THREE.Vector3(0, 1, 0);
   const localRight = new THREE.Vector3(1, 0, 0);
+  const horizFwd = new THREE.Vector3(0, 0, -1);
+  const horizRight = new THREE.Vector3(1, 0, 0);
   const targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const targetQuat = new THREE.Quaternion();
   const errQuat = new THREE.Quaternion();
@@ -208,6 +210,10 @@ export function createWindFox() {
   let podCtx = null;
   let podTex = null;
   let podCrtTimer = 0;
+  let pitchHoldTimer = 0;
+  let rollHoldTimer = 0;
+  let lastPitchSign = 0;
+  let lastRollSign = 0;
 
   group.position.copy(state.position);
 
@@ -254,6 +260,8 @@ export function createWindFox() {
       const seenMats = new Set();
       model.traverse((child) => {
         if (!child.isMesh || !child.material) return;
+        child.castShadow = true;
+        child.receiveShadow = true;
         if (child === canopyGlazing || child.name === 'Airwolf_Canopy_Glazing') return;
         const mats = Array.isArray(child.material) ? child.material : [child.material];
         for (const m of mats) {
@@ -1142,6 +1150,10 @@ export function createWindFox() {
     gHeadOffsetY = 0;
     gHeadOffsetZ = 0;
     podCrtTimer = 0;
+    pitchHoldTimer = 0;
+    rollHoldTimer = 0;
+    lastPitchSign = 0;
+    lastRollSign = 0;
     resetWingTrails();
     state.smokeBurstPositions.length = 0;
 
@@ -1497,6 +1509,22 @@ export function createWindFox() {
     const inYaw = THREE.MathUtils.clamp(input.yaw || 0, -1, 1);
     const inVertical = THREE.MathUtils.clamp(input.vertical || 0, -1, 1);
     const acroHold = Boolean(input.acroHold);
+    const analogCyclic = Boolean(input.analogCyclic);
+
+    const pitchSign = Math.abs(inThrust) > 0.05 ? Math.sign(inThrust) : 0;
+    if (pitchSign !== 0 && pitchSign === lastPitchSign) {
+      pitchHoldTimer += clampedDt;
+    } else {
+      pitchHoldTimer = 0;
+      lastPitchSign = pitchSign;
+    }
+    const rollSign = Math.abs(inStrafe) > 0.05 ? Math.sign(inStrafe) : 0;
+    if (rollSign !== 0 && rollSign === lastRollSign) {
+      rollHoldTimer += clampedDt;
+    } else {
+      rollHoldTimer = 0;
+      lastRollSign = rollSign;
+    }
 
     // Interpolate gear & weapons animation progress (skip mixer work when stationary)
     const prevGearProgress = state.gearProgress;
@@ -1583,10 +1611,27 @@ export function createWindFox() {
     const onGround =
       state.position.y <= floorPreview + 0.15 && state.gearDown && inVertical <= 0;
     const inLairGuard = Boolean(state.inLair);
-    state.acroActive =
+    const fullAcro =
       !inLairGuard &&
       !state.gearSpinOut &&
-      (state.flightMode === 'acro' || (!state.gearDown && (state.turbo || acroHold)));
+      (state.flightMode === 'acro' || (!state.gearDown && acroHold));
+    const turboLooping =
+      !inLairGuard &&
+      !state.gearSpinOut &&
+      state.flightMode === 'sas' &&
+      state.turbo &&
+      !state.gearDown &&
+      !acroHold &&
+      inThrust < -0.12;
+    const turboRolling =
+      !inLairGuard &&
+      !state.gearSpinOut &&
+      state.flightMode === 'sas' &&
+      state.turbo &&
+      !state.gearDown &&
+      !acroHold &&
+      Math.abs(inStrafe) > 0.12;
+    state.acroActive = fullAcro || turboLooping || turboRolling;
 
     const preSpeed = state.velocity.length();
     const preVelFwd = state.velocity.dot(localFwd);
@@ -1654,14 +1699,26 @@ export function createWindFox() {
         inYaw * 1.15 * rotorAuthority,
         groundLerp
       );
-    } else if (state.acroActive) {
-      // Unlocked 360-degree rate-command cyclic
-      const targetPitchRate = -inThrust * (state.turbo ? 1.88 : 2.18);
-      const targetRollRate = -inStrafe * 3.0;
+    } else if (fullAcro) {
+      // Full manual 6-DOF rate-command cyclic (precision tap-vs-hold ramp for keyboard, curved response for analog)
+      const pitchRamp = analogCyclic
+        ? 1.0
+        : 0.28 + 0.72 * THREE.MathUtils.smoothstep(pitchHoldTimer, 0.04, 0.34);
+      const rollRamp = analogCyclic
+        ? 1.0
+        : 0.28 + 0.72 * THREE.MathUtils.smoothstep(rollHoldTimer, 0.04, 0.34);
+      const shapedThrust = analogCyclic
+        ? Math.sign(inThrust) * (0.35 * Math.abs(inThrust) + 0.65 * inThrust * inThrust)
+        : inThrust * pitchRamp;
+      const shapedStrafe = analogCyclic
+        ? Math.sign(inStrafe) * (0.35 * Math.abs(inStrafe) + 0.65 * inStrafe * inStrafe)
+        : inStrafe * rollRamp;
+      const targetPitchRate = -shapedThrust * (state.turbo ? 1.95 : 2.15);
+      const targetRollRate = -shapedStrafe * 3.0;
       const targetYawRate =
         inYaw * yawMaxRate * (0.3 + 0.7 * rotorAuthority) + weathercockRate;
-      const pitchAlpha = 1 - Math.exp(-(inThrust !== 0 ? 9.5 : 7.5) * clampedDt);
-      const rollAlpha = 1 - Math.exp(-(inStrafe !== 0 ? 10.5 : 8.5) * clampedDt);
+      const pitchAlpha = 1 - Math.exp(-(inThrust !== 0 ? 9.0 : 8.0) * clampedDt);
+      const rollAlpha = 1 - Math.exp(-(inStrafe !== 0 ? 10.0 : 8.5) * clampedDt);
       const yawAlpha = 1 - Math.exp(-7.0 * clampedDt);
       state.angularVelocity.x = THREE.MathUtils.lerp(
         state.angularVelocity.x,
@@ -1678,19 +1735,59 @@ export function createWindFox() {
         targetYawRate,
         yawAlpha
       );
-    } else {
-      // SAS angle-command & auto-level (smooth ~0.9s recovery from inverted/steep angles)
-      const maxPitch = inLairGuard || state.gearDown ? 0.5236 : 0.7854;
-      const maxRoll = inLairGuard || state.gearDown ? 0.6981 : 1.0123;
-      const targetPitchAngle = -inThrust * maxPitch;
-      const speedRatio = THREE.MathUtils.clamp(preSpeed / 45, 0, 1);
-      const coordBank =
-        !inLairGuard && !state.gearDown ? inYaw * 0.36 * speedRatio : 0;
-      const targetRollAngle = THREE.MathUtils.clamp(
-        -inStrafe * maxRoll + coordBank,
-        -maxRoll,
-        maxRoll
+    } else if (turboLooping || turboRolling) {
+      // SAS Turbo aerobatics: F+S pulls a 360° loop, F+Q/E executes a 360° barrel roll
+      const loopRamp = analogCyclic
+        ? 1.0
+        : 0.55 + 0.45 * THREE.MathUtils.smoothstep(pitchHoldTimer, 0.02, 0.18);
+      const rollRamp = analogCyclic
+        ? 1.0
+        : 0.55 + 0.45 * THREE.MathUtils.smoothstep(rollHoldTimer, 0.02, 0.18);
+      const targetPitchRate = turboLooping ? -inThrust * 2.15 * loopRamp : 0;
+      const targetRollRate = turboRolling ? -inStrafe * 3.4 * rollRamp : 0;
+      const targetYawRate =
+        inYaw * yawMaxRate * (0.3 + 0.7 * rotorAuthority) + weathercockRate;
+      const pitchAlpha = 1 - Math.exp(-(turboLooping ? 9.5 : 8.5) * clampedDt);
+      const rollAlpha = 1 - Math.exp(-(turboRolling ? 10.5 : 8.5) * clampedDt);
+      state.angularVelocity.x = THREE.MathUtils.lerp(
+        state.angularVelocity.x,
+        targetPitchRate,
+        pitchAlpha
       );
+      state.angularVelocity.z = THREE.MathUtils.lerp(
+        state.angularVelocity.z,
+        targetRollRate,
+        rollAlpha
+      );
+      state.angularVelocity.y = THREE.MathUtils.lerp(
+        state.angularVelocity.y,
+        targetYawRate,
+        1 - Math.exp(-7.0 * clampedDt)
+      );
+    } else {
+      // SAS angle-command & auto-level (includes F/W+F level Turbo cruise, F+Space/Shift zoom/dive, and upright recovery)
+      let targetPitchAngle;
+      let targetRollAngle;
+      if (state.turbo && !inLairGuard && !state.gearDown) {
+        if (Math.abs(inVertical) > 0.1) {
+          targetPitchAngle = inVertical > 0 ? 0.56 * inVertical : 0.48 * inVertical;
+        } else {
+          targetPitchAngle = -0.01;
+        }
+        targetRollAngle = THREE.MathUtils.clamp(inYaw * 0.58, -0.62, 0.62);
+      } else {
+        const maxPitch = inLairGuard || state.gearDown ? 0.28 : 0.38;
+        const maxRoll = inLairGuard || state.gearDown ? 0.34 : 0.56;
+        targetPitchAngle = -inThrust * maxPitch;
+        const speedRatio = THREE.MathUtils.clamp(preSpeed / 45, 0, 1);
+        const coordBank =
+          !inLairGuard && !state.gearDown ? inYaw * 0.34 * speedRatio : 0;
+        targetRollAngle = THREE.MathUtils.clamp(
+          -inStrafe * maxRoll + coordBank,
+          -maxRoll,
+          maxRoll
+        );
+      }
 
       targetEuler.set(targetPitchAngle, state.yaw, targetRollAngle, 'YXZ');
       targetQuat.setFromEuler(targetEuler);
@@ -1751,7 +1848,7 @@ export function createWindFox() {
     const igeBonus = 0.22 * igeFactor;
     const etlBonus = 0.14 * THREE.MathUtils.smoothstep(preSpeed, 8, 22);
     const altAirFactor =
-      1.0 - 0.72 * THREE.MathUtils.smoothstep(state.position.y, 750, 1050);
+      1.0 - 0.72 * THREE.MathUtils.smoothstep(state.position.y, 5000, 6833);
 
     // Smooth collective spool
     const collRate = inVertical !== 0 ? 3.2 : 4.0;
@@ -1797,11 +1894,20 @@ export function createWindFox() {
       rotorLiftMag *= Math.max(0.08, 1 - spinOutTimer * 0.95);
     }
 
-    // Swashplate cyclic disc lead in upright flight for crisp hover & gun-run responsiveness
+    // Swashplate cyclic disc lead in upright flight (altitude-neutral horizontal thrust in SAS cruise)
     const cyclicAuthority =
       Math.max(0, localUp.y) * rotorAuthority * (onGround ? 0.35 : 1.0);
-    const discFwdAccel = !state.turbo ? state.cyclicPitch * 6.5 * cyclicAuthority : 0;
-    const discRightAccel = !state.turbo ? state.cyclicRoll * 9.5 * cyclicAuthority : 0;
+    const useHorizCyclic = sasUpright && !state.acroActive && !state.turbo;
+    const discFwdAccel = useHorizCyclic
+      ? state.cyclicPitch * 22.0 * cyclicAuthority
+      : !state.turbo
+        ? state.cyclicPitch * 6.5 * cyclicAuthority
+        : 0;
+    const discRightAccel = useHorizCyclic
+      ? state.cyclicRoll * 16.0 * cyclicAuthority
+      : !state.turbo
+        ? state.cyclicRoll * 9.5 * cyclicAuthority
+        : 0;
 
     // Twin Turbojets strictly along localFwd up to 300 mph in any 3D direction
     const turboAccel = state.turbo
@@ -1838,15 +1944,21 @@ export function createWindFox() {
       upDrag = 0;
     }
 
-    const accelFwd = turboAccel + discFwdAccel + fwdDrag;
-    const accelRight = discRightAccel + latDrag;
+    const accelFwd = turboAccel + (useHorizCyclic ? 0 : discFwdAccel) + fwdDrag;
+    const accelRight = (useHorizCyclic ? 0 : discRightAccel) + latDrag;
     const accelUp = rotorLiftMag + wingAccel + upDrag;
 
-    // Apply gravity + body-axis aerodynamic/propulsive accelerations
+    // Apply gravity + body-axis (and altitude-neutral SAS horizontal) accelerations
     state.velocity.y -= GRAVITY * clampedDt;
     state.velocity.addScaledVector(localFwd, accelFwd * clampedDt);
     state.velocity.addScaledVector(localRight, accelRight * clampedDt);
     state.velocity.addScaledVector(localUp, accelUp * clampedDt);
+    if (useHorizCyclic) {
+      horizFwd.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+      horizRight.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+      state.velocity.addScaledVector(horizFwd, discFwdAccel * clampedDt);
+      state.velocity.addScaledVector(horizRight, discRightAccel * clampedDt);
+    }
 
     if (rotorHForceDrag > 0 && preSpeed > 1e-3) {
       const hSpeed = Math.hypot(state.velocity.x, state.velocity.z);
@@ -1861,8 +1973,12 @@ export function createWindFox() {
     // SAS Vertical Assist & light ACRO vertical damping (disabled during spin-out)
     if (!state.gearSpinOut) {
       if (sasUpright && !state.acroActive) {
-        const sasVertDamp = Math.abs(inVertical) < 0.05 ? 2.8 : 1.35;
-        state.velocity.y *= Math.exp(-sasVertDamp * clampedDt);
+        if (!state.turbo) {
+          const sasVertDamp = Math.abs(inVertical) < 0.05 ? 3.8 : 1.35;
+          state.velocity.y *= Math.exp(-sasVertDamp * clampedDt);
+        } else if (Math.abs(inVertical) < 0.05) {
+          state.velocity.y *= Math.exp(-1.4 * clampedDt);
+        }
       } else if (state.flightMode === 'acro' && !state.acroActive) {
         const lairVertDamp = Math.abs(inVertical) < 0.05 ? 2.6 : 1.35;
         state.velocity.y *= Math.exp(-lairVertDamp * clampedDt);
@@ -2048,8 +2164,8 @@ export function createWindFox() {
       return;
     }
 
-    // Hard altitude ceiling (soft thin-air lift taper is 750-1050 m)
-    const maxAltitude = 1200;
+    // Hard altitude ceiling: 89,000 ft pressurized (at 12 ft/unit; thin-air lift taper 60k-82k ft)
+    const maxAltitude = 89000 / 12;
     if (state.position.y > maxAltitude) {
       state.position.y = maxAltitude;
       if (state.velocity.y > 0) {

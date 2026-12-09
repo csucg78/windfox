@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createDesertTumbleweeds } from './tumbleweeds.js';
+import { createDesertVehicleTracks } from './tracks.js';
 
 const CHUNK_SIZE = 320;
 const CHUNK_SEGMENTS = 32;
@@ -369,17 +371,78 @@ const LAIR_SCALE = 1.35;
 const LAIR_RIM_Y = 36 * LAIR_SCALE; // 48.6m chimney rim height
 const LAIR_OUTER_RADIUS = 74;
 
+function createLairVolumetricBeamMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uIntensity: { value: 1.0 },
+      uColorCore: { value: new THREE.Color(0x9ec8f2) },
+      uColorMist: { value: new THREE.Color(0x3a6ea8) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vLocalY;
+
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vLocalY = worldPos.y;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      uniform vec3 uColorCore;
+      uniform vec3 uColorMist;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vLocalY;
+
+      void main() {
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        // Soft Fresnel fade so volumetric cone edges dissolve into the dark cavern
+        float edge = pow(abs(dot(normalize(vWorldNormal), viewDir)), 1.65);
+
+        // Height gradient: brighter misty skylight higher up, soft dispersal near floor
+        float h = clamp(vLocalY / 44.0, 0.0, 1.0);
+        float bottomFade = smoothstep(0.0, 0.14, h);
+        float topFade = 1.0 - smoothstep(0.76, 1.0, h);
+        float heightProfile = mix(0.42, 1.0, smoothstep(0.05, 0.65, h)) * bottomFade * topFade;
+
+        // Subtle drifting cavern mist wisps inside the light shaft
+        float wispA = sin(vWorldPos.x * 0.28 + uTime * 0.35 + vWorldPos.y * 0.16) * 0.5 + 0.5;
+        float wispB = sin(vWorldPos.z * 0.34 - uTime * 0.24 + vWorldPos.y * 0.22) * 0.5 + 0.5;
+        float mist = 0.72 + 0.28 * (wispA * 0.6 + wispB * 0.4);
+
+        vec3 col = mix(uColorMist, uColorCore, edge * 0.72 + h * 0.22);
+        float alpha = edge * heightProfile * mist * 0.26 * uIntensity;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+}
+
 function createAirwolfLair(scene) {
   const lairGroup = new THREE.Group();
   scene.add(lairGroup);
 
-  // Painted landing pad ring & corner markers on the cavern floor (y = 0)
-  const ringGeo = new THREE.RingGeometry(5.5, 6.2, 32);
+  // Subtle weathered landing pad markings on the cavern floor (lit by overhead spotlight only)
+  const ringGeo = new THREE.RingGeometry(5.5, 6.1, 32);
   ringGeo.rotateX(-Math.PI / 2);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xffb84d,
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: 0x8e7c62,
+    roughness: 0.96,
+    metalness: 0.0,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.26,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
@@ -387,34 +450,55 @@ function createAirwolfLair(scene) {
   });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.position.y = 0.06;
+  ring.receiveShadow = true;
   ring.matrixAutoUpdate = false;
   ring.updateMatrix();
   lairGroup.add(ring);
 
-  const tickGeo = new THREE.BoxGeometry(0.45, 0.04, 1.4);
-  const tickMat = new THREE.MeshBasicMaterial({ color: 0x4dff91 });
+  const tickGeo = new THREE.BoxGeometry(0.42, 0.03, 1.3);
+  const tickMat = new THREE.MeshStandardMaterial({
+    color: 0x6f7a72,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
   for (let i = 0; i < 4; i++) {
     const a = (i * Math.PI) / 2;
     const tick = new THREE.Mesh(tickGeo, tickMat);
-    tick.position.set(Math.sin(a) * 6.5, 0.06, Math.cos(a) * 6.5);
+    tick.position.set(Math.sin(a) * 6.5, 0.05, Math.cos(a) * 6.5);
     tick.rotation.y = a;
+    tick.receiveShadow = true;
     tick.matrixAutoUpdate = false;
     tick.updateMatrix();
     lairGroup.add(tick);
   }
 
-  // Dramatic Lair interior lighting: golden skylight chimney shaft + halogen work tripods
-  const shaftLight = new THREE.PointLight(0xffcb82, 3.2, 62, 1.4);
-  shaftLight.position.set(0, 26, 0);
-  lairGroup.add(shaftLight);
+  // Iconic Airwolf Lair lighting: tight overhead skylight cone + crisp shadow + cool blue cavern mist
+  const spotTarget = new THREE.Object3D();
+  spotTarget.position.set(0, 0, 0);
+  lairGroup.add(spotTarget);
 
-  const workLightA = new THREE.PointLight(0xffe1b0, 2.2, 36, 1.5);
-  workLightA.position.set(-14, 3.5, 11);
-  lairGroup.add(workLightA);
+  const spotLight = new THREE.SpotLight(0xffefd6, 108, 60, 0.34, 0.58, 1.0);
+  spotLight.position.set(0, 34, 0);
+  spotLight.target = spotTarget;
+  spotLight.castShadow = true;
+  spotLight.shadow.mapSize.set(1024, 1024);
+  spotLight.shadow.camera.near = 12;
+  spotLight.shadow.camera.far = 42;
+  spotLight.shadow.bias = -0.0004;
+  spotLight.shadow.normalBias = 0.03;
+  lairGroup.add(spotLight);
 
-  const workLightB = new THREE.PointLight(0xffe1b0, 2.2, 36, 1.5);
-  workLightB.position.set(14, 3.5, -11);
-  lairGroup.add(workLightB);
+  // Cool steel-blue atmospheric mist & rim fill kissing upper rock edges and damp floor patches
+  const mistTarget = new THREE.Object3D();
+  mistTarget.position.set(0, 1.0, 2.0);
+  lairGroup.add(mistTarget);
+
+  const mistLight = new THREE.SpotLight(0x3a78bd, 28, 54, 0.88, 0.92, 1.1);
+  mistLight.position.set(-10, 22, -6);
+  mistLight.target = mistTarget;
+  lairGroup.add(mistLight);
+
+  const beamMat = createLairVolumetricBeamMaterial();
 
   const lairInfo = {
     group: lairGroup,
@@ -424,6 +508,9 @@ function createAirwolfLair(scene) {
     rimY: LAIR_RIM_Y,
     outerRadius: LAIR_OUTER_RADIUS,
     loaded: false,
+    spotLight,
+    mistLight,
+    beamMat,
     getInnerRadius(y) {
       if (y <= 10) return 24.0;
       const t = Math.max(0, Math.min(1, (y - 10) / 14));
@@ -447,19 +534,14 @@ function createAirwolfLair(scene) {
         if (!child.isMesh) return;
 
         if (child.name === 'Lair_Chimney_Sunbeam_Volume') {
-          child.material = new THREE.MeshBasicMaterial({
-            color: 0xffc670,
-            transparent: true,
-            opacity: 0.11,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          });
+          child.material = beamMat;
+          child.renderOrder = 2;
           return;
         }
 
         if (child.name === 'Lair_Cavern_Floor_Disc') {
           child.scale.set(0.84, 1, 0.84);
+          child.receiveShadow = true;
           const mats = Array.isArray(child.material) ? child.material : [child.material];
           for (const m of mats) {
             if (m) {
@@ -472,17 +554,31 @@ function createAirwolfLair(scene) {
           return;
         }
 
+        // Cavern rocks & interior shell receive the dramatic overhead spotlight shadow
         if (
           child.name === 'Lair_Cavern_Interior_Shell' ||
-          child.name === 'Lair_Exterior_Mesa_Cliff' ||
-          child.name === 'Lair_Mesa_Chimney_Rim'
+          child.name === 'Lair_Cavern_Talus_Scree' ||
+          child.name.startsWith('Lair_V2_Photoscanned_WallRock_') ||
+          child.name.startsWith('Lair_V8_Arch_BaseBoulder_')
         ) {
-          const mats = Array.isArray(child.material) ? child.material : [child.material];
-          for (const m of mats) {
-            if (m) {
-              m.side = THREE.DoubleSide;
-              m.needsUpdate = true;
-            }
+          child.receiveShadow = true;
+        }
+
+        // Dial down halogen tripod filament glare so the cavern stays pitch-dark & moody
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const m of mats) {
+          if (!m) continue;
+          if (m.name === 'MAT_Lair_V3_Halogen_Filament') {
+            m.emissiveIntensity = 0.06;
+            m.needsUpdate = true;
+          }
+          if (
+            child.name === 'Lair_Cavern_Interior_Shell' ||
+            child.name === 'Lair_Exterior_Mesa_Cliff' ||
+            child.name === 'Lair_Mesa_Chimney_Rim'
+          ) {
+            m.side = THREE.DoubleSide;
+            m.needsUpdate = true;
           }
         }
       });
@@ -671,9 +767,17 @@ export function createDesertWorld(scene) {
     }
   }
 
-  // Initial chunk grid around origin & authentic Airwolf Lair volcanic cavern
+  // Initial chunk grid around origin, Airwolf Lair, convoy dirt tracks, and rolling desert tumbleweeds
   updateChunks(0, 0, true);
   const lair = createAirwolfLair(scene);
+  createDesertVehicleTracks(
+    scene,
+    sampleDesertHeight,
+    sampleCanyonCenterX,
+    sampleEastCanyonZ,
+    sampleWestCanyonZ
+  );
+  const tumbleweeds = createDesertTumbleweeds(scene, sampleDesertHeight);
 
   return {
     lair,
@@ -682,8 +786,9 @@ export function createDesertWorld(scene) {
     },
     update(playerPos, dt = 0) {
       skyMat.uniforms.uTime.value += dt;
-      skyGroup.position.set(playerPos.x, 0, playerPos.z);
+      skyGroup.position.set(playerPos.x, playerPos.y, playerPos.z);
       updateChunks(playerPos.x, playerPos.z, false);
+      tumbleweeds.update(playerPos, dt);
     },
   };
 }
