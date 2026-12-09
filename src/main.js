@@ -5,12 +5,15 @@ import { SegmentDisplay } from './SegmentDisplay.js';
 import { WindFoxAudio } from './WindFoxAudio.js';
 import { createLevel1Mission } from './mission.js';
 import { TacticalRadar } from './TacticalRadar.js';
+import { MenuGrid } from './MenuGrid.js';
 
 const canvas = document.getElementById('game-canvas');
 const hudEl = document.getElementById('hud');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
 const hudMissionEl = document.getElementById('hud-mission');
+const hudMissionTitleEl = document.getElementById('hud-mission-title');
+const hudTrucksTotalEl = document.getElementById('hud-trucks-total');
 const hudHullRowEl = document.getElementById('hud-hull-row');
 const hudHullFillEl = document.getElementById('hud-hull-fill');
 const hudHullPctEl = document.getElementById('hud-hull-pct');
@@ -29,12 +32,19 @@ const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const controlsOpenBtnEl = document.getElementById('hud-controls-open');
 const levelScreenEl = document.getElementById('level-screen');
+const missionListEl = document.getElementById('mission-list');
 const levelCodeEl = document.getElementById('level-code');
+const levelThreatEl = document.getElementById('level-threat');
 const levelTitleEl = document.getElementById('level-title');
 const levelSectorEl = document.getElementById('level-sector');
 const levelSummaryEl = document.getElementById('level-summary');
 const levelGoalsEl = document.getElementById('level-goals');
 const levelPromptEl = document.getElementById('level-prompt');
+const levelLoadBarEl = document.getElementById('level-load-bar-fill');
+const levelLaunchBtnEl = document.getElementById('level-launch-btn');
+const optViewBtnEl = document.getElementById('opt-view-btn');
+const optAudioBtnEl = document.getElementById('opt-audio-btn');
+const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'));
 const cockpitAudio = new WindFoxAudio();
 const tacticalRadar = new TacticalRadar(
   document.getElementById('hud-compass-canvas'),
@@ -268,33 +278,201 @@ let controlsVisible = true;
 let levelStarted = false;
 let shadersCompiled = false;
 let needsStaticRender = true;
+let selectedMissionIdx = 0;
+let preferredStartView = 'external';
+let lastLoadPctStr = '';
 
-function showLevelBriefing(briefing) {
+const MISSIONS = [
+  {
+    id: 'level1',
+    mode: 'level1',
+    playable: true,
+    code: 'MISSION 01',
+    title: mission.briefing.title,
+    sector: mission.briefing.sector,
+    summary: mission.briefing.summary,
+    goals: mission.briefing.goals,
+    badge: 'READY',
+    badgeClass: 'badge-ready',
+    threat: 'HIGH',
+    sub: 'MONUMENT CANYON · 15 TARGETS',
+  },
+  {
+    id: 'freeflight',
+    mode: 'freeflight',
+    playable: true,
+    code: 'FREE FLIGHT',
+    title: 'CANYON RECON',
+    sector: 'MONUMENT CANYON · OPEN AIRSPACE',
+    summary:
+      'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 300 MPH turbojet climbs, practice terrain-masking canyon runs, or test-fire live ordnance with no enemy convoys.',
+    goals: [
+      'Climb out of the Airwolf Lair chimney (HOLD SPACE) & retract landing gear (G)',
+      'Toggle External / Bell 222A Cockpit view (TAB) & engage Turbo (HOLD F)',
+      'Press ESC at any time to return to the Mission Select Console',
+    ],
+    badge: 'SANDBOX',
+    badgeClass: 'badge-sandbox',
+    threat: 'NONE',
+    sub: 'OPEN FLIGHT · LAIR & CANYONS',
+  },
+  {
+    id: 'level2',
+    mode: 'level1',
+    playable: false,
+    code: 'MISSION 02',
+    title: 'DESERT INTERCEPT',
+    sector: 'SECTOR 07 · CLASSIFIED CORRIDOR',
+    summary:
+      'Encrypted FIRM dossier awaiting final satellite tasking. Long-range supersonic pursuit and radar-guided air-to-air defense sweep pending clearance.',
+    goals: [
+      'Operation clearance locked pending upcoming sortie deployment',
+      'Select MISSION 01 or FREE FLIGHT to launch immediately',
+    ],
+    badge: 'CLASSIFIED',
+    badgeClass: 'badge-locked',
+    threat: 'EXTREME',
+    sub: 'LOCKED · UPCOMING SORTIE',
+  },
+  {
+    id: 'level3',
+    mode: 'level1',
+    playable: false,
+    code: 'MISSION 03',
+    title: 'REDLINE ESCORT',
+    sector: 'BLACK ROCK PASS · NIGHTFALL',
+    summary:
+      'Classified deep-canyon extraction and EW suppression corridor under heavy SAM coverage. Awaiting FIRM authorization.',
+    goals: [
+      'Operation clearance locked pending upcoming sortie deployment',
+      'Select MISSION 01 or FREE FLIGHT to launch immediately',
+    ],
+    badge: 'CLASSIFIED',
+    badgeClass: 'badge-locked',
+    threat: 'CRITICAL',
+    sub: 'LOCKED · UPCOMING SORTIE',
+  },
+];
+
+const missionCardButtons = [];
+
+function syncOptionButtons() {
+  if (optViewBtnEl) {
+    optViewBtnEl.textContent =
+      preferredStartView === 'cockpit' ? 'START VIEW: COCKPIT' : 'START VIEW: EXTERNAL';
+  }
+  if (optAudioBtnEl) {
+    optAudioBtnEl.textContent = cockpitAudio.muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
+  }
+}
+
+function selectMission(index) {
+  selectedMissionIdx = Math.max(0, Math.min(MISSIONS.length - 1, index));
+  const m = MISSIONS[selectedMissionIdx];
+
+  for (let i = 0; i < missionCardButtons.length; i++) {
+    const btn = missionCardButtons[i];
+    const selected = i === selectedMissionIdx;
+    btn.classList.toggle('is-selected', selected);
+    btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+  }
+
+  if (levelCodeEl) levelCodeEl.textContent = m.code || '';
+  if (levelThreatEl) levelThreatEl.textContent = `THREAT: ${m.threat || 'LOW'}`;
+  if (levelTitleEl) levelTitleEl.textContent = m.title || '';
+  if (levelSectorEl) levelSectorEl.textContent = m.sector || '';
+  if (levelSummaryEl) levelSummaryEl.textContent = m.summary || '';
+  if (levelGoalsEl) {
+    levelGoalsEl.innerHTML = '';
+    for (let i = 0; i < m.goals.length; i++) {
+      const li = document.createElement('li');
+      li.textContent = m.goals[i];
+      levelGoalsEl.appendChild(li);
+    }
+  }
+  if (levelLaunchBtnEl) {
+    levelLaunchBtnEl.disabled = !m.playable;
+    levelLaunchBtnEl.textContent = m.playable ? 'LAUNCH MISSION' : 'CLASSIFIED — LOCKED';
+  }
+}
+
+function renderMissionList() {
+  if (!missionListEl) return;
+  missionListEl.innerHTML = '';
+  missionCardButtons.length = 0;
+
+  for (let i = 0; i < MISSIONS.length; i++) {
+    const m = MISSIONS[i];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `mission-item${m.playable ? '' : ' is-locked'}`;
+    btn.setAttribute('role', 'option');
+    btn.setAttribute('aria-selected', i === selectedMissionIdx ? 'true' : 'false');
+    btn.innerHTML =
+      `<div class="mission-item-top">` +
+      `<span class="mission-item-code">${m.code}</span>` +
+      `<span class="mission-badge ${m.badgeClass}">${m.badge}</span>` +
+      `</div>` +
+      `<div class="mission-item-title">${m.title}</div>` +
+      `<div class="mission-item-sub">${m.sub}</div>`;
+
+    btn.addEventListener('click', () => {
+      selectMission(i);
+    });
+    btn.addEventListener('dblclick', () => {
+      selectMission(i);
+      if (m.playable) {
+        launchSelectedMission();
+      }
+    });
+
+    missionListEl.appendChild(btn);
+    missionCardButtons.push(btn);
+  }
+}
+
+function openMissionMenu() {
   levelStarted = false;
   needsStaticRender = true;
   keys.clear();
   mouseFireCannon = false;
-  if (briefing) {
-    if (levelCodeEl) levelCodeEl.textContent = briefing.code || '';
-    if (levelTitleEl) levelTitleEl.textContent = briefing.title || '';
-    if (levelSectorEl) levelSectorEl.textContent = briefing.sector || '';
-    if (levelSummaryEl) levelSummaryEl.textContent = briefing.summary || '';
-    if (levelGoalsEl) {
-      levelGoalsEl.innerHTML = '';
-      for (const goal of briefing.goals || []) {
-        const li = document.createElement('li');
-        li.textContent = goal;
-        levelGoalsEl.appendChild(li);
-      }
-    }
+  if (viewMode === 'cockpit') {
+    setViewMode('external');
   }
+  if (cockpitAudio.ctx && cockpitAudio.ctx.state === 'running') {
+    cockpitAudio.ctx.suspend().catch(() => {});
+  }
+  resetOrbitCamera();
+  windfox.resetToLair();
+  const cur = MISSIONS[selectedMissionIdx];
+  mission.reset(cur && cur.playable ? cur.mode : 'level1');
+  chasePos.set(0, 4.2, 13.5);
+  chaseTarget.set(0, 2.2, 0);
+  lastCrashVisible = null;
+  menuGrid.resize(viewportWidth, viewportHeight);
+  selectMission(selectedMissionIdx);
+  syncOptionButtons();
   if (levelScreenEl) {
     levelScreenEl.classList.remove('is-hidden');
   }
 }
 
-function dismissLevelBriefing() {
+function launchSelectedMission() {
   if (levelStarted) return;
+  const selected = MISSIONS[selectedMissionIdx];
+  if (!selected || !selected.playable) return;
+
+  keys.clear();
+  mouseFireCannon = false;
+  windfox.resetToLair();
+  mission.reset(selected.mode);
+  resetOrbitCamera();
+  setViewMode(preferredStartView);
+  if (preferredStartView === 'external') {
+    chasePos.set(0, 4.2, 13.5);
+    chaseTarget.set(0, 2.2, 0);
+  }
+  lastCrashVisible = null;
   levelStarted = true;
   if (levelScreenEl) {
     levelScreenEl.classList.add('is-hidden');
@@ -303,7 +481,30 @@ function dismissLevelBriefing() {
   updateHUD();
 }
 
-showLevelBriefing(mission.briefing);
+renderMissionList();
+selectMission(0);
+syncOptionButtons();
+
+if (optViewBtnEl) {
+  optViewBtnEl.addEventListener('click', () => {
+    preferredStartView = preferredStartView === 'external' ? 'cockpit' : 'external';
+    syncOptionButtons();
+  });
+}
+
+if (optAudioBtnEl) {
+  optAudioBtnEl.addEventListener('click', () => {
+    cockpitAudio.unlock();
+    cockpitAudio.toggleMute();
+    syncOptionButtons();
+  });
+}
+
+if (levelLaunchBtnEl) {
+  levelLaunchBtnEl.addEventListener('click', () => {
+    launchSelectedMission();
+  });
+}
 
 function setControlsVisible(visible) {
   controlsVisible = Boolean(visible);
@@ -323,7 +524,8 @@ function relaunchFromLair() {
   }
   resetOrbitCamera();
   windfox.resetToLair();
-  mission.reset();
+  const selected = MISSIONS[selectedMissionIdx];
+  mission.reset(selected && selected.playable ? selected.mode : 'level1');
   chasePos.set(0, 4.2, 13.5);
   chaseTarget.set(0, 2.2, 0);
   lastCrashVisible = null;
@@ -333,8 +535,34 @@ function relaunchFromLair() {
 
 window.addEventListener('keydown', (event) => {
   if (!levelStarted) {
+    if (event.code === 'ArrowUp' || event.code === 'KeyW') {
+      event.preventDefault();
+      if (!event.repeat) {
+        selectMission((selectedMissionIdx - 1 + MISSIONS.length) % MISSIONS.length);
+      }
+      return;
+    }
+    if (event.code === 'ArrowDown' || event.code === 'KeyS') {
+      event.preventDefault();
+      if (!event.repeat) {
+        selectMission((selectedMissionIdx + 1) % MISSIONS.length);
+      }
+      return;
+    }
+    if (event.code === 'Enter' || event.code === 'Space') {
+      event.preventDefault();
+      if (!event.repeat) {
+        launchSelectedMission();
+      }
+      return;
+    }
+    return;
+  }
+  if (event.code === 'Escape') {
     event.preventDefault();
-    dismissLevelBriefing();
+    if (!event.repeat) {
+      openMissionMenu();
+    }
     return;
   }
   if (preventedKeys.has(event.code)) {
@@ -349,17 +577,16 @@ window.addEventListener('keydown', (event) => {
       if (windfox.state.crashed) {
         relaunchFromLair();
       } else {
-        windfox.resetToLair();
-        mission.reset();
-        chasePos.set(0, 4.2, 13.5);
-        chaseTarget.set(0, 2.2, 0);
-        showLevelBriefing(mission.briefing);
+        openMissionMenu();
       }
     }
     if (event.code === 'KeyR') rotorSpoolToggleQueued = true;
     if (event.code === 'KeyC') filmCadenceToggleQueued = true;
     if (event.code === 'KeyV') resetOrbitCamera();
-    if (event.code === 'KeyM') cockpitAudio.toggleMute();
+    if (event.code === 'KeyM') {
+      cockpitAudio.toggleMute();
+      syncOptionButtons();
+    }
     if (event.code === 'Tab') toggleViewMode();
     if (event.code === 'Digit1') setViewMode('external');
     if (event.code === 'Digit2') setViewMode('cockpit');
@@ -370,13 +597,6 @@ window.addEventListener('keydown', (event) => {
   }
   keys.add(event.code);
 });
-
-if (levelScreenEl) {
-  levelScreenEl.addEventListener('pointerdown', (event) => {
-    event.stopPropagation();
-    dismissLevelBriefing();
-  });
-}
 
 window.addEventListener('pointerdown', (event) => {
   if (!levelStarted) return;
@@ -398,11 +618,7 @@ canvas.addEventListener('contextmenu', (event) => {
 if (hudReplayBtnEl) {
   hudReplayBtnEl.addEventListener('click', (event) => {
     event.stopPropagation();
-    windfox.resetToLair();
-    mission.reset();
-    chasePos.set(0, 4.2, 13.5);
-    chaseTarget.set(0, 2.2, 0);
-    showLevelBriefing(mission.briefing);
+    openMissionMenu();
   });
 }
 
@@ -839,17 +1055,30 @@ function updateHUD() {
   }
 
   const hudMission = mission.getHudState(camera, viewportWidth, viewportHeight);
-  trucksRemDisplay.setText(String(hudMission.remainingTrucks).padStart(2, '0'));
+  const isFreeFlight = hudMission.mode === 'freeflight';
+  const missionTitleText = isFreeFlight ? 'CANYON RECON' : "JENSEN'S MISTAKE";
+  const trucksTotalText = isFreeFlight ? 'RECON' : '/ 15';
+  if (hudMissionTitleEl && hudMissionTitleEl.textContent !== missionTitleText) {
+    hudMissionTitleEl.textContent = missionTitleText;
+  }
+  if (hudTrucksTotalEl && hudTrucksTotalEl.textContent !== trucksTotalText) {
+    hudTrucksTotalEl.textContent = trucksTotalText;
+  }
+  trucksRemDisplay.setText(
+    isFreeFlight ? '--' : String(hudMission.remainingTrucks).padStart(2, '0')
+  );
   missionStatusDisplay.setText(
     crashed
       ? 'MAYDAY '
       : !emerged
         ? 'IN LAIR'
-        : hudMission.complete
-          ? 'CLEARED'
-          : hudMission.locked
-            ? 'LOCKED '
-            : 'HUNTING'
+        : isFreeFlight
+          ? 'RECON  '
+          : hudMission.complete
+            ? 'CLEARED'
+            : hudMission.locked
+              ? 'LOCKED '
+              : 'HUNTING'
   );
   const missionLocked = emerged && hudMission.locked && !hudMission.complete && !crashed;
   if (missionLocked !== lastMissionLockedCls) {
@@ -999,20 +1228,29 @@ function animate(now) {
   lastTime = now;
 
   if (!levelStarted) {
-    const assetsReady = Boolean(windfox.state.modelLoaded && desert.lair.loaded);
-    if (levelPromptEl) {
-      const promptText = assetsReady
-        ? 'SYSTEMS ONLINE — PRESS ANY KEY TO START'
-        : 'LOADING AIRFRAME & LAIR — PRESS ANY KEY TO START';
-      if (levelPromptEl.textContent !== promptText) {
-        levelPromptEl.textContent = promptText;
-        levelPromptEl.classList.toggle('is-ready', assetsReady);
-      }
-    }
+    menuGrid.update(dt);
+    const modelReady = Boolean(windfox.state.modelLoaded);
+    const lairReady = Boolean(desert.lair.loaded);
+    const assetsReady = modelReady && lairReady;
     if (assetsReady && !shadersCompiled) {
       shadersCompiled = true;
       renderer.compile(scene, camera);
       needsStaticRender = true;
+    }
+    const fullyOnline = assetsReady && shadersCompiled;
+    const loadPct = fullyOnline ? '100%' : modelReady || lairReady ? '65%' : '35%';
+    if (levelLoadBarEl && loadPct !== lastLoadPctStr) {
+      lastLoadPctStr = loadPct;
+      levelLoadBarEl.style.width = loadPct;
+    }
+    if (levelPromptEl) {
+      const promptText = fullyOnline
+        ? 'SYSTEMS ONLINE — SELECT OPERATION & LAUNCH'
+        : 'LOADING AIRFRAME & LAIR...';
+      if (levelPromptEl.textContent !== promptText) {
+        levelPromptEl.textContent = promptText;
+        levelPromptEl.classList.toggle('is-ready', fullyOnline);
+      }
     }
     if (needsStaticRender) {
       needsStaticRender = false;
@@ -1199,6 +1437,7 @@ window.addEventListener('resize', () => {
   camera.aspect = viewportWidth / viewportHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(viewportWidth, viewportHeight);
+  menuGrid.resize(viewportWidth, viewportHeight);
   needsStaticRender = true;
 });
 

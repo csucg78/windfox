@@ -931,7 +931,10 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     }
   }
 
+  let missionMode = 'level1';
+
   const state = {
+    mode: 'level1',
     levelTitle: "LEVEL 01 // JENSEN'S MISTAKE",
     totalTrucks: TRUCK_COUNT,
     remainingTrucks: TRUCK_COUNT,
@@ -1021,6 +1024,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   function applySplashDamage(center, radius, maxDamage, playerPos, directTruck = null) {
+    if (missionMode === 'freeflight') return;
     for (let i = 0; i < trucks.length; i++) {
       const truck = trucks[i];
       if (truck.destroyed || truck === directTruck) continue;
@@ -1273,17 +1277,23 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       if (heliState.hasExitedLair) {
         convoyActive = true;
         if (!state.complete) {
-          state.killMessage = '3 CONVOYS DETECTED (ALPHA · BRAVO · GAMMA) — WATCH FOR AA ESCORTS';
+          state.killMessage =
+            missionMode === 'freeflight'
+              ? 'FREE FLIGHT // CANYON RECON — WEAPONS HOT · PRESS ESC FOR MENU'
+              : '3 CONVOYS DETECTED (ALPHA · BRAVO · GAMMA) — WATCH FOR AA ESCORTS';
           state.killMessageTimer = 5.5;
         }
       } else {
-        state.killMessage = "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR";
+        state.killMessage =
+          missionMode === 'freeflight'
+            ? 'FREE FLIGHT // CANYON RECON — HOLD SPACE TO CLIMB OUT OF THE LAIR'
+            : "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR";
         state.killMessageTimer = Math.max(state.killMessageTimer, 1.0);
       }
     }
 
-    // Decay convoy panic alerts & update all 3 convoys (skip while hovering inside Lair)
-    if (convoyActive) {
+    // Decay convoy panic alerts & update all 3 convoys (skip in freeflight or inside Lair)
+    if (convoyActive && missionMode !== 'freeflight') {
       for (let c = 0; c < CONVOYS.length; c++) {
         const cid = CONVOYS[c].id;
         const al = convoyAlert.get(cid) || 0;
@@ -1514,7 +1524,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
             hit = true;
           }
         }
-      } else {
+      } else if (missionMode !== 'freeflight') {
         // Player ordnance vs trucks
         const hitRadius = proj.type === 'missile' ? 6.4 : proj.type === 'rocket' ? 5.8 : 4.8;
         const hitRadiusSq = hitRadius * hitRadius;
@@ -1646,7 +1656,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   function updateTargetLock(camera, dt = 0.016) {
-    if (!convoyActive) {
+    if (!convoyActive || missionMode === 'freeflight') {
       lockingTruck = null;
       currentLockedTruck = null;
       state.lockProgress = 0;
@@ -1735,6 +1745,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     GAMMA: { active: false, truck: null, sx: 0, sy: 0, dist: 0 },
   };
   const hudStateResult = {
+    mode: state.mode,
     levelTitle: state.levelTitle,
     totalTrucks: TRUCK_COUNT,
     remainingTrucks: TRUCK_COUNT,
@@ -1754,8 +1765,10 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   };
 
   function getHudState(camera, width, height) {
-    if (!convoyActive) {
+    hudStateResult.mode = missionMode;
+    if (!convoyActive || missionMode === 'freeflight') {
       currentLockedTruck = null;
+      hudStateResult.totalTrucks = state.totalTrucks;
       hudStateResult.remainingTrucks = state.remainingTrucks;
       hudStateResult.destroyedTrucks = state.destroyedTrucks;
       hudStateResult.chipsVaporized = state.chipsVaporized;
@@ -1878,6 +1891,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
     hudMarkers.length = markerCount;
 
+    hudStateResult.totalTrucks = state.totalTrucks;
     hudStateResult.remainingTrucks = state.remainingTrucks;
     hudStateResult.destroyedTrucks = state.destroyedTrucks;
     hudStateResult.chipsVaporized = state.chipsVaporized;
@@ -1895,7 +1909,10 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     return hudStateResult;
   }
 
-  function reset() {
+  function reset(mode = missionMode) {
+    missionMode = mode === 'freeflight' ? 'freeflight' : 'level1';
+    state.mode = missionMode;
+
     for (let i = 0; i < activeProjectiles.length; i++) {
       const proj = activeProjectiles[i];
       proj.active = false;
@@ -1926,7 +1943,6 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     salvoRemaining = 0;
     convoyActive = false;
 
-    state.remainingTrucks = TRUCK_COUNT;
     state.destroyedTrucks = 0;
     state.chipsVaporized = 0;
     state.elapsedTime = 0;
@@ -1936,14 +1952,31 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     state.gunHeat = 0;
     state.gunOverheated = false;
     state.lockProgress = 0;
-    state.killMessage = "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR";
-    state.killMessageTimer = 8.0;
 
-    initTrucks();
+    if (missionMode === 'freeflight') {
+      state.levelTitle = 'FREE FLIGHT // CANYON RECON';
+      state.totalTrucks = 0;
+      state.remainingTrucks = 0;
+      state.killMessage = 'FREE FLIGHT // CANYON RECON — CLIMB OUT OF THE LAIR (HOLD SPACE)';
+      state.killMessageTimer = 6.5;
+      for (let i = 0; i < trucks.length; i++) {
+        trucks[i].mesh.visible = false;
+      }
+    } else {
+      state.levelTitle = "LEVEL 01 // JENSEN'S MISTAKE";
+      state.totalTrucks = TRUCK_COUNT;
+      state.remainingTrucks = TRUCK_COUNT;
+      state.killMessage = "LEVEL 01 // JENSEN'S MISTAKE — HOLD SPACE TO CLIMB OUT OF THE LAIR";
+      state.killMessageTimer = 8.0;
+      initTrucks();
+      for (let i = 0; i < trucks.length; i++) {
+        trucks[i].mesh.visible = true;
+      }
+    }
   }
 
   function getRadarContacts() {
-    if (!convoyActive) {
+    if (!convoyActive || missionMode === 'freeflight') {
       return EMPTY_CONTACTS;
     }
     for (let i = 0; i < trucks.length; i++) {

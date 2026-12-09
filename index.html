@@ -80,14 +80,14 @@
         <div class="hud-top-right">
           <div id="hud-mission" class="hud-panel hud-mission">
             <div class="mission-header">
-              <span class="telem-label">JENSEN'S MISTAKE</span>
+              <span id="hud-mission-title" class="telem-label">JENSEN'S MISTAKE</span>
               <span id="hud-mission-status" class="telem-seg boost-status"></span>
             </div>
             <div class="mission-row">
               <span class="telem-label">TRUCKS</span>
               <div class="seg-bay seg-bay-mini">
                 <span id="hud-trucks-rem" class="telem-seg"></span>
-                <span class="telem-unit">/ 15</span>
+                <span id="hud-trucks-total" class="telem-unit">/ 15</span>
               </div>
             </div>
           </div>
@@ -166,21 +166,54 @@
             <span><kbd>RMB/K</kbd> MISSILE</span>
             <span><kbd>TAB</kbd> VIEW</span>
             <span><kbd>M</kbd> AUDIO</span>
+            <span><kbd>ESC</kbd> MENU</span>
           </div>
         </div>
       </div>
     </div>
 
     <div id="level-screen" class="level-screen" role="dialog" aria-modal="true" aria-labelledby="level-title">
-      <div class="level-card">
-        <div class="level-eyebrow">WINDFOX // MISSION BRIEFING</div>
-        <div id="level-code" class="level-code">LEVEL 01</div>
-        <h1 id="level-title" class="level-title">JENSEN'S MISTAKE</h1>
-        <div id="level-sector" class="level-sector"></div>
-        <p id="level-summary" class="level-summary"></p>
-        <div class="level-goals-header">MISSION OBJECTIVES</div>
-        <ol id="level-goals" class="level-goals"></ol>
-        <div id="level-prompt" class="level-prompt">LOADING AIRFRAME &amp; LAIR — PRESS ANY KEY TO START</div>
+      <canvas id="menu-grid-canvas" class="menu-grid-canvas" aria-hidden="true"></canvas>
+      <div class="menu-shell">
+        <div class="menu-topbar">
+          <span class="menu-console-id">TACTICAL OPERATIONS CONSOLE // BELL 222A</span>
+          <div class="menu-load-wrap">
+            <span id="level-prompt" class="menu-load-label">LOADING AIRFRAME &amp; LAIR...</span>
+            <div class="menu-load-track" aria-hidden="true">
+              <div id="level-load-bar-fill" class="menu-load-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="menu-body">
+          <aside class="menu-roster-col">
+            <div class="menu-section-label">SELECT OPERATION</div>
+            <div id="mission-list" class="mission-list" role="listbox" aria-label="Mission selection"></div>
+          </aside>
+
+          <section class="menu-dossier">
+            <div class="dossier-meta">
+              <span id="level-code" class="level-code">MISSION 01</span>
+              <span id="level-threat" class="dossier-threat">THREAT: HIGH</span>
+            </div>
+            <h1 id="level-title" class="level-title">JENSEN'S MISTAKE</h1>
+            <div id="level-sector" class="level-sector"></div>
+            <p id="level-summary" class="level-summary"></p>
+
+            <div class="level-goals-header">MISSION OBJECTIVES</div>
+            <ol id="level-goals" class="level-goals"></ol>
+
+            <div class="menu-options">
+              <button id="opt-view-btn" class="menu-opt-btn" type="button">START VIEW: EXTERNAL</button>
+              <button id="opt-audio-btn" class="menu-opt-btn" type="button">AUDIO: ON</button>
+            </div>
+
+            <div class="menu-actions">
+              <button id="level-launch-btn" class="menu-launch-btn" type="button">LAUNCH MISSION</button>
+              <div class="menu-hint">↑/↓ SELECT · ENTER/SPACE LAUNCH</div>
+            </div>
+          </section>
+        </div>
       </div>
     </div>
 
