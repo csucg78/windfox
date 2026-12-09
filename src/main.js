@@ -35,7 +35,6 @@ const controlsOpenBtnEl = document.getElementById('hud-controls-open');
 const levelScreenEl = document.getElementById('level-screen');
 const missionListEl = document.getElementById('mission-list');
 const levelCodeEl = document.getElementById('level-code');
-const levelThreatEl = document.getElementById('level-threat');
 const levelTitleEl = document.getElementById('level-title');
 const levelSectorEl = document.getElementById('level-sector');
 const levelSummaryEl = document.getElementById('level-summary');
@@ -406,7 +405,6 @@ function selectMission(index) {
   }
 
   if (levelCodeEl) levelCodeEl.textContent = m.code || '';
-  if (levelThreatEl) levelThreatEl.textContent = `THREAT: ${m.threat || 'LOW'}`;
   if (levelTitleEl) levelTitleEl.textContent = m.title || '';
   if (levelSectorEl) levelSectorEl.textContent = m.sector || '';
   if (levelSummaryEl) levelSummaryEl.textContent = m.summary || '';
@@ -1329,9 +1327,7 @@ function animate(now) {
       levelLoadBarEl.style.width = loadPct;
     }
     if (levelPromptEl) {
-      const promptText = fullyOnline
-        ? 'SYSTEMS ONLINE — SELECT OPERATION & LAUNCH'
-        : 'LOADING AIRFRAME & LAIR...';
+      const promptText = fullyOnline ? 'SYSTEMS ONLINE' : 'LOADING...';
       if (levelPromptEl.textContent !== promptText) {
         levelPromptEl.textContent = promptText;
         levelPromptEl.classList.toggle('is-ready', fullyOnline);

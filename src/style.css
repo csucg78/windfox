@@ -1030,13 +1030,6 @@ body {
   border-bottom: 1px solid rgba(88, 186, 212, 0.24);
 }
 
-.menu-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .menu-replay-btn {
   font: inherit;
   font-size: 9px;
@@ -1055,12 +1048,6 @@ body {
   border-color: #7bdaf0;
   background: rgba(20, 36, 48, 0.95);
   color: #e2f8ff;
-}
-
-.menu-console-id {
-  font-size: 10.5px;
-  letter-spacing: 0.2em;
-  color: #82dff2;
 }
 
 .menu-load-wrap {
@@ -1232,12 +1219,6 @@ body {
   color: #7bdaf0;
 }
 
-.dossier-threat {
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  color: #ffb84d;
-}
-
 .level-title {
   font-size: 24px;
   font-weight: bold;
@@ -1349,13 +1330,6 @@ body {
   background: rgba(255, 184, 77, 0.08);
   color: rgba(255, 200, 118, 0.65);
   box-shadow: none;
-}
-
-.menu-hint {
-  text-align: center;
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  color: rgba(154, 212, 230, 0.64);
 }
 
 @media (max-width: 760px) {
