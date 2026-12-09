@@ -37,18 +37,42 @@ export class WindFoxAudio {
     this._sampleBufferPromise = null;
     this._sampleSource = null;
     this._sampleLoaded = false;
+    this._lairBufferPromise = null;
+    this._lairSource = null;
+    this._lairLoaded = false;
+    this._lastLairGain = -1;
     this._paramAccum = 0;
     this._forceParamSync = true;
     this._prefetchCockpitSample();
+    this._prefetchLairAmbience();
+  }
+
+  _fetchAudioBytes(url) {
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+    return fetch(url)
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
   }
 
   _prefetchCockpitSample() {
-    if (!this._sampleBufferPromise && typeof fetch === 'function') {
-      this._sampleBufferPromise = fetch('/audio/cockpit_interior_loop.wav')
-        .then((res) => (res.ok ? res.arrayBuffer() : null))
-        .catch(() => null);
+    if (!this._sampleBufferPromise) {
+      this._sampleBufferPromise = this._fetchAudioBytes('/audio/cockpit_interior_loop.wav');
     }
     return this._sampleBufferPromise;
+  }
+
+  _prefetchLairAmbience() {
+    if (!this._lairBufferPromise) {
+      this._lairBufferPromise = this._fetchAudioBytes('/audio/lair_ambience_loop.wav');
+    }
+    return this._lairBufferPromise;
+  }
+
+  _computeLairTargetGain(state) {
+    if (this.muted || !state || !state.inLair) return 0;
+    const y = state.position ? state.position.y : 0;
+    const heightFade = clamp(1 - (y - 14) / 34, 0, 1);
+    return (this.interiorActive ? 0.42 : 0.72) * heightFade;
   }
 
   _applyMasterGain() {
@@ -58,6 +82,10 @@ export class WindFoxAudio {
     const sfxTarget = this.muted ? 0 : 0.85;
     this._nodes.masterGain.gain.setTargetAtTime(interiorTarget, now, 0.06);
     this._nodes.sfxGain.gain.setTargetAtTime(sfxTarget, now, 0.03);
+    if (this.muted && this._nodes.lairAmbienceGain) {
+      this._nodes.lairAmbienceGain.gain.setTargetAtTime(0, now, 0.06);
+    }
+    this._lastLairGain = -1;
   }
 
   /**
@@ -235,6 +263,11 @@ export class WindFoxAudio {
     const cockpitSampleGain = ctx.createGain();
     cockpitSampleGain.gain.setValueAtTime(0, now);
     cockpitSampleGain.connect(masterGain);
+
+    // Volcanic cavern wind ambience (plays inside Lair in both External & Cockpit views)
+    const lairAmbienceGain = ctx.createGain();
+    lairAmbienceGain.gain.setValueAtTime(0, now);
+    lairAmbienceGain.connect(compressor);
 
     cabinSum.connect(cabinLowShelf);
     cabinLowShelf.connect(cabinAirLPF);
@@ -460,6 +493,7 @@ export class WindFoxAudio {
       masterGain,
       synthCabinBedGain,
       cockpitSampleGain,
+      lairAmbienceGain,
       sfxBus,
       sfxGain,
       brownBuffer,
@@ -498,36 +532,58 @@ export class WindFoxAudio {
 
     this.ready = true;
     this._attachCockpitSample();
+    this._attachLairAmbience();
   }
 
-  async _attachCockpitSample() {
+  async _attachLoopingSample(bufferPromise, targetGainNode, onAttached) {
     const ctx = this.ctx;
-    const nodes = this._nodes;
-    if (!ctx || !nodes || this._sampleSource) return;
+    if (!ctx || !this._nodes || !targetGainNode) return;
 
     try {
-      const arrayBuf = await this._prefetchCockpitSample();
+      const arrayBuf = await bufferPromise;
       if (!arrayBuf || !this.ctx || this.ctx !== ctx || !this._nodes) return;
 
       const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
-      if (!this.ctx || this.ctx !== ctx || !this._nodes || this._sampleSource) return;
+      if (!this.ctx || this.ctx !== ctx || !this._nodes) return;
 
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.loop = true;
-      src.connect(nodes.cockpitSampleGain);
+      src.connect(targetGainNode);
       src.start(ctx.currentTime);
       this._sources.push(src);
-      this._sampleSource = src;
-      this._sampleLoaded = true;
-      this._forceParamSync = true;
-
-      const now = ctx.currentTime;
-      nodes.synthCabinBedGain.gain.setTargetAtTime(0, now, 0.08);
-      nodes.cockpitSampleGain.gain.setTargetAtTime(0.92, now, 0.08);
+      onAttached(src, ctx.currentTime);
     } catch {
-      // Keep procedural cabin synthesis active if sample fetch/decode fails
+      // Keep procedural/silent fallback active if sample fetch/decode fails
     }
+  }
+
+  _attachCockpitSample() {
+    if (this._sampleSource || !this._nodes) return;
+    return this._attachLoopingSample(
+      this._prefetchCockpitSample(),
+      this._nodes.cockpitSampleGain,
+      (src, now) => {
+        this._sampleSource = src;
+        this._sampleLoaded = true;
+        this._forceParamSync = true;
+        this._nodes.synthCabinBedGain.gain.setTargetAtTime(0, now, 0.08);
+        this._nodes.cockpitSampleGain.gain.setTargetAtTime(0.92, now, 0.08);
+      }
+    );
+  }
+
+  _attachLairAmbience() {
+    if (this._lairSource || !this._nodes) return;
+    return this._attachLoopingSample(
+      this._prefetchLairAmbience(),
+      this._nodes.lairAmbienceGain,
+      (src) => {
+        this._lairSource = src;
+        this._lairLoaded = true;
+        this._lastLairGain = -1;
+      }
+    );
   }
 
   _playTone(freq, startTime, duration, gainPeak, type = 'sine', endFreq = null) {
@@ -1042,6 +1098,19 @@ export class WindFoxAudio {
     const now = this.ctx.currentTime;
     const rpm = Math.max(0, state.rotorRpm || 0);
 
+    // Volumetric Lair cavern wind ambience (active before takeoff in External & Cockpit views)
+    if (this._lairLoaded && this._nodes.lairAmbienceGain) {
+      const targetLairGain = this._computeLairTargetGain(state);
+      if (Math.abs(targetLairGain - this._lastLairGain) > 0.004) {
+        this._lastLairGain = targetLairGain;
+        this._nodes.lairAmbienceGain.gain.setTargetAtTime(
+          targetLairGain,
+          now,
+          targetLairGain > 0 ? 0.18 : 0.28
+        );
+      }
+    }
+
     // Skip silent continuous audio param scheduling when in External view or muted
     if (this.interiorActive && !this.muted) {
       this._paramAccum += clampedDt;
@@ -1180,6 +1249,9 @@ export class WindFoxAudio {
     this._nodes = null;
     this._sampleSource = null;
     this._sampleLoaded = false;
+    this._lairSource = null;
+    this._lairLoaded = false;
+    this._lastLairGain = -1;
     this.ready = false;
 
     if (this.ctx) {
