@@ -256,8 +256,9 @@ export class MenuGrid {
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(gridAngle);
+    ctx.globalCompositeOperation = 'lighter';
 
-    // Build all grid lines once into a path for 2-pass batched stroke
+    // Build all grid lines once into a path for 4-pass additive phosphor bloom
     ctx.beginPath();
     for (let x = startX; x <= endX; x += effectiveCell) {
       ctx.moveTo(x, -halfSpanY);
@@ -268,17 +269,27 @@ export class MenuGrid {
       ctx.lineTo(halfSpanX, y);
     }
 
-    // Pass 1: soft cyan-teal phosphor bloom
-    ctx.strokeStyle = 'rgba(52, 148, 178, 0.24)';
-    ctx.lineWidth = 3.4 * lineScale;
+    // Pass 1: wide faint phosphor halation
+    ctx.strokeStyle = 'rgba(42, 156, 188, 0.08)';
+    ctx.lineWidth = 11.5 * lineScale;
     ctx.stroke();
 
-    // Pass 2: crisp inner cyan-teal core
-    ctx.strokeStyle = 'rgba(88, 186, 212, 0.64)';
-    ctx.lineWidth = 1.15 * lineScale;
+    // Pass 2: soft outer phosphor glow
+    ctx.strokeStyle = 'rgba(58, 178, 210, 0.15)';
+    ctx.lineWidth = 6.2 * lineScale;
     ctx.stroke();
 
-    // Pass 3: subtle traveling phosphor pulse during hold or ambient drift
+    // Pass 3: inner phosphor bloom
+    ctx.strokeStyle = 'rgba(82, 198, 224, 0.28)';
+    ctx.lineWidth = 2.8 * lineScale;
+    ctx.stroke();
+
+    // Pass 4: soft luminous CRT beam core
+    ctx.strokeStyle = 'rgba(128, 224, 242, 0.54)';
+    ctx.lineWidth = 1.4 * lineScale;
+    ctx.stroke();
+
+    // Pass 5: subtle traveling phosphor pulse during hold or ambient drift
     let sweepPos = null;
     if (this.phase === 'hold') {
       const holdU = Math.min(1, Math.max(0, (this.introTime - ZOOM_DURATION) / HOLD_DURATION));
@@ -307,19 +318,27 @@ export class MenuGrid {
         }
       }
       if (hasPulse) {
-        ctx.strokeStyle = 'rgba(130, 224, 245, 0.22)';
+        ctx.strokeStyle = 'rgba(130, 224, 245, 0.16)';
+        ctx.lineWidth = 3.2 * lineScale;
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(165, 238, 255, 0.24)';
         ctx.lineWidth = 1.4 * lineScale;
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(165, 238, 255, 0.34)';
+        const glintR = 2.2 * lineScale;
+        ctx.beginPath();
         for (let x = startX; x <= endX; x += effectiveCell) {
           if (Math.abs(x - sweepPos) >= sweepWidth) continue;
           for (let y = startY; y <= endY; y += effectiveCell) {
             if (Math.abs(y * 1.1 - sweepPos * 0.7) < sweepWidth) {
-              ctx.fillRect(x - 1.5 * lineScale, y - 1.5 * lineScale, 3 * lineScale, 3 * lineScale);
+              ctx.moveTo(x + glintR, y);
+              ctx.arc(x, y, glintR, 0, Math.PI * 2);
             }
           }
         }
+        ctx.fillStyle = 'rgba(165, 238, 255, 0.24)';
+        ctx.fill();
       }
     }
 

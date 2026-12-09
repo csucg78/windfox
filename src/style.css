@@ -893,10 +893,10 @@ body {
   pointer-events: none;
   background: repeating-linear-gradient(
     to bottom,
-    rgba(130, 215, 240, 0.025) 0px,
-    rgba(130, 215, 240, 0.025) 1px,
-    transparent 1px,
-    transparent 4px
+    transparent 0px,
+    transparent 2px,
+    rgba(0, 0, 0, 0.18) 2px,
+    rgba(0, 0, 0, 0.18) 3px
   );
   z-index: 1;
 }
@@ -913,6 +913,7 @@ body {
   height: 100%;
   display: block;
   pointer-events: none;
+  filter: blur(0.55px);
   z-index: 0;
 }
 
