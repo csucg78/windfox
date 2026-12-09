@@ -91,7 +91,8 @@ export class TacticalRadar {
     const primary = isTurbo ? '#ffb84d' : '#4dff91';
     const primaryDim = isTurbo ? 'rgba(255, 184, 77, 0.32)' : 'rgba(77, 255, 145, 0.28)';
     const primaryGlow = isTurbo ? 'rgba(255, 184, 77, 0.14)' : 'rgba(77, 255, 145, 0.12)';
-    const headingDeg = normalizeDeg((-heliState.yaw * 180) / Math.PI);
+    const yaw = Number.isFinite(heliState.yaw) ? heliState.yaw : 0;
+    const headingDeg = normalizeDeg((-yaw * 180) / Math.PI);
 
     if (this.compassCtx) {
       this._drawCompass(
@@ -234,6 +235,24 @@ export class TacticalRadar {
       ctx.fillStyle = this._fadeRight;
       ctx.fillRect(w - 22, 1, 21, h - 2);
     }
+
+    // Crisp inverted flight warning badge on top-left corner of compass tape
+    if (heliState.inverted) {
+      const bx = 5;
+      const by = 3;
+      const bw = 24;
+      const bh = 11;
+      ctx.fillStyle = 'rgba(34, 8, 6, 0.92)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = '#ff6b57';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+      ctx.fillStyle = '#ff8c78';
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('INV', bx + bw * 0.5, by + bh * 0.5 + 0.5);
+    }
   }
 
   _projectLocal(heliState, cosY, sinY, radius, cx, cy, wx, wz) {
@@ -308,7 +327,7 @@ export class TacticalRadar {
     ctx.lineTo(cx, cy + radius);
     ctx.stroke();
 
-    const yaw = heliState.yaw;
+    const yaw = Number.isFinite(heliState.yaw) ? heliState.yaw : 0;
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
 

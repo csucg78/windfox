@@ -9,7 +9,7 @@ export class MenuMusic {
    * @param {{ src?: string, volume?: number, onStateChange?: () => void }} [options]
    */
   constructor(options = {}) {
-    this.src = options.src || '/audio/airwolf_theme.m4a';
+    this.src = options.src || './audio/airwolf_theme.m4a';
     this.baseVolume = typeof options.volume === 'number' ? options.volume : 0.52;
     this.onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null;
 

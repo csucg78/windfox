@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
     <title>AIRWOLF // Supersonic Tactical Rotorcraft</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -53,6 +54,19 @@
                 <div class="seg-bay seg-bay-mini">
                   <span id="hud-rpm" class="telem-seg"></span>
                   <span id="hud-cadence" class="telem-seg seg-unit"></span>
+                </div>
+              </div>
+              <div class="telem-mini">
+                <span class="telem-label">FLT</span>
+                <div class="seg-bay seg-bay-mini">
+                  <span id="hud-flt" class="telem-seg flt-badge"></span>
+                </div>
+              </div>
+              <div class="telem-mini">
+                <span class="telem-label">G-LD</span>
+                <div class="seg-bay seg-bay-mini">
+                  <span id="hud-gload" class="telem-seg"></span>
+                  <span class="telem-unit">G</span>
                 </div>
               </div>
             </div>
@@ -108,6 +122,8 @@
         </div>
       </div>
 
+      <canvas id="hud-attitude-canvas" class="hud-attitude-canvas" aria-hidden="true"></canvas>
+
       <div id="hud-targets" class="hud-targets is-hidden" aria-hidden="true"></div>
 
       <div id="hud-reticle" class="hud-reticle" aria-hidden="true">
@@ -157,10 +173,13 @@
               aria-label="Close controls panel"
               title="Hide controls (~)"
             >×</button>
-            <span><kbd>WASD</kbd> FLY</span>
-            <span><kbd>Q/E</kbd> STRAFE</span>
-            <span><kbd>SPACE/SHIFT</kbd> ALT</span>
-            <span><kbd>HOLD F</kbd> TURBO</span>
+            <span><kbd>W/S</kbd> PITCH</span>
+            <span><kbd>Q/E</kbd> ROLL</span>
+            <span><kbd>A/D</kbd> YAW</span>
+            <span><kbd>SPACE/SHIFT</kbd> COLL</span>
+            <span><kbd>HOLD F</kbd> TURBO/LOOP</span>
+            <span><kbd>H</kbd> SAS/ACRO</span>
+            <span><kbd>CTRL</kbd> ACRO</span>
             <span><kbd>G</kbd> GEAR</span>
             <span><kbd>LMB/J</kbd> GUNS</span>
             <span><kbd>RMB/K</kbd> MISSILE</span>
@@ -186,7 +205,7 @@
             <img
               id="menu-airwolf-logo"
               class="menu-airwolf-logo"
-              src="/images/airwolf_logo.png"
+              src="./images/airwolf_logo.png"
               alt="AIRWOLF"
               width="800"
               height="150"

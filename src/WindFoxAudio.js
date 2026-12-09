@@ -1,8 +1,9 @@
 /**
  * 1980s Bell 222A / Airwolf hybrid Web Audio engine combining lossless FLAC loops
  * (Lair cavern wind, External rotor hover, Cockpit interior acoustics) and MP3
- * tactical SFX (afterburner ignition, alternating rocket launches) with synthesized
- * fallback audio, cockpit avionics telemetry, 30mm chain guns, and layered blasts.
+ * tactical SFX (afterburner ignition, alternating rocket launches, landing gear
+ * cycle) with synthesized fallback audio, cockpit avionics telemetry, 30mm chain
+ * guns, and layered blasts.
  */
 
 const MASTER_NOMINAL_GAIN = 0.78;
@@ -49,6 +50,9 @@ export class WindFoxAudio {
     this._afterburnerBufferPromise = null;
     this._afterburnerAudioBuffer = null;
     this._activeAfterburner = null;
+    this._gearBufferPromise = null;
+    this._gearAudioBuffer = null;
+    this._activeGearCycle = null;
     this._extBufferPromise = null;
     this._extSource = null;
     this._extLoaded = false;
@@ -64,6 +68,7 @@ export class WindFoxAudio {
     this._prefetchCockpitSample();
     this._prefetchLairAmbience();
     this._prefetchAfterburnerSample();
+    this._prefetchGearSample();
     this._prefetchExternalHover();
     this._prefetchRocketSamples();
   }
@@ -94,6 +99,13 @@ export class WindFoxAudio {
       this._afterburnerBufferPromise = this._fetchAudioBytes('./audio/afterburner_engage.mp3');
     }
     return this._afterburnerBufferPromise;
+  }
+
+  _prefetchGearSample() {
+    if (!this._gearBufferPromise) {
+      this._gearBufferPromise = this._fetchAudioBytes('./audio/gear_cycle.mp3');
+    }
+    return this._gearBufferPromise;
   }
 
   _prefetchExternalHover() {
@@ -179,6 +191,7 @@ export class WindFoxAudio {
     this.muted = Boolean(muted);
     if (this.muted) {
       this._stopAfterburnerEngage(0.05);
+      this._stopGearCycle(0.04);
     } else {
       this.unlock();
       this._forceParamSync = true;
@@ -638,6 +651,7 @@ export class WindFoxAudio {
     this._attachLairAmbience();
     this._attachExternalHover();
     this._decodeAfterburnerSample();
+    this._decodeGearSample();
     this._decodeRocketSamples();
   }
 
@@ -754,6 +768,75 @@ export class WindFoxAudio {
     const active = this._activeAfterburner;
     if (!active || !this.ctx) return;
     this._activeAfterburner = null;
+    const now = this.ctx.currentTime;
+    try {
+      active.gain.gain.cancelScheduledValues(now);
+      active.gain.gain.setTargetAtTime(0.0001, now, fadeTau);
+      active.src.stop(now + fadeTau * 4.5);
+    } catch {
+      // Ignore already-stopped source
+    }
+  }
+
+  async _decodeGearSample() {
+    const ctx = this.ctx;
+    if (!ctx || this._gearAudioBuffer) return;
+
+    try {
+      const arrayBuf = await this._prefetchGearSample();
+      if (!arrayBuf || !this.ctx || this.ctx !== ctx) return;
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      if (!this.ctx || this.ctx !== ctx) return;
+      this._gearAudioBuffer = decoded;
+    } catch {
+      // Keep synth gear servo fallback active if decode fails
+    }
+  }
+
+  _startGearCycle(gearDown) {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    this._stopGearCycle(0.025);
+
+    if (!this._gearAudioBuffer) {
+      if (this.interiorActive) {
+        this._triggerGearServo(gearDown);
+      }
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const src = ctx.createBufferSource();
+    src.buffer = this._gearAudioBuffer;
+    const gain = ctx.createGain();
+    const peak = this.interiorActive ? 0.72 : 0.85;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.01);
+    src.connect(gain);
+    gain.connect(this._nodes.sfxBus);
+
+    const activeRef = { src, gain };
+    this._activeGearCycle = activeRef;
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+      if (this._activeGearCycle === activeRef) {
+        this._activeGearCycle = null;
+      }
+    };
+    src.start(now);
+  }
+
+  _stopGearCycle(fadeTau = 0.04) {
+    const active = this._activeGearCycle;
+    if (!active || !this.ctx) return;
+    this._activeGearCycle = null;
     const now = this.ctx.currentTime;
     try {
       active.gain.gain.cancelScheduledValues(now);
@@ -1409,12 +1492,15 @@ export class WindFoxAudio {
       }
     }
 
-    // Iconic Airwolf afterburner engagement & Flight Mode confirmation chimes (External & Cockpit)
+    // Iconic Airwolf afterburner engagement, landing gear cycle & Flight Mode chimes (External & Cockpit)
     if (!this.muted) {
       if (!this.prevTurbo && state.turbo) {
         this._startAfterburnerEngage();
       } else if (this.prevTurbo && !state.turbo) {
         this._stopAfterburnerEngage(0.16);
+      }
+      if (state.gearDown !== this.prevGearDown) {
+        this._startGearCycle(Boolean(state.gearDown));
       }
       if (flightMode !== this.prevFlightMode) {
         if (flightMode === 'acro') {
@@ -1684,9 +1770,6 @@ export class WindFoxAudio {
       if (state.weaponsOut !== this.prevWeaponsOut) {
         this._triggerWeaponsDeploy(Boolean(state.weaponsOut));
       }
-      if (state.gearDown !== this.prevGearDown) {
-        this._triggerGearServo(Boolean(state.gearDown));
-      }
       if (this.prevTurboFuel > 0 && state.turboFuel <= 0) {
         this._triggerBoostEmptyWarning();
       }
@@ -1736,6 +1819,17 @@ export class WindFoxAudio {
       this._activeAfterburner = null;
     }
     this._afterburnerAudioBuffer = null;
+    if (this._activeGearCycle) {
+      try {
+        this._activeGearCycle.src.stop();
+        this._activeGearCycle.src.disconnect();
+        this._activeGearCycle.gain.disconnect();
+      } catch {
+        // Ignore already-stopped node
+      }
+      this._activeGearCycle = null;
+    }
+    this._gearAudioBuffer = null;
     this._sources = [];
     this._nodes = null;
     this._sampleSource = null;

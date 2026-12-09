@@ -34,7 +34,7 @@ export class MenuGrid {
     this.tiltAngle = 0.132;
     this._bgGradient = null;
 
-    this.logoSrc = options.logoSrc || '/images/airwolf_logo.png';
+    this.logoSrc = options.logoSrc || './images/airwolf_logo.png';
     this.dockTargetEl = options.dockTargetEl || null;
     this.onPhaseChange = typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
 

@@ -436,7 +436,7 @@ function createAirwolfLair(scene) {
 
   const gltfLoader = new GLTFLoader();
   gltfLoader.load(
-    '/models/airwolf_lair.glb',
+    './models/airwolf_lair.glb',
     (gltf) => {
       const model = gltf.scene;
       model.scale.setScalar(LAIR_SCALE);
