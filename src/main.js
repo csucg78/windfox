@@ -44,7 +44,23 @@ const levelLoadBarEl = document.getElementById('level-load-bar-fill');
 const levelLaunchBtnEl = document.getElementById('level-launch-btn');
 const optViewBtnEl = document.getElementById('opt-view-btn');
 const optAudioBtnEl = document.getElementById('opt-audio-btn');
-const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'));
+const menuLogoBtnEl = document.getElementById('menu-logo-btn');
+const menuLogoImgEl = document.getElementById('menu-airwolf-logo');
+const menuReplayIntroBtnEl = document.getElementById('menu-replay-intro-btn');
+
+function applyMenuIntroPhase(phase) {
+  if (!levelScreenEl) return;
+  levelScreenEl.classList.toggle('intro-playing', phase === 'zoom' || phase === 'hold');
+  levelScreenEl.classList.toggle('intro-docking', phase === 'dock');
+  levelScreenEl.classList.toggle('intro-settled', phase === 'settled');
+}
+
+const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
+  logoSrc: '/images/airwolf_logo.png',
+  dockTargetEl: menuLogoImgEl,
+  onPhaseChange: applyMenuIntroPhase,
+});
+menuGrid.playIntro();
 const cockpitAudio = new WindFoxAudio();
 const tacticalRadar = new TacticalRadar(
   document.getElementById('hud-compass-canvas'),
@@ -450,6 +466,7 @@ function openMissionMenu() {
   chaseTarget.set(0, 2.2, 0);
   lastCrashVisible = null;
   menuGrid.resize(viewportWidth, viewportHeight);
+  menuGrid.skipIntro();
   selectMission(selectedMissionIdx);
   syncOptionButtons();
   if (levelScreenEl) {
@@ -506,6 +523,28 @@ if (levelLaunchBtnEl) {
   });
 }
 
+if (menuLogoBtnEl) {
+  menuLogoBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    menuGrid.playIntro();
+  });
+}
+
+if (menuReplayIntroBtnEl) {
+  menuReplayIntroBtnEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    menuGrid.playIntro();
+  });
+}
+
+if (levelScreenEl) {
+  levelScreenEl.addEventListener('click', () => {
+    if (menuGrid.isIntroActive()) {
+      menuGrid.skipIntro();
+    }
+  });
+}
+
 function setControlsVisible(visible) {
   controlsVisible = Boolean(visible);
   if (controlsPanelEl) {
@@ -535,6 +574,19 @@ function relaunchFromLair() {
 
 window.addEventListener('keydown', (event) => {
   if (!levelStarted) {
+    if (menuGrid.isIntroActive()) {
+      if (
+        !event.repeat &&
+        event.key !== 'Shift' &&
+        event.key !== 'Control' &&
+        event.key !== 'Alt' &&
+        event.key !== 'Meta'
+      ) {
+        event.preventDefault();
+        menuGrid.skipIntro();
+      }
+      return;
+    }
     if (event.code === 'ArrowUp' || event.code === 'KeyW') {
       event.preventDefault();
       if (!event.repeat) {
@@ -1229,10 +1281,11 @@ function animate(now) {
 
   if (!levelStarted) {
     menuGrid.update(dt);
+    const introAnimating = menuGrid.isAnimatingIntro();
     const modelReady = Boolean(windfox.state.modelLoaded);
     const lairReady = Boolean(desert.lair.loaded);
     const assetsReady = modelReady && lairReady;
-    if (assetsReady && !shadersCompiled) {
+    if (!introAnimating && assetsReady && !shadersCompiled) {
       shadersCompiled = true;
       renderer.compile(scene, camera);
       needsStaticRender = true;
@@ -1252,7 +1305,7 @@ function animate(now) {
         levelPromptEl.classList.toggle('is-ready', fullyOnline);
       }
     }
-    if (needsStaticRender) {
+    if (!introAnimating && needsStaticRender) {
       needsStaticRender = false;
       desert.update(windfox.state.position, 0);
       camera.lookAt(chaseTarget);

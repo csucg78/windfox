@@ -1,12 +1,29 @@
+const ZOOM_DURATION = 1.3;
+const HOLD_DURATION = 0.55;
+const DOCK_DURATION = 0.55;
+const DRIFT_RAMP_DURATION = 0.8;
+const LOGO_WAIT_CAP = 0.4;
+const SPRITE_PAD = 48;
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
  * Subtly animated 1980s Airwolf tilted cyan-teal phosphor CRT vector grid
- * for the tactical loading and mission-select menu backdrop.
+ * with the opening sequence optical pull-back and counter-roll logo reveal.
  */
 export class MenuGrid {
   /**
    * @param {HTMLCanvasElement|null} canvas
+   * @param {{ logoSrc?: string, dockTargetEl?: HTMLElement|null, onPhaseChange?: (phase: string) => void }} [options]
    */
-  constructor(canvas) {
+  constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.ctx = canvas ? canvas.getContext('2d') : null;
     this.width = 0;
@@ -17,9 +34,119 @@ export class MenuGrid {
     this.tiltAngle = 0.132;
     this._bgGradient = null;
 
+    this.logoSrc = options.logoSrc || '/images/airwolf_logo.png';
+    this.dockTargetEl = options.dockTargetEl || null;
+    this.onPhaseChange = typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
+
+    this.phase = 'settled';
+    this.introTime = 0;
+    this.waitTime = 0;
+    this.driftX = 0;
+    this.driftY = 0;
+    this.sweepTime = 0;
+
+    this._logoImg = null;
+    this._logoLoaded = false;
+    this._logoSprite = null;
+    this._logoW = 800;
+    this._logoH = 150;
+
+    this._loadLogo();
+
     if (this.canvas && typeof window !== 'undefined') {
       this.resize(window.innerWidth, window.innerHeight);
     }
+  }
+
+  _loadLogo() {
+    if (typeof Image === 'undefined' || !this.logoSrc) return;
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        this._logoW = img.naturalWidth;
+        this._logoH = img.naturalHeight;
+        this._bakeLogoSprite(img);
+        this._logoLoaded = true;
+      }
+    };
+    img.onerror = () => {
+      this._logoLoaded = false;
+    };
+    img.src = this.logoSrc;
+    this._logoImg = img;
+  }
+
+  _bakeLogoSprite(img) {
+    if (typeof document === 'undefined') return;
+    const pad = SPRITE_PAD;
+    const offscreen = document.createElement('canvas');
+    offscreen.width = img.naturalWidth + pad * 2;
+    offscreen.height = img.naturalHeight + pad * 2;
+    const octx = offscreen.getContext('2d');
+    if (!octx) return;
+
+    octx.save();
+    octx.filter = 'brightness(1.12) saturate(1.18)';
+    octx.shadowColor = 'rgba(255, 28, 24, 0.46)';
+    octx.shadowBlur = 18;
+    octx.drawImage(img, pad, pad, img.naturalWidth, img.naturalHeight);
+    octx.restore();
+
+    this._logoSprite = offscreen;
+  }
+
+  _setPhase(nextPhase) {
+    if (this.phase === nextPhase) return;
+    this.phase = nextPhase;
+    if (this.onPhaseChange) {
+      this.onPhaseChange(nextPhase);
+    }
+  }
+
+  /**
+   * Starts or replays the 1984 opening sequence optical pull-back.
+   */
+  playIntro() {
+    this.introTime = 0;
+    this.waitTime = 0;
+    this.driftX = 0;
+    this.driftY = 0;
+    this.sweepTime = 0;
+    this.phase = 'zoom';
+    if (this.onPhaseChange) {
+      this.onPhaseChange('zoom');
+    }
+  }
+
+  /**
+   * Immediately settles the intro into the docked mission console state.
+   */
+  skipIntro() {
+    this.introTime = ZOOM_DURATION + HOLD_DURATION + DOCK_DURATION + DRIFT_RAMP_DURATION;
+    this.waitTime = LOGO_WAIT_CAP;
+    this._setPhase('settled');
+  }
+
+  /**
+   * True while the full-screen zoom/hold sequence hides the mission console.
+   */
+  isIntroActive() {
+    return this.phase === 'zoom' || this.phase === 'hold';
+  }
+
+  /**
+   * True until the logo has finished docking and the console is settled.
+   */
+  isAnimatingIntro() {
+    return this.phase !== 'settled';
+  }
+
+  /**
+   * @returns {'zoom'|'hold'|'dock'|'settled'}
+   */
+  getPhase() {
+    return this.phase;
   }
 
   /**
@@ -41,14 +168,14 @@ export class MenuGrid {
     const cy = this.height * 0.5;
     const maxR = Math.hypot(cx, cy) * 1.05;
     const grad = this.ctx.createRadialGradient(cx, cy, maxR * 0.12, cx, cy, maxR);
-    grad.addColorStop(0, '#12161b');
-    grad.addColorStop(0.62, '#0d1014');
-    grad.addColorStop(1, '#090b0e');
+    grad.addColorStop(0, '#0d1115');
+    grad.addColorStop(0.62, '#080b0e');
+    grad.addColorStop(1, '#050709');
     this._bgGradient = grad;
   }
 
   /**
-   * Advances drift & phosphor pulse and redraws the tilted grid.
+   * Advances intro choreography, grid drift, & phosphor pulse and redraws.
    * @param {number} dt Frame delta in seconds.
    */
   update(dt = 0) {
@@ -56,93 +183,195 @@ export class MenuGrid {
     const clampedDt = Math.min(Math.max(dt || 0, 0), 0.05);
     this.time += clampedDt;
 
+    if (this.phase !== 'settled') {
+      if (this._logoLoaded || this.waitTime >= LOGO_WAIT_CAP) {
+        this.introTime += clampedDt;
+      } else {
+        this.waitTime += clampedDt;
+      }
+
+      if (this.introTime < ZOOM_DURATION) {
+        this._setPhase('zoom');
+      } else if (this.introTime < ZOOM_DURATION + HOLD_DURATION) {
+        this._setPhase('hold');
+      } else if (this.introTime < ZOOM_DURATION + HOLD_DURATION + DOCK_DURATION) {
+        this._setPhase('dock');
+      } else {
+        this._setPhase('settled');
+      }
+    }
+
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const cell = this.cellSize;
 
-    // Matte dark charcoal CRT backdrop with subtle radial edge falloff
-    ctx.fillStyle = this._bgGradient || '#101418';
+    const baseCell = Math.max(58, Math.min(82, Math.min(w, h) * 0.092));
+    this.cellSize = baseCell;
+
+    let zoomScale = 1;
+    let cameraRoll = 0;
+    if (this.phase === 'zoom') {
+      const u = Math.min(1, Math.max(0, this.introTime / ZOOM_DURATION));
+      const z = 0.108 + 0.892 * (0.42 * u + 0.58 * u * u);
+      zoomScale = 1 / z;
+      cameraRoll = 0.541 * Math.pow(1 - u, 1.12);
+    }
+
+    const gridAngle = this.tiltAngle + cameraRoll;
+    const effectiveCell = baseCell * zoomScale;
+
+    let driftFactor = 1;
+    if (this.phase !== 'settled') {
+      const driftStart = ZOOM_DURATION + HOLD_DURATION;
+      driftFactor =
+        this.introTime <= driftStart
+          ? 0
+          : smoothstep(driftStart, driftStart + DRIFT_RAMP_DURATION, this.introTime);
+    }
+
+    this.driftX = (this.driftX + clampedDt * 8.5 * driftFactor) % effectiveCell;
+    this.driftY = (this.driftY + clampedDt * 4.5 * driftFactor) % effectiveCell;
+
+    if (driftFactor > 0.05) {
+      this.sweepTime += clampedDt;
+    }
+
+    // Matte dark charcoal CRT backdrop with radial edge falloff
+    ctx.fillStyle = this._bgGradient || '#080b0e';
     ctx.fillRect(0, 0, w, h);
 
-    // Oversized bounds in tilted space so rotated grid covers all corners seamlessly
-    const cosA = Math.cos(this.tiltAngle);
-    const sinA = Math.sin(this.tiltAngle);
-    const halfSpanX = (w * cosA + h * sinA) * 0.55 + cell * 2;
-    const halfSpanY = (h * cosA + w * sinA) * 0.55 + cell * 2;
+    const spanRadius = Math.hypot(w, h) * 0.58 + effectiveCell * 2;
+    const halfSpanX = spanRadius;
+    const halfSpanY = spanRadius;
 
-    const driftX = (this.time * 8.5) % cell;
-    const driftY = (this.time * 4.5) % cell;
-    const startX = -Math.ceil(halfSpanX / cell) * cell + driftX;
-    const endX = Math.ceil(halfSpanX / cell) * cell + cell;
-    const startY = -Math.ceil(halfSpanY / cell) * cell + driftY;
-    const endY = Math.ceil(halfSpanY / cell) * cell + cell;
+    const startX = -Math.ceil(halfSpanX / effectiveCell) * effectiveCell + this.driftX;
+    const endX = Math.ceil(halfSpanX / effectiveCell) * effectiveCell + effectiveCell;
+    const startY = -Math.ceil(halfSpanY / effectiveCell) * effectiveCell + this.driftY;
+    const endY = Math.ceil(halfSpanY / effectiveCell) * effectiveCell + effectiveCell;
 
-    // Periodic gentle phosphor sweep band (~6.5s cycle)
-    const sweepCycle = (this.time % 6.5) / 6.5;
-    const sweepPos = (sweepCycle - 0.5) * (halfSpanX + halfSpanY) * 2.2;
-    const sweepWidth = cell * 2.4;
+    const lineScale = 1 + (Math.sqrt(zoomScale) - 1) * 0.58;
 
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(this.tiltAngle);
+    ctx.rotate(gridAngle);
 
     // Build all grid lines once into a path for 2-pass batched stroke
     ctx.beginPath();
-    for (let x = startX; x <= endX; x += cell) {
+    for (let x = startX; x <= endX; x += effectiveCell) {
       ctx.moveTo(x, -halfSpanY);
       ctx.lineTo(x, halfSpanY);
     }
-    for (let y = startY; y <= endY; y += cell) {
+    for (let y = startY; y <= endY; y += effectiveCell) {
       ctx.moveTo(-halfSpanX, y);
       ctx.lineTo(halfSpanX, y);
     }
 
     // Pass 1: soft cyan-teal phosphor bloom
     ctx.strokeStyle = 'rgba(52, 148, 178, 0.24)';
-    ctx.lineWidth = 3.4;
+    ctx.lineWidth = 3.4 * lineScale;
     ctx.stroke();
 
     // Pass 2: crisp inner cyan-teal core
     ctx.strokeStyle = 'rgba(88, 186, 212, 0.64)';
-    ctx.lineWidth = 1.15;
+    ctx.lineWidth = 1.15 * lineScale;
     ctx.stroke();
 
-    // Pass 3: subtle traveling phosphor pulse & intersection glints
-    ctx.beginPath();
-    let hasPulse = false;
-    for (let x = startX; x <= endX; x += cell) {
-      if (Math.abs(x - sweepPos) < sweepWidth) {
-        hasPulse = true;
-        ctx.moveTo(x, -halfSpanY);
-        ctx.lineTo(x, halfSpanY);
-      }
+    // Pass 3: subtle traveling phosphor pulse during hold or ambient drift
+    let sweepPos = null;
+    if (this.phase === 'hold') {
+      const holdU = Math.min(1, Math.max(0, (this.introTime - ZOOM_DURATION) / HOLD_DURATION));
+      sweepPos = (holdU - 0.5) * (halfSpanX + halfSpanY) * 1.4;
+    } else if (driftFactor > 0.05) {
+      const sweepCycle = (this.sweepTime % 6.5) / 6.5;
+      sweepPos = (sweepCycle - 0.5) * (halfSpanX + halfSpanY) * 2.2;
     }
-    for (let y = startY; y <= endY; y += cell) {
-      if (Math.abs(y * 1.1 - sweepPos * 0.7) < sweepWidth) {
-        hasPulse = true;
-        ctx.moveTo(-halfSpanX, y);
-        ctx.lineTo(halfSpanX, y);
-      }
-    }
-    if (hasPulse) {
-      ctx.strokeStyle = 'rgba(130, 224, 245, 0.22)';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
 
-      ctx.fillStyle = 'rgba(165, 238, 255, 0.34)';
-      for (let x = startX; x <= endX; x += cell) {
-        if (Math.abs(x - sweepPos) >= sweepWidth) continue;
-        for (let y = startY; y <= endY; y += cell) {
-          if (Math.abs(y * 1.1 - sweepPos * 0.7) < sweepWidth) {
-            ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    if (sweepPos !== null) {
+      const sweepWidth = effectiveCell * 2.4;
+      ctx.beginPath();
+      let hasPulse = false;
+      for (let x = startX; x <= endX; x += effectiveCell) {
+        if (Math.abs(x - sweepPos) < sweepWidth) {
+          hasPulse = true;
+          ctx.moveTo(x, -halfSpanY);
+          ctx.lineTo(x, halfSpanY);
+        }
+      }
+      for (let y = startY; y <= endY; y += effectiveCell) {
+        if (Math.abs(y * 1.1 - sweepPos * 0.7) < sweepWidth) {
+          hasPulse = true;
+          ctx.moveTo(-halfSpanX, y);
+          ctx.lineTo(halfSpanX, y);
+        }
+      }
+      if (hasPulse) {
+        ctx.strokeStyle = 'rgba(130, 224, 245, 0.22)';
+        ctx.lineWidth = 1.4 * lineScale;
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(165, 238, 255, 0.34)';
+        for (let x = startX; x <= endX; x += effectiveCell) {
+          if (Math.abs(x - sweepPos) >= sweepWidth) continue;
+          for (let y = startY; y <= endY; y += effectiveCell) {
+            if (Math.abs(y * 1.1 - sweepPos * 0.7) < sweepWidth) {
+              ctx.fillRect(x - 1.5 * lineScale, y - 1.5 * lineScale, 3 * lineScale, 3 * lineScale);
+            }
           }
         }
       }
     }
 
     ctx.restore();
+
+    // Render hero / docking AIRWOLF logo sprite cleanly synchronized with camera plane
+    if (this.phase !== 'settled' && this._logoSprite) {
+      const heroW = Math.min(w * 0.56, 720);
+      let drawX = cx;
+      let drawY = cy;
+      let drawW = heroW * zoomScale;
+      const drawRoll = cameraRoll;
+
+      if (this.phase === 'dock') {
+        const dockU = easeInOutCubic(
+          Math.min(1, Math.max(0, (this.introTime - ZOOM_DURATION - HOLD_DURATION) / DOCK_DURATION))
+        );
+        let targetX = cx;
+        let targetY = Math.max(72, h * 0.14);
+        let targetW = Math.min(420, w * 0.76);
+
+        if (this.dockTargetEl) {
+          const rect = this.dockTargetEl.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            targetX = rect.left + rect.width * 0.5;
+            targetY = rect.top + rect.height * 0.5;
+            targetW = rect.width;
+          }
+        }
+
+        drawX = cx + (targetX - cx) * dockU;
+        drawY = cy + (targetY - cy) * dockU;
+        drawW = heroW + (targetW - heroW) * dockU;
+      }
+
+      const scale = drawW / this._logoW;
+      const spriteDrawW = this._logoSprite.width * scale;
+      const spriteDrawH = this._logoSprite.height * scale;
+
+      ctx.save();
+      ctx.translate(drawX, drawY);
+      if (drawRoll !== 0) {
+        ctx.rotate(drawRoll);
+      }
+      ctx.drawImage(
+        this._logoSprite,
+        -spriteDrawW * 0.5,
+        -spriteDrawH * 0.5,
+        spriteDrawW,
+        spriteDrawH
+      );
+      ctx.restore();
+    }
   }
 }
