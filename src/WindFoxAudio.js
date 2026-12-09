@@ -6,12 +6,12 @@
  */
 
 const MASTER_NOMINAL_GAIN = 0.78;
-const CRUISE_MAX_SPEED_MPS = 60;
+const CRUISE_MAX_SPEED_MPS = 190 / 2.236936;
 const NOMINAL_ROTOR_RPM = 348;
 const ROCKET_SAMPLE_URLS = [
-  '/audio/rocket_launch_1.mp3',
-  '/audio/rocket_launch_2.mp3',
-  '/audio/rocket_launch_3.mp3',
+  './audio/rocket_launch_1.mp3',
+  './audio/rocket_launch_2.mp3',
+  './audio/rocket_launch_3.mp3',
 ];
 
 function clamp(value, min, max) {
@@ -35,6 +35,7 @@ export class WindFoxAudio {
     this.prevRefueling = false;
     this.prevTurbo = false;
     this.prevTurboBlockedByGear = false;
+    this.prevFlightMode = 'sas';
 
     this._nodes = null;
     this._sources = [];
@@ -53,6 +54,8 @@ export class WindFoxAudio {
     this._extLoaded = false;
     this._lastExtGain = -1;
     this._lastExtRate = -1;
+    this._lastExtShelfGain = -999;
+    this._lastExtLpfFreq = -1;
     this._rocketBufferPromises = null;
     this._rocketAudioBuffers = [null, null, null];
     this._rocketIndex = 0;
@@ -74,28 +77,28 @@ export class WindFoxAudio {
 
   _prefetchCockpitSample() {
     if (!this._sampleBufferPromise) {
-      this._sampleBufferPromise = this._fetchAudioBytes('/audio/cockpit_interior_loop.flac');
+      this._sampleBufferPromise = this._fetchAudioBytes('./audio/cockpit_interior_loop.flac');
     }
     return this._sampleBufferPromise;
   }
 
   _prefetchLairAmbience() {
     if (!this._lairBufferPromise) {
-      this._lairBufferPromise = this._fetchAudioBytes('/audio/lair_ambience_loop.flac');
+      this._lairBufferPromise = this._fetchAudioBytes('./audio/lair_ambience_loop.flac');
     }
     return this._lairBufferPromise;
   }
 
   _prefetchAfterburnerSample() {
     if (!this._afterburnerBufferPromise) {
-      this._afterburnerBufferPromise = this._fetchAudioBytes('/audio/afterburner_engage.mp3');
+      this._afterburnerBufferPromise = this._fetchAudioBytes('./audio/afterburner_engage.mp3');
     }
     return this._afterburnerBufferPromise;
   }
 
   _prefetchExternalHover() {
     if (!this._extBufferPromise) {
-      this._extBufferPromise = this._fetchAudioBytes('/audio/external_hover_loop.flac');
+      this._extBufferPromise = this._fetchAudioBytes('./audio/external_hover_loop.flac');
     }
     return this._extBufferPromise;
   }
@@ -130,6 +133,8 @@ export class WindFoxAudio {
     this._lastLairGain = -1;
     this._lastExtGain = -1;
     this._lastExtRate = -1;
+    this._lastExtShelfGain = -999;
+    this._lastExtLpfFreq = -1;
   }
 
   /**
@@ -302,10 +307,27 @@ export class WindFoxAudio {
     synthCabinBedGain.gain.setValueAtTime(1.0, now);
     synthCabinBedGain.connect(cabinSum);
 
-    // Authentic clean Airwolf cockpit interior loop (bypasses LPF; gated strictly by masterGain)
+    // Authentic clean Airwolf cockpit interior loop (gated strictly by masterGain)
     const cockpitSampleGain = ctx.createGain();
     cockpitSampleGain.gain.setValueAtTime(0, now);
-    cockpitSampleGain.connect(masterGain);
+
+    const cockpitSampleVca = ctx.createGain();
+    cockpitSampleVca.gain.setValueAtTime(1.0, now);
+
+    const cockpitSampleLowShelf = ctx.createBiquadFilter();
+    cockpitSampleLowShelf.type = 'lowshelf';
+    cockpitSampleLowShelf.frequency.value = 125;
+    cockpitSampleLowShelf.gain.value = 0;
+
+    const cockpitSampleLPF = ctx.createBiquadFilter();
+    cockpitSampleLPF.type = 'lowpass';
+    cockpitSampleLPF.frequency.value = 11000;
+    cockpitSampleLPF.Q.value = 0.7;
+
+    cockpitSampleGain.connect(cockpitSampleVca);
+    cockpitSampleVca.connect(cockpitSampleLowShelf);
+    cockpitSampleLowShelf.connect(cockpitSampleLPF);
+    cockpitSampleLPF.connect(masterGain);
 
     // Volcanic cavern wind ambience (plays inside Lair in both External & Cockpit views)
     const lairAmbienceGain = ctx.createGain();
@@ -315,7 +337,20 @@ export class WindFoxAudio {
     // External Bell 222A rotor/turbine hover loop (plays in External view)
     const externalHoverGain = ctx.createGain();
     externalHoverGain.gain.setValueAtTime(0, now);
-    externalHoverGain.connect(compressor);
+
+    const externalHoverLowShelf = ctx.createBiquadFilter();
+    externalHoverLowShelf.type = 'lowshelf';
+    externalHoverLowShelf.frequency.value = 130;
+    externalHoverLowShelf.gain.value = 0;
+
+    const externalHoverLPF = ctx.createBiquadFilter();
+    externalHoverLPF.type = 'lowpass';
+    externalHoverLPF.frequency.value = 12000;
+    externalHoverLPF.Q.value = 0.7;
+
+    externalHoverGain.connect(externalHoverLowShelf);
+    externalHoverLowShelf.connect(externalHoverLPF);
+    externalHoverLPF.connect(compressor);
 
     cabinSum.connect(cabinLowShelf);
     cabinLowShelf.connect(cabinAirLPF);
@@ -372,10 +407,21 @@ export class WindFoxAudio {
     rotorLPF.connect(rotorThumpVca);
     rotorThumpVca.connect(synthCabinBedGain);
 
+    const sampleBladeModGain1 = ctx.createGain();
+    sampleBladeModGain1.gain.setValueAtTime(0, now);
+
+    const sampleBladeModGain2 = ctx.createGain();
+    sampleBladeModGain2.gain.setValueAtTime(0, now);
+
     bladeLfo1.connect(bladeModGain1);
     bladeLfo2.connect(bladeModGain2);
     bladeModGain1.connect(rotorThumpVca.gain);
     bladeModGain2.connect(rotorThumpVca.gain);
+
+    bladeLfo1.connect(sampleBladeModGain1);
+    bladeLfo2.connect(sampleBladeModGain2);
+    sampleBladeModGain1.connect(cockpitSampleVca.gain);
+    sampleBladeModGain2.connect(cockpitSampleVca.gain);
 
     // 58.6 Hz Cabin Drum + 145 / 179 / 249 Hz Airframe Harmonic Cluster
     const drumOsc = ctx.createOscillator();
@@ -466,7 +512,7 @@ export class WindFoxAudio {
 
     pinkSrcAirflow.connect(airflowBPF);
     airflowBPF.connect(airflowGain);
-    airflowGain.connect(synthCabinBedGain);
+    airflowGain.connect(cabinSum);
 
     // Layer 3: 300 MPH Supersonic Turbojet Afterburner & Spool-Up/Down
     const jetOscA = ctx.createOscillator();
@@ -539,10 +585,18 @@ export class WindFoxAudio {
     this._sources = allSources;
     this._nodes = {
       masterGain,
+      cabinLowShelf,
       synthCabinBedGain,
       cockpitSampleGain,
+      cockpitSampleVca,
+      cockpitSampleLowShelf,
+      cockpitSampleLPF,
+      sampleBladeModGain1,
+      sampleBladeModGain2,
       lairAmbienceGain,
       externalHoverGain,
+      externalHoverLowShelf,
+      externalHoverLPF,
       sfxBus,
       sfxGain,
       brownBuffer,
@@ -771,11 +825,13 @@ export class WindFoxAudio {
         this._extLoaded = true;
         this._lastExtGain = -1;
         this._lastExtRate = -1;
+        this._lastExtShelfGain = -999;
+        this._lastExtLpfFreq = -1;
       }
     );
   }
 
-  _playTone(freq, startTime, duration, gainPeak, type = 'sine', endFreq = null) {
+  _playTone(freq, startTime, duration, gainPeak, type = 'sine', endFreq = null, targetBus = null) {
     if (!this.ctx || !this._nodes) return;
     const ctx = this.ctx;
     const osc = ctx.createOscillator();
@@ -793,7 +849,7 @@ export class WindFoxAudio {
     env.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
 
     osc.connect(env);
-    env.connect(this._nodes.avionicsBus);
+    env.connect(targetBus || this._nodes.avionicsBus);
 
     osc.onended = () => {
       osc.disconnect();
@@ -1260,8 +1316,41 @@ export class WindFoxAudio {
     this._playTone(420, now + 0.085, 0.065, 0.045, 'triangle');
   }
 
+  /**
+   * 1980s dual-tone avionics confirmation chirp on SAS <-> ACRO flight mode transition.
+   * Routed through sfxBus so it is audible in both external and cockpit views when unmuted.
+   */
+  _triggerFlightModeChime(isAcro) {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    const now = this.ctx.currentTime + 0.005;
+    const sfxBus = this._nodes.sfxBus;
+    if (isAcro) {
+      // Crisp ascending fifth chirp for ACRO 6-DOF unlock
+      this._playTone(988, now, 0.055, 0.085, 'triangle', null, sfxBus);
+      this._playTone(1480, now + 0.065, 0.1, 0.1, 'triangle', null, sfxBus);
+    } else {
+      // Stabilizing descending fifth chime for SAS engagement
+      this._playTone(1318, now, 0.055, 0.075, 'sine', null, sfxBus);
+      this._playTone(880, now + 0.068, 0.095, 0.085, 'sine', null, sfxBus);
+    }
+  }
+
   update(dt, state, input) {
     if (!state) return;
+
+    const gLoad = typeof state.gLoad === 'number' && Number.isFinite(state.gLoad) ? state.gLoad : 1.0;
+    const inverted = Boolean(state.inverted);
+    const inGroundEffect = Boolean(state.inGroundEffect);
+    const flightMode = state.flightMode || 'sas';
+    const av = state.angularVelocity;
+    const angSpeed = av
+      ? typeof av.length === 'function'
+        ? av.length()
+        : Math.hypot(av.x || 0, av.y || 0, av.z || 0)
+      : 0;
+    const speed = typeof state.speed === 'number' && Number.isFinite(state.speed) ? Math.max(0, state.speed) : 0;
 
     if (!this.initializedFlags) {
       this.initializedFlags = true;
@@ -1271,6 +1360,7 @@ export class WindFoxAudio {
       this.prevRefueling = Boolean(state.refueling);
       this.prevTurbo = Boolean(state.turbo);
       this.prevTurboBlockedByGear = Boolean(state.turboBlockedByGear);
+      this.prevFlightMode = flightMode;
     }
 
     const clampedDt = clamp(dt || 0, 0, 0.05);
@@ -1287,11 +1377,24 @@ export class WindFoxAudio {
       this.prevRefueling = Boolean(state.refueling);
       this.prevTurbo = Boolean(state.turbo);
       this.prevTurboBlockedByGear = Boolean(state.turboBlockedByGear);
+      this.prevFlightMode = flightMode;
       return;
     }
 
     const now = this.ctx.currentTime;
     const rpm = Math.max(0, state.rotorRpm || 0);
+
+    // 6-DOF aerodynamic & rotor-load modulation scalars (zero-allocation)
+    const gStress = clamp(Math.abs(gLoad - 1.0) / 3.2, 0, 1.35);
+    const angStress = clamp(angSpeed / 2.8, 0, 1.15);
+    const maneuverLoad = clamp(gStress * 0.75 + angStress * 0.45, 0, 1.4);
+    const unloadAmount =
+      gLoad < 0.35 || inverted
+        ? clamp(Math.max(inverted ? 0.75 : 0, (0.35 - gLoad) / 0.55), 0, 1)
+        : 0;
+    const bladeThumpLoad = maneuverLoad * (1 - unloadAmount * 0.85);
+    const speedRatio = clamp(speed / CRUISE_MAX_SPEED_MPS, 0, 2.35);
+    const diveExcess = clamp((speed - CRUISE_MAX_SPEED_MPS) / 80, 0, 1.05);
 
     // Volumetric Lair cavern wind ambience (active before takeoff in External & Cockpit views)
     if (this._lairLoaded && this._nodes.lairAmbienceGain) {
@@ -1306,12 +1409,19 @@ export class WindFoxAudio {
       }
     }
 
-    // Iconic Airwolf afterburner engagement SFX across both External & Cockpit views
+    // Iconic Airwolf afterburner engagement & Flight Mode confirmation chimes (External & Cockpit)
     if (!this.muted) {
       if (!this.prevTurbo && state.turbo) {
         this._startAfterburnerEngage();
       } else if (this.prevTurbo && !state.turbo) {
         this._stopAfterburnerEngage(0.16);
+      }
+      if (flightMode !== this.prevFlightMode) {
+        if (flightMode === 'acro') {
+          this._triggerFlightModeChime(true);
+        } else if (flightMode === 'sas') {
+          this._triggerFlightModeChime(false);
+        }
       }
     }
 
@@ -1328,17 +1438,38 @@ export class WindFoxAudio {
         const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
         const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
         const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
-        const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
 
-        const targetExtRate = clamp(0.42 + 0.58 * rpmRatio + collectiveLoad * 0.04, 0.35, 1.15);
+        const targetExtRate = clamp(
+          0.42 +
+            0.58 * rpmRatio +
+            collectiveLoad * 0.04 +
+            bladeThumpLoad * 0.085 +
+            diveExcess * 0.04 -
+            unloadAmount * 0.065,
+          0.35,
+          1.24
+        );
         const targetExtGain =
           state.inLair && state.landed
             ? 0.3 * rpmEnvelope
             : clamp(
-                (0.68 + collectiveLoad * 0.12 + speedRatio * 0.05) * (state.turbo ? 0.8 : 1.0),
+                (0.68 +
+                  collectiveLoad * 0.12 +
+                  speedRatio * 0.05 +
+                  diveExcess * 0.06 +
+                  bladeThumpLoad * 0.14 +
+                  (inGroundEffect ? 0.06 : 0) -
+                  unloadAmount * 0.14) *
+                  (state.turbo ? 0.8 : 1.0),
                 0,
-                0.85
+                0.96
               ) * rpmEnvelope;
+        const targetExtShelfGain = inGroundEffect ? 4.5 : -unloadAmount * 3.0;
+        const targetExtLpfFreq = clamp(
+          12000 + bladeThumpLoad * 4500 + diveExcess * 2500 - unloadAmount * 1500,
+          4500,
+          18000
+        );
 
         if (Math.abs(targetExtGain - this._lastExtGain) > 0.005) {
           this._lastExtGain = targetExtGain;
@@ -1347,6 +1478,20 @@ export class WindFoxAudio {
         if (Math.abs(targetExtRate - this._lastExtRate) > 0.004) {
           this._lastExtRate = targetExtRate;
           this._extSource.playbackRate.setTargetAtTime(targetExtRate, now, 0.06);
+        }
+        if (
+          this._nodes.externalHoverLowShelf &&
+          Math.abs(targetExtShelfGain - this._lastExtShelfGain) > 0.1
+        ) {
+          this._lastExtShelfGain = targetExtShelfGain;
+          this._nodes.externalHoverLowShelf.gain.setTargetAtTime(targetExtShelfGain, now, 0.08);
+        }
+        if (
+          this._nodes.externalHoverLPF &&
+          Math.abs(targetExtLpfFreq - this._lastExtLpfFreq) > 40
+        ) {
+          this._lastExtLpfFreq = targetExtLpfFreq;
+          this._nodes.externalHoverLPF.frequency.setTargetAtTime(targetExtLpfFreq, now, 0.08);
         }
       }
     }
@@ -1362,67 +1507,164 @@ export class WindFoxAudio {
         const nodes = this._nodes;
         const rpmRatio = clamp(rpm / NOMINAL_ROTOR_RPM, 0, 1.15);
         const rpmEnvelope = clamp(rpm / 180, 0, 1);
-        const bladePassHz = Math.max(0.5, (rpm / 60) * 2);
+        const bladePassHz = Math.max(0.5, (rpm / 60) * 2) * (1 + unloadAmount * 0.05);
 
         const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
         const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
         const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
-        const speedRatio = clamp((state.speed || 0) / CRUISE_MAX_SPEED_MPS, 0, 2.3);
+
+        // Keep blade-pass LFOs synced to rotor RPM in both sample & synth paths
+        nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
+        nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
+
+        // IGE low-end warmth / negative-G lightness on cabin shelf
+        const cabinShelfDb = inGroundEffect ? 7.0 : 3.5 - unloadAmount * 4.0;
+        nodes.cabinLowShelf.gain.setTargetAtTime(cabinShelfDb, now, tau);
+
+        // High-speed dive & maneuver airflow rush (active in both sample & synth paths)
+        nodes.airflowBPF.frequency.setTargetAtTime(
+          260 + speedRatio * 280 + diveExcess * 380 + maneuverLoad * 260,
+          now,
+          tau
+        );
+        const airBase = this._sampleLoaded ? 0.005 : 0.03;
+        const airGain = clamp(
+          (airBase + speedRatio * 0.045 + diveExcess * 0.085 + maneuverLoad * 0.055) *
+            (0.25 + 0.75 * rpmEnvelope),
+          0,
+          0.28
+        );
+        nodes.airflowGain.gain.setTargetAtTime(airGain, now, tau);
 
         if (this._sampleLoaded && this._sampleSource) {
           this._sampleSource.playbackRate.setTargetAtTime(
-            clamp(0.45 + 0.55 * rpmRatio, 0.35, 1.12),
+            clamp(
+              0.45 + 0.55 * rpmRatio + bladeThumpLoad * 0.055 + diveExcess * 0.03 + unloadAmount * 0.045,
+              0.35,
+              1.18
+            ),
             now,
             tau
           );
           nodes.cockpitSampleGain.gain.setTargetAtTime(
-            (0.92 + collectiveLoad * 0.1 + speedRatio * 0.06) * rpmEnvelope,
+            clamp(
+              (0.92 + collectiveLoad * 0.1 + speedRatio * 0.045 + bladeThumpLoad * 0.12) *
+                (1 - unloadAmount * 0.14) *
+                rpmEnvelope,
+              0,
+              1.18
+            ),
+            now,
+            tau
+          );
+          const sampleSlapMod =
+            (0.015 + bladeThumpLoad * 0.16) * (1 - unloadAmount) * rpmEnvelope;
+          nodes.sampleBladeModGain1.gain.setTargetAtTime(sampleSlapMod, now, tau);
+          nodes.sampleBladeModGain2.gain.setTargetAtTime(sampleSlapMod * 0.35, now, tau);
+
+          const sampleShelfDb = inGroundEffect
+            ? 4.2
+            : bladeThumpLoad * 1.5 - unloadAmount * 4.5;
+          nodes.cockpitSampleLowShelf.gain.setTargetAtTime(sampleShelfDb, now, tau);
+
+          nodes.cockpitSampleLPF.frequency.setTargetAtTime(
+            clamp(
+              9500 + bladeThumpLoad * 4500 + diveExcess * 2500 - unloadAmount * 1400,
+              3500,
+              18000
+            ),
+            now,
+            tau
+          );
+          nodes.cockpitSampleLPF.Q.setTargetAtTime(
+            clamp(0.7 + bladeThumpLoad * 0.8 - unloadAmount * 0.15, 0.5, 1.8),
             now,
             tau
           );
         } else {
           // Layer 1 updates
-          nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
-          nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
-
           nodes.rotorLPF.frequency.setTargetAtTime(
-            85 + rpmRatio * 125 + collectiveLoad * 35,
+            clamp(
+              85 +
+                rpmRatio * 125 +
+                collectiveLoad * 35 +
+                bladeThumpLoad * 115 +
+                diveExcess * 35 -
+                unloadAmount * 25,
+              65,
+              460
+            ),
             now,
             tau
           );
-          const thumpBase = (0.24 + collectiveLoad * 0.05) * rpmEnvelope;
-          const thumpMod1 = (0.17 + collectiveLoad * 0.06) * rpmEnvelope;
+          nodes.rotorLPF.Q.setTargetAtTime(
+            clamp(2.2 + bladeThumpLoad * 0.85 - unloadAmount * 0.9, 1.0, 3.6),
+            now,
+            tau
+          );
+          const thumpBase =
+            (0.24 + collectiveLoad * 0.05 + bladeThumpLoad * 0.09 + (inGroundEffect ? 0.06 : 0)) *
+            (1 - unloadAmount * 0.58) *
+            rpmEnvelope;
+          const thumpMod1 =
+            (0.17 + collectiveLoad * 0.06 + bladeThumpLoad * 0.14) *
+            (1 - unloadAmount * 0.72) *
+            rpmEnvelope;
           nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
           nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
           nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
 
-          nodes.drumOsc.frequency.setTargetAtTime(Math.max(12, 58.6 * rpmRatio), now, tau);
-          nodes.drumVca.gain.setTargetAtTime(0.2 * rpmEnvelope, now, tau);
-          nodes.drumModGain.gain.setTargetAtTime(0.05 * rpmEnvelope, now, tau);
+          nodes.drumOsc.frequency.setTargetAtTime(
+            Math.max(12, 58.6 * rpmRatio * (1 + unloadAmount * 0.05)),
+            now,
+            tau
+          );
+          nodes.drumVca.gain.setTargetAtTime(
+            (0.2 + (inGroundEffect ? 0.05 : 0) + bladeThumpLoad * 0.05) *
+              (1 - unloadAmount * 0.6) *
+              rpmEnvelope,
+            now,
+            tau
+          );
+          nodes.drumModGain.gain.setTargetAtTime(
+            (0.05 + bladeThumpLoad * 0.04) * (1 - unloadAmount * 0.7) * rpmEnvelope,
+            now,
+            tau
+          );
 
-          nodes.mode145Osc.frequency.setTargetAtTime(Math.max(20, 145 * rpmRatio), now, tau);
-          nodes.mode179Osc.frequency.setTargetAtTime(Math.max(24, 179 * rpmRatio), now, tau);
-          nodes.mode249Osc.frequency.setTargetAtTime(Math.max(30, 249 * rpmRatio), now, tau);
-          nodes.modesGain.gain.setTargetAtTime(0.085 * rpmEnvelope, now, tau);
+          const modePitchScale = 1 + unloadAmount * 0.05;
+          nodes.mode145Osc.frequency.setTargetAtTime(
+            Math.max(20, 145 * rpmRatio * modePitchScale),
+            now,
+            tau
+          );
+          nodes.mode179Osc.frequency.setTargetAtTime(
+            Math.max(24, 179 * rpmRatio * modePitchScale),
+            now,
+            tau
+          );
+          nodes.mode249Osc.frequency.setTargetAtTime(
+            Math.max(30, 249 * rpmRatio * modePitchScale),
+            now,
+            tau
+          );
+          nodes.modesGain.gain.setTargetAtTime(
+            (0.085 + unloadAmount * 0.015) * rpmEnvelope,
+            now,
+            tau
+          );
 
           // Layer 2 updates
-          const turbineScale = 0.45 + 0.55 * rpmRatio;
+          const turbineScale = (0.45 + 0.55 * rpmRatio) * (1 + unloadAmount * 0.035);
           nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
           nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
           nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
           nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
 
-          const invScale = 0.52 + 0.48 * rpmRatio;
+          const invScale = (0.52 + 0.48 * rpmRatio) * (1 + unloadAmount * 0.03);
           nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
           nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
           nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
-
-          nodes.airflowBPF.frequency.setTargetAtTime(260 + speedRatio * 240, now, tau);
-          nodes.airflowGain.gain.setTargetAtTime(
-            (0.03 + speedRatio * 0.06) * (0.25 + 0.75 * rpmEnvelope),
-            now,
-            tau
-          );
         }
 
         // Layer 3 updates (300 mph supersonic turbojet)
@@ -1471,6 +1713,7 @@ export class WindFoxAudio {
     this.prevRefueling = Boolean(state.refueling);
     this.prevTurbo = Boolean(state.turbo);
     this.prevTurboBlockedByGear = Boolean(state.turboBlockedByGear);
+    this.prevFlightMode = flightMode;
   }
 
   dispose() {
@@ -1504,8 +1747,12 @@ export class WindFoxAudio {
     this._extLoaded = false;
     this._lastExtGain = -1;
     this._lastExtRate = -1;
+    this._lastExtShelfGain = -999;
+    this._lastExtLpfFreq = -1;
     this._rocketAudioBuffers = [null, null, null];
     this._rocketIndex = 0;
+    this.initializedFlags = false;
+    this.prevFlightMode = 'sas';
     this.ready = false;
 
     if (this.ctx) {

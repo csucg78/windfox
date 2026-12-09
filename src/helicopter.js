@@ -4,7 +4,7 @@ import { RotorStrobeSystem } from './RotorStrobeSystem.js';
 
 const MPH_PER_MPS = 2.236936;
 const TURBO_SPEED_MPS = 300 / MPH_PER_MPS; // ~134.112 m/s (300 mph)
-const CRUISE_MAX_SPEED_MPS = 60;
+const CRUISE_MAX_SPEED_MPS = 190 / MPH_PER_MPS; // ~84.938 m/s (190 mph)
 const TURBO_BURN_RATE = 0.1; // 10s total boost reserve
 const TURBO_RESTOCK_RATE = 0.6; // ~1.7s refill when landed
 
@@ -169,7 +169,7 @@ export function createWindFox() {
 
   const loader = new GLTFLoader();
   loader.load(
-    '/models/windfox.glb',
+    './models/windfox.glb',
     (gltf) => {
       const model = gltf.scene;
       const mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
@@ -1196,7 +1196,7 @@ export function createWindFox() {
     } else {
       const preHorizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
       const groundFactor = onGround ? 0.35 : 1.0;
-      const thrustAccel = 34 * rotorAuthority * groundFactor;
+      const thrustAccel = (state.cyclicPitch >= 0 ? 45 : 30) * rotorAuthority * groundFactor;
       const strafeAccel = 24 * rotorAuthority * groundFactor;
       state.velocity.x +=
         (forwardVec.x * state.cyclicPitch * thrustAccel +
@@ -1208,7 +1208,7 @@ export function createWindFox() {
         clampedDt;
 
       // Realistic low aerodynamic drag in flight vs wheel friction on deck
-      const horizDrag = onGround ? 4.8 : 0.62;
+      const horizDrag = onGround ? 4.8 : 0.50;
       const horizFactor = Math.exp(-horizDrag * clampedDt);
       state.velocity.x *= horizFactor;
       state.velocity.z *= horizFactor;
@@ -1383,7 +1383,7 @@ export function createWindFox() {
     const rightSpeed = state.velocity.dot(rightVec);
 
     const speedPitch = THREE.MathUtils.clamp(
-      forwardSpeed / (state.turbo ? TURBO_SPEED_MPS : 65),
+      forwardSpeed / (state.turbo ? TURBO_SPEED_MPS : CRUISE_MAX_SPEED_MPS),
       -1,
       1
     );
