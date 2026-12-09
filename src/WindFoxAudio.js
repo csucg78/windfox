@@ -1,18 +1,17 @@
 /**
- * Procedural 1980s Bell 222A / Airwolf interior soundscape synthesizer.
- * Zero audio files: synthesizes the enclosed fuselage acoustics, 11.6 Hz
- * two-bladed rotor thump, cabin structural modes, twin-turboshaft whine,
- * supersonic 300 mph turbojet afterburner spool, and cockpit avionics bursts
- * entirely via the native Web Audio API.
+ * 1980s Bell 222A / Airwolf hybrid Web Audio engine combining lossless FLAC loops
+ * (Lair cavern wind, External rotor hover, Cockpit interior acoustics) and MP3
+ * tactical SFX (afterburner ignition, alternating rocket launches) with synthesized
+ * fallback audio, cockpit avionics telemetry, 30mm chain guns, and layered blasts.
  */
 
 const MASTER_NOMINAL_GAIN = 0.78;
 const CRUISE_MAX_SPEED_MPS = 60;
 const NOMINAL_ROTOR_RPM = 348;
 const ROCKET_SAMPLE_URLS = [
-  '/audio/rocket_launch_1.wav',
-  '/audio/rocket_launch_2.wav',
-  '/audio/rocket_launch_3.wav',
+  '/audio/rocket_launch_1.mp3',
+  '/audio/rocket_launch_2.mp3',
+  '/audio/rocket_launch_3.mp3',
 ];
 
 function clamp(value, min, max) {
@@ -75,28 +74,28 @@ export class WindFoxAudio {
 
   _prefetchCockpitSample() {
     if (!this._sampleBufferPromise) {
-      this._sampleBufferPromise = this._fetchAudioBytes('/audio/cockpit_interior_loop.wav');
+      this._sampleBufferPromise = this._fetchAudioBytes('/audio/cockpit_interior_loop.flac');
     }
     return this._sampleBufferPromise;
   }
 
   _prefetchLairAmbience() {
     if (!this._lairBufferPromise) {
-      this._lairBufferPromise = this._fetchAudioBytes('/audio/lair_ambience_loop.wav');
+      this._lairBufferPromise = this._fetchAudioBytes('/audio/lair_ambience_loop.flac');
     }
     return this._lairBufferPromise;
   }
 
   _prefetchAfterburnerSample() {
     if (!this._afterburnerBufferPromise) {
-      this._afterburnerBufferPromise = this._fetchAudioBytes('/audio/afterburner_engage.wav');
+      this._afterburnerBufferPromise = this._fetchAudioBytes('/audio/afterburner_engage.mp3');
     }
     return this._afterburnerBufferPromise;
   }
 
   _prefetchExternalHover() {
     if (!this._extBufferPromise) {
-      this._extBufferPromise = this._fetchAudioBytes('/audio/external_hover_loop.wav');
+      this._extBufferPromise = this._fetchAudioBytes('/audio/external_hover_loop.flac');
     }
     return this._extBufferPromise;
   }
