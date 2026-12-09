@@ -41,10 +41,14 @@ export class WindFoxAudio {
     this._lairSource = null;
     this._lairLoaded = false;
     this._lastLairGain = -1;
+    this._afterburnerBufferPromise = null;
+    this._afterburnerAudioBuffer = null;
+    this._activeAfterburner = null;
     this._paramAccum = 0;
     this._forceParamSync = true;
     this._prefetchCockpitSample();
     this._prefetchLairAmbience();
+    this._prefetchAfterburnerSample();
   }
 
   _fetchAudioBytes(url) {
@@ -66,6 +70,13 @@ export class WindFoxAudio {
       this._lairBufferPromise = this._fetchAudioBytes('/audio/lair_ambience_loop.wav');
     }
     return this._lairBufferPromise;
+  }
+
+  _prefetchAfterburnerSample() {
+    if (!this._afterburnerBufferPromise) {
+      this._afterburnerBufferPromise = this._fetchAudioBytes('/audio/afterburner_engage.wav');
+    }
+    return this._afterburnerBufferPromise;
   }
 
   _computeLairTargetGain(state) {
@@ -128,7 +139,9 @@ export class WindFoxAudio {
 
   setMuted(muted) {
     this.muted = Boolean(muted);
-    if (!this.muted) {
+    if (this.muted) {
+      this._stopAfterburnerEngage(0.05);
+    } else {
       this.unlock();
       this._forceParamSync = true;
     }
@@ -533,6 +546,74 @@ export class WindFoxAudio {
     this.ready = true;
     this._attachCockpitSample();
     this._attachLairAmbience();
+    this._decodeAfterburnerSample();
+  }
+
+  async _decodeAfterburnerSample() {
+    const ctx = this.ctx;
+    if (!ctx || this._afterburnerAudioBuffer) return;
+
+    try {
+      const arrayBuf = await this._prefetchAfterburnerSample();
+      if (!arrayBuf || !this.ctx || this.ctx !== ctx) return;
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      if (!this.ctx || this.ctx !== ctx) return;
+      this._afterburnerAudioBuffer = decoded;
+    } catch {
+      // Keep synth ignition fallback active if decode fails
+    }
+  }
+
+  _startAfterburnerEngage() {
+    if (!this.ready || this.muted || !this.ctx || !this._nodes || this.ctx.state !== 'running') {
+      return;
+    }
+    this._stopAfterburnerEngage(0.05);
+
+    if (!this._afterburnerAudioBuffer) {
+      this._triggerTurboIgnition();
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const src = ctx.createBufferSource();
+    src.buffer = this._afterburnerAudioBuffer;
+    const gain = ctx.createGain();
+    const peak = this.interiorActive ? 0.78 : 0.96;
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.015);
+    src.connect(gain);
+    gain.connect(this._nodes.sfxBus);
+
+    const activeRef = { src, gain };
+    this._activeAfterburner = activeRef;
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+      if (this._activeAfterburner === activeRef) {
+        this._activeAfterburner = null;
+      }
+    };
+    src.start(now);
+  }
+
+  _stopAfterburnerEngage(fadeTau = 0.16) {
+    const active = this._activeAfterburner;
+    if (!active || !this.ctx) return;
+    this._activeAfterburner = null;
+    const now = this.ctx.currentTime;
+    try {
+      active.gain.gain.cancelScheduledValues(now);
+      active.gain.gain.setTargetAtTime(0.0001, now, fadeTau);
+      active.src.stop(now + fadeTau * 4.5);
+    } catch {
+      // Ignore already-stopped source
+    }
   }
 
   async _attachLoopingSample(bufferPromise, targetGainNode, onAttached) {
@@ -1111,6 +1192,15 @@ export class WindFoxAudio {
       }
     }
 
+    // Iconic Airwolf afterburner engagement SFX across both External & Cockpit views
+    if (!this.muted) {
+      if (!this.prevTurbo && state.turbo) {
+        this._startAfterburnerEngage();
+      } else if (this.prevTurbo && !state.turbo) {
+        this._stopAfterburnerEngage(0.16);
+      }
+    }
+
     // Skip silent continuous audio param scheduling when in External view or muted
     if (this.interiorActive && !this.muted) {
       this._paramAccum += clampedDt;
@@ -1211,9 +1301,6 @@ export class WindFoxAudio {
       if (this.prevRefueling && !state.refueling && state.turboFuel >= 0.995) {
         this._triggerBoostReadyChime();
       }
-      if (!this.prevTurbo && state.turbo) {
-        this._triggerTurboIgnition();
-      }
       if (!this.prevTurboBlockedByGear && state.turboBlockedByGear) {
         this._triggerGearLockWarning();
       }
@@ -1245,6 +1332,17 @@ export class WindFoxAudio {
         // Ignore already-stopped nodes
       }
     }
+    if (this._activeAfterburner) {
+      try {
+        this._activeAfterburner.src.stop();
+        this._activeAfterburner.src.disconnect();
+        this._activeAfterburner.gain.disconnect();
+      } catch {
+        // Ignore already-stopped node
+      }
+      this._activeAfterburner = null;
+    }
+    this._afterburnerAudioBuffer = null;
     this._sources = [];
     this._nodes = null;
     this._sampleSource = null;
