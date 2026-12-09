@@ -25,6 +25,8 @@ const hudTargetsEl = document.getElementById('hud-targets');
 const hudToastEl = document.getElementById('hud-toast');
 const hudReticleEl = document.getElementById('hud-reticle');
 const reticleStickEl = document.getElementById('reticle-stick');
+const hudGunPipperEl = document.getElementById('hud-gun-pipper');
+const hudGunRangeEl = document.getElementById('hud-gun-range');
 const hudCompleteEl = document.getElementById('hud-complete');
 const hudCompleteStatsEl = document.getElementById('hud-complete-stats');
 const hudReplayBtnEl = document.getElementById('hud-replay-btn');
@@ -765,6 +767,7 @@ function openMissionMenu() {
   if (levelScreenEl) {
     levelScreenEl.classList.remove('is-hidden');
   }
+  hideGunImpactProjection();
 }
 
 function launchSelectedMission() {
@@ -870,8 +873,12 @@ if (optViewBtnEl) {
 if (optAudioBtnEl) {
   optAudioBtnEl.addEventListener('click', () => {
     cockpitAudio.unlock();
-    cockpitAudio.toggleMute();
-    menuMusic.setMuted(cockpitAudio.muted);
+    if (!cockpitAudio.muted && !levelStarted && menuMusic.awaitingGesture) {
+      menuMusic.start();
+    } else {
+      cockpitAudio.toggleMute();
+      menuMusic.setMuted(cockpitAudio.muted);
+    }
     syncOptionButtons();
   });
 }
@@ -1600,6 +1607,151 @@ const camAimDir = new THREE.Vector3();
 const aimTargetPoint = new THREE.Vector3();
 const raySamplePos = new THREE.Vector3();
 
+const GUN_CONVERGENCE_DIST = 520;
+const GUN_MAX_RANGE = 760;
+const gunOriginPos = new THREE.Vector3();
+const gunImpactWorldPos = new THREE.Vector3();
+const gunBoreAimPoint = new THREE.Vector3();
+const gunProjScreenPos = new THREE.Vector3();
+
+// 3D ground impact projection ring showing where 30mm rounds will strike the desert floor
+const gunImpactRingGeo = new THREE.RingGeometry(2.4, 3.3, 28);
+gunImpactRingGeo.rotateX(-Math.PI / 2);
+const gunImpactRingMat = new THREE.MeshBasicMaterial({
+  color: 0xffcf5c,
+  transparent: true,
+  opacity: 0.78,
+  side: THREE.DoubleSide,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+});
+const gunImpactRingMesh = new THREE.Mesh(gunImpactRingGeo, gunImpactRingMat);
+gunImpactRingMesh.visible = false;
+gunImpactRingMesh.renderOrder = 10;
+scene.add(gunImpactRingMesh);
+
+let gunImpactDist = GUN_CONVERGENCE_DIST;
+let gunImpactOnGround = false;
+let gunImpactOnTarget = false;
+let lastGunRangeText = '';
+
+/**
+ * Traces the fixed forward 30mm gun bore (no target auto-lock) to compute the
+ * exact 3D impact point on terrain or enemy vehicles plus converged aim point.
+ */
+function computeGunBoreProjection() {
+  windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
+  gunOriginPos.copy(leftMuzzlePos).add(rightMuzzlePos).multiplyScalar(0.5);
+
+  let terrainDist = -1;
+  let prevD = 0;
+  for (let d = 18; d <= GUN_MAX_RANGE; d += 18) {
+    raySamplePos.copy(gunOriginPos).addScaledVector(heliForwardVec, d);
+    const groundY = desert.getGroundHeight(raySamplePos.x, raySamplePos.z);
+    if (raySamplePos.y <= groundY + 0.5) {
+      // Refine impact point with 4 binary-search steps for smooth non-jittery ground tracking
+      let lo = prevD;
+      let hi = d;
+      for (let k = 0; k < 4; k++) {
+        const mid = (lo + hi) * 0.5;
+        raySamplePos.copy(gunOriginPos).addScaledVector(heliForwardVec, mid);
+        if (raySamplePos.y <= desert.getGroundHeight(raySamplePos.x, raySamplePos.z) + 0.5) {
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      terrainDist = hi;
+      break;
+    }
+    prevD = d;
+  }
+
+  const maxTruckCheck = terrainDist > 0 ? terrainDist : GUN_MAX_RANGE;
+  const truckDist = mission.raycastTrucks(gunOriginPos, heliForwardVec, maxTruckCheck, 5.0);
+
+  if (truckDist > 0) {
+    gunImpactDist = truckDist;
+    gunImpactOnTarget = true;
+    gunImpactOnGround = true;
+  } else if (terrainDist > 0) {
+    gunImpactDist = terrainDist;
+    gunImpactOnTarget = false;
+    gunImpactOnGround = true;
+  } else {
+    gunImpactDist = GUN_CONVERGENCE_DIST;
+    gunImpactOnTarget = false;
+    gunImpactOnGround = false;
+  }
+
+  gunImpactWorldPos.copy(gunOriginPos).addScaledVector(heliForwardVec, gunImpactDist);
+  const convergeDist = THREE.MathUtils.clamp(gunImpactDist, 140, GUN_CONVERGENCE_DIST);
+  gunBoreAimPoint.copy(gunOriginPos).addScaledVector(heliForwardVec, convergeDist);
+  return gunBoreAimPoint;
+}
+
+function hideGunImpactProjection() {
+  gunImpactRingMesh.visible = false;
+  if (hudGunPipperEl && !hudGunPipperEl.classList.contains('is-hidden')) {
+    hudGunPipperEl.classList.add('is-hidden');
+  }
+}
+
+function updateGunImpactProjection() {
+  if (!levelStarted || windfox.state.crashed || windfox.state.inLair) {
+    hideGunImpactProjection();
+    return;
+  }
+
+  computeGunBoreProjection();
+
+  // 3D ground ring at the projected impact point when bore intersects terrain or a truck
+  if (gunImpactOnGround) {
+    const gy = desert.getGroundHeight(gunImpactWorldPos.x, gunImpactWorldPos.z);
+    gunImpactRingMesh.position.set(
+      gunImpactWorldPos.x,
+      Math.max(gunImpactWorldPos.y, gy + 0.35),
+      gunImpactWorldPos.z
+    );
+    const ringScale = THREE.MathUtils.clamp(0.7 + gunImpactDist / 260, 0.75, 2.8);
+    gunImpactRingMesh.scale.setScalar(ringScale);
+    gunImpactRingMat.color.setHex(gunImpactOnTarget ? 0xff4f42 : 0xffcf5c);
+    gunImpactRingMat.opacity = gunImpactOnTarget ? 0.92 : 0.68;
+    gunImpactRingMesh.visible = true;
+  } else {
+    gunImpactRingMesh.visible = false;
+  }
+
+  // 2D HUD CCIP pipper projected through the active camera
+  if (hudGunPipperEl) {
+    camera.updateMatrixWorld();
+    gunProjScreenPos.copy(gunImpactWorldPos).project(camera);
+    const inFront = gunProjScreenPos.z >= -1 && gunProjScreenPos.z <= 1;
+    const sx = (gunProjScreenPos.x * 0.5 + 0.5) * viewportWidth;
+    const sy = (-gunProjScreenPos.y * 0.5 + 0.5) * viewportHeight;
+    const onScreen =
+      inFront && sx >= 16 && sx <= viewportWidth - 16 && sy >= 16 && sy <= viewportHeight - 16;
+
+    if (onScreen) {
+      hudGunPipperEl.classList.remove('is-hidden');
+      hudGunPipperEl.classList.toggle('is-on-target', gunImpactOnTarget);
+      hudGunPipperEl.classList.toggle('is-airborne', !gunImpactOnGround);
+      hudGunPipperEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      if (hudGunRangeEl) {
+        const rangeText = gunImpactOnTarget
+          ? `TGT ${Math.round(gunImpactDist)}M`
+          : `${Math.round(gunImpactDist)}M`;
+        if (rangeText !== lastGunRangeText) {
+          lastGunRangeText = rangeText;
+          hudGunRangeEl.textContent = rangeText;
+        }
+      }
+    } else {
+      hudGunPipperEl.classList.add('is-hidden');
+    }
+  }
+}
+
 function computeCrosshairAimPoint(lockedTruck) {
   if (lockedTruck && !lockedTruck.destroyed) {
     aimTargetPoint.set(
@@ -1610,14 +1762,14 @@ function computeCrosshairAimPoint(lockedTruck) {
     return aimTargetPoint;
   }
   camera.getWorldDirection(camAimDir);
-  for (let d = 35; d <= 320; d += 18) {
+  for (let d = 140; d <= 680; d += 20) {
     raySamplePos.copy(camera.position).addScaledVector(camAimDir, d);
     if (raySamplePos.y <= desert.getGroundHeight(raySamplePos.x, raySamplePos.z) + 1.0) {
       aimTargetPoint.copy(raySamplePos);
       return aimTargetPoint;
     }
   }
-  aimTargetPoint.copy(camera.position).addScaledVector(camAimDir, 240);
+  aimTargetPoint.copy(camera.position).addScaledVector(camAimDir, 520);
   return aimTargetPoint;
 }
 
@@ -2080,7 +2232,7 @@ function animate(now) {
     }
   }
 
-  // Fire weapons toward center crosshair / locked smuggling truck (gated on cannon cooldown)
+  // Fire weapons: 30mm chain guns follow true fixed bore (no auto-lock); missiles use target lock
   const isFiringCannon = !windfox.state.crashed && input.fireCannon && !mission.isGunOverheated();
   if (!isFiringCannon) {
     mission.syncCannonTriggerReleased();
@@ -2088,14 +2240,14 @@ function animate(now) {
   const canCannon = isFiringCannon && mission.canFireCannon();
   cockpitAudio.setCannonFiring(isFiringCannon, canCannon);
   if (!windfox.state.crashed && (canCannon || input.fireMissile)) {
-    windfox.getWeaponMuzzles(leftMuzzlePos, rightMuzzlePos, ventralMuzzlePos, heliForwardVec);
-    const locked = mission.getLockedTruck();
-    const aimPt = computeCrosshairAimPoint(locked);
+    const gunAimPt = computeGunBoreProjection();
     if (canCannon) {
-      mission.fireCannon(leftMuzzlePos, rightMuzzlePos, aimPt);
+      mission.fireCannon(leftMuzzlePos, rightMuzzlePos, gunAimPt);
     }
     if (input.fireMissile) {
-      mission.fireMissile(ventralMuzzlePos, aimPt, locked, heliForwardVec);
+      const locked = mission.getLockedTruck();
+      const missileAimPt = computeCrosshairAimPoint(locked);
+      mission.fireMissile(ventralMuzzlePos, missileAimPt, locked, heliForwardVec);
     }
   }
 
@@ -2276,6 +2428,7 @@ function animate(now) {
   }
 
   updateHUD();
+  updateGunImpactProjection();
   attitudeHud.update(windfox.state, viewMode);
   renderer.render(scene, camera);
 }

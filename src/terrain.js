@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createDesertTumbleweeds } from './tumbleweeds.js';
 import { createDesertVehicleTracks } from './tracks.js';
+import { createMonumentValleyScenery } from './monuments.js';
 
 const CHUNK_SIZE = 320;
 const CHUNK_SEGMENTS = 32;
@@ -100,22 +101,29 @@ export function sampleDesertHeight(x, z) {
     canyonMask = infiniteBasin + (canyonMask - infiniteBasin) * wallBlend;
   }
 
-  // Rolling desert floor dunes
-  const floorDunes = (fbm(x * 0.012 + 11.3, z * 0.012 - 4.7, 3) - 0.5) * 8;
-  const floorTerm = floorDunes * 0.45 * smoothstep(52, 95, distFromCenter);
+  // Expansive flat Monument Valley floor with gentle sandy undulations
+  const floorDunes = (fbm(x * 0.011 + 11.3, z * 0.011 - 4.7, 3) - 0.5) * 6.5;
+  const floorTerm = floorDunes * 0.32 * smoothstep(52, 95, distFromCenter);
 
   if (centerClearance <= 0 || canyonMask <= 0) {
     return floorTerm;
   }
 
-  // Stepped flat-topped red-rock mesas & buttes
-  const mesaRaw = fbm(x * 0.0055 - 3.2, z * 0.0055 + 7.9, 4);
-  const mesaMask = smoothstep(0.45, 0.62, mesaRaw);
-  const mesaStep = Math.floor(mesaMask * 3.5 + 0.2) / 3.5;
-  const mesaHeight = (mesaMask * 0.65 + mesaStep * 0.35) * 82;
+  // Monument Valley stepped flat-topped red-rock mesas (concave talus apron -> sheer cliff -> flat cap)
+  const mesaRaw = fbm(x * 0.0052 - 3.2, z * 0.0052 + 7.9, 4);
+  const mesaMask = smoothstep(0.47, 0.63, mesaRaw);
+  // Concave talus base jumping steeply into a flat-topped caprock plateau
+  const talusCliff =
+    mesaMask < 0.35
+      ? Math.pow(mesaMask / 0.35, 1.45) * 0.28
+      : mesaMask < 0.72
+        ? 0.28 + smoothstep(0.35, 0.72, mesaMask) * 0.64
+        : 0.92 + ((mesaMask - 0.72) / 0.28) * 0.08;
+  const mesaStep = Math.floor(talusCliff * 4.0 + 0.15) / 4.0;
+  const mesaHeight = (talusCliff * 0.74 + mesaStep * 0.26) * 94;
 
-  // Fine rocky ridges along slopes
-  const detail = (fbm(x * 0.035 + 2.1, z * 0.035 + 5.4, 2) - 0.5) * 4.5;
+  // Fine sandstone ledges & scree ridges along slopes
+  const detail = (fbm(x * 0.035 + 2.1, z * 0.035 + 5.4, 2) - 0.5) * 4.2;
 
   return floorTerm + centerClearance * canyonMask * (mesaHeight + detail);
 }
@@ -629,10 +637,13 @@ export function createDesertWorld(scene) {
     flatShading: true,
   });
 
-  const cValley = new THREE.Color(0xc27b43);
-  const cSlope = new THREE.Color(0xa6492c);
-  const cCliff = new THREE.Color(0x7d2c24);
-  const cMesaTop = new THREE.Color(0xd18a52);
+  const cValleySand = new THREE.Color(0xc8925a);
+  const cValleyScrub = new THREE.Color(0x887d4b);
+  const cTalus = new THREE.Color(0xb05a39);
+  const cCliffRed = new THREE.Color(0xc4512c);
+  const cCliffBuff = new THREE.Color(0xdc824e);
+  const cCliffDark = new THREE.Color(0x6e2722);
+  const cMesaTop = new THREE.Color(0xd58f57);
   const scratch = new THREE.Color();
 
   const terrainRoot = new THREE.Group();
@@ -682,11 +693,28 @@ export function createDesertWorld(scene) {
       pos.setY(i, y - lairSink);
 
       if (y < 6) {
-        scratch.copy(cValley).lerp(cSlope, smoothstep(0, 6, y));
-      } else if (y < 32) {
-        scratch.copy(cSlope).lerp(cCliff, smoothstep(6, 32, y));
-      } else if (y < 52) {
-        scratch.copy(cCliff).lerp(cMesaTop, smoothstep(32, 52, y));
+        // Expansive Monument Valley floor: dusty golden-ochre sand mottled with sage scrub patches
+        const scrubPatch = smoothstep(0.38, 0.72, fbm(wx * 0.0095 + 7.4, wz * 0.0095 - 5.1, 2));
+        scratch.copy(cValleySand).lerp(cValleyScrub, scrubPatch * 0.62);
+        scratch.lerp(cTalus, smoothstep(1.2, 6, y));
+      } else if (y < 26) {
+        // Concave terracotta talus scree apron
+        const t = smoothstep(6, 26, y);
+        scratch.copy(cTalus).lerp(cCliffRed, t * 0.75);
+        const strata = Math.sin(y * 0.42) * 0.5 + 0.5;
+        scratch.lerp(cCliffDark, (1 - strata) * 0.28);
+      } else if (y < 76) {
+        // Sheer Navajo sandstone cliff face with horizontal sedimentary strata bands
+        const strataA = Math.sin(y * 0.34 + 1.2) * 0.5 + 0.5;
+        const strataB = Math.sin(y * 0.85 - 0.6) * 0.5 + 0.5;
+        const strata = strataA * 0.65 + strataB * 0.35;
+        scratch.copy(cCliffRed);
+        if (strata > 0.6) {
+          scratch.lerp(cCliffBuff, (strata - 0.6) * 1.4);
+        } else if (strata < 0.35) {
+          scratch.lerp(cCliffDark, (0.35 - strata) * 1.65);
+        }
+        scratch.lerp(cMesaTop, smoothstep(62, 76, y) * 0.6);
       } else {
         scratch.copy(cMesaTop);
       }
@@ -767,9 +795,16 @@ export function createDesertWorld(scene) {
     }
   }
 
-  // Initial chunk grid around origin, Airwolf Lair, convoy dirt tracks, and rolling desert tumbleweeds
+  // Initial chunk grid around origin, Airwolf Lair, Monument Valley formations, dirt tracks, and tumbleweeds
   updateChunks(0, 0, true);
   const lair = createAirwolfLair(scene);
+  const monuments = createMonumentValleyScenery(
+    scene,
+    sampleDesertHeight,
+    sampleCanyonCenterX,
+    sampleEastCanyonZ,
+    sampleWestCanyonZ
+  );
   createDesertVehicleTracks(
     scene,
     sampleDesertHeight,
@@ -782,7 +817,9 @@ export function createDesertWorld(scene) {
   return {
     lair,
     getGroundHeight(x, z) {
-      return sampleDesertHeight(x, z);
+      const baseH = sampleDesertHeight(x, z);
+      const monH = monuments.sampleHeight(x, z);
+      return monH > baseH ? monH : baseH;
     },
     update(playerPos, dt = 0) {
       skyMat.uniforms.uTime.value += dt;

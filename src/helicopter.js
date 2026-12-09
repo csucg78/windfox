@@ -107,6 +107,7 @@ export function createWindFox() {
     });
     const flame = new THREE.Mesh(flameGeo, flameMat);
     flame.position.set(side * 0.84, 0.70, -0.85);
+    flame.visible = false;
     modelContainer.add(flame);
     afterburners.push(flame);
   }
@@ -860,7 +861,7 @@ export function createWindFox() {
     }
 
     for (const flame of afterburners) {
-      flame.visible = !isCockpit;
+      flame.visible = !isCockpit && Boolean(state.turbo) && !state.crashed;
     }
   }
 
@@ -1768,24 +1769,40 @@ export function createWindFox() {
       // SAS angle-command & auto-level (includes F/W+F level Turbo cruise, F+Space/Shift zoom/dive, and upright recovery)
       let targetPitchAngle;
       let targetRollAngle;
+      const turnSpeedRatio = Math.sqrt(THREE.MathUtils.clamp(preSpeed / 40, 0, 1));
+      const strafeRamp = analogCyclic
+        ? 1.0
+        : 0.35 + 0.65 * THREE.MathUtils.smoothstep(rollHoldTimer, 0.02, 0.26);
       if (state.turbo && !inLairGuard && !state.gearDown) {
         if (Math.abs(inVertical) > 0.1) {
           targetPitchAngle = inVertical > 0 ? 0.56 * inVertical : 0.48 * inVertical;
         } else {
-          targetPitchAngle = -0.01;
+          // Subtle nose-up pull into high-speed banked turns
+          targetPitchAngle = -0.01 + Math.abs(inYaw) * 0.16 * turnSpeedRatio;
         }
-        targetRollAngle = THREE.MathUtils.clamp(inYaw * 0.58, -0.62, 0.62);
+        targetRollAngle = THREE.MathUtils.clamp(inYaw * 0.78, -0.82, 0.82);
       } else {
         const maxPitch = inLairGuard || state.gearDown ? 0.28 : 0.38;
-        const maxRoll = inLairGuard || state.gearDown ? 0.34 : 0.56;
-        targetPitchAngle = -inThrust * maxPitch;
-        const speedRatio = THREE.MathUtils.clamp(preSpeed / 45, 0, 1);
+        const maxStrafeRoll = inLairGuard ? 0.26 : state.gearDown ? 0.30 : 0.42;
+        const maxTotalRoll = inLairGuard ? 0.32 : state.gearDown ? 0.38 : 0.66;
         const coordBank =
-          !inLairGuard && !state.gearDown ? inYaw * 0.34 * speedRatio : 0;
+          !onGround && !inLairGuard
+            ? inYaw * (state.gearDown ? 0.28 : 0.58) * (0.22 + 0.78 * turnSpeedRatio)
+            : 0;
+        const strafeBank = -inStrafe * strafeRamp * maxStrafeRoll;
         targetRollAngle = THREE.MathUtils.clamp(
-          -inStrafe * maxRoll + coordBank,
-          -maxRoll,
-          maxRoll
+          strafeBank + coordBank,
+          -maxTotalRoll,
+          maxTotalRoll
+        );
+        const bankPitchPull =
+          !onGround && !inLairGuard && Math.abs(inYaw) > 0.05
+            ? Math.abs(coordBank) * 0.22 * turnSpeedRatio
+            : 0;
+        targetPitchAngle = THREE.MathUtils.clamp(
+          -inThrust * maxPitch + bankPitchPull,
+          -maxPitch,
+          0.34
         );
       }
 
@@ -1804,11 +1821,11 @@ export function createWindFox() {
         errZ = (errQuat.z / sinHalf) * errAngle;
       }
 
-      const targetPitchRate = THREE.MathUtils.clamp(errX * 4.6, -3.5, 3.5);
-      const targetRollRate = THREE.MathUtils.clamp(errZ * 4.8, -3.8, 3.8);
+      const targetPitchRate = THREE.MathUtils.clamp(errX * 4.4, -3.2, 3.2);
+      const targetRollRate = THREE.MathUtils.clamp(errZ * 4.0, -3.0, 3.0);
       const targetYawRate =
         inYaw * yawMaxRate * (0.25 + 0.75 * rotorAuthority) + weathercockRate;
-      const sasAlpha = 1 - Math.exp(-8.5 * clampedDt);
+      const sasAlpha = 1 - Math.exp(-6.8 * clampedDt);
       state.angularVelocity.x = THREE.MathUtils.lerp(
         state.angularVelocity.x,
         targetPitchRate,
@@ -1862,19 +1879,21 @@ export function createWindFox() {
     const sasUpright = state.flightMode === 'sas' && localUp.y > 0.35;
     let hoverBase = GRAVITY * rotorAuthority * altAirFactor;
     if (sasUpright) {
-      hoverBase *= THREE.MathUtils.clamp(1 / localUp.y, 1.0, 1.85);
-      // In calm SAS hover, apply IGE cushion when descending or climbing without floating off pad
-      const activeVert = inVertical > 0.05 || state.velocity.y < -0.5;
+      hoverBase *= THREE.MathUtils.clamp(1 / localUp.y, 1.0, 2.1);
+      // In calm SAS hover, apply IGE cushion when climbing or settling (without fighting active Shift descent)
+      const activeVert = inVertical > 0.05 || (inVertical >= -0.05 && state.velocity.y < -0.5);
       if (activeVert) {
         hoverBase *= 1 + igeBonus;
       }
-      hoverBase *= 1 + etlBonus * (Math.abs(inVertical) > 0.05 ? 1.0 : 0.35);
+      if (inVertical >= -0.05) {
+        hoverBase *= 1 + etlBonus * (Math.abs(inVertical) > 0.05 ? 1.0 : 0.35);
+      }
     } else {
       hoverBase *= (1 + igeBonus) * (1 + etlBonus);
     }
 
     let collAccel =
-      (state.collective >= 0 ? 23.5 : 13.5) *
+      (state.collective >= 0 ? 23.5 : 22.0) *
       state.collective *
       rotorAuthority *
       (1 + igeBonus * 0.5) *
@@ -1937,7 +1956,12 @@ export function createWindFox() {
     const latDrag = -(1.65 * velRight + 0.025 * velRight * Math.abs(velRight));
     let upDrag;
     if (velUp < 0) {
-      upDrag = -(upLinDrag * velUp + upQuadDrag * velUp * Math.abs(velUp));
+      if (sasUpright && !state.acroActive && inVertical < -0.05) {
+        // Light aerodynamic drag during active SAS descent so it isn't double-damped with sasVertDamp
+        upDrag = -0.18 * velUp;
+      } else {
+        upDrag = -(upLinDrag * velUp + upQuadDrag * velUp * Math.abs(velUp));
+      }
     } else if (state.acroActive || !sasUpright) {
       upDrag = -(0.85 * velUp + 0.01 * velUp * Math.abs(velUp));
     } else {
@@ -1953,6 +1977,27 @@ export function createWindFox() {
     state.velocity.addScaledVector(localFwd, accelFwd * clampedDt);
     state.velocity.addScaledVector(localRight, accelRight * clampedDt);
     state.velocity.addScaledVector(localUp, accelUp * clampedDt);
+
+    // Realistic banked-turn cyclic zoom-up: helicopter rises smoothly during coordinated A/D turns at speed
+    if (
+      sasUpright &&
+      !onGround &&
+      !inLairGuard &&
+      !state.gearSpinOut &&
+      inVertical >= -0.05 &&
+      Math.abs(inYaw) > 0.05 &&
+      preSpeed > 8
+    ) {
+      const turnBankMag = Math.min(1, Math.abs(state.roll) / 0.58);
+      const turnRiseSpeed = THREE.MathUtils.clamp((preSpeed - 8) / 32, 0, 1);
+      const turnRiseAccel =
+        turnBankMag *
+        turnRiseSpeed *
+        (state.turbo ? 10.0 : 9.5) *
+        rotorAuthority *
+        altAirFactor;
+      state.velocity.y += turnRiseAccel * clampedDt;
+    }
     if (useHorizCyclic) {
       horizFwd.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
       horizRight.set(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
@@ -2219,21 +2264,20 @@ export function createWindFox() {
       tailRotorStrobe.update(clampedDt, state.rotorRpm);
     }
 
-    // Animate rear turbojet afterburner cones (skip when hidden in cockpit view)
-    if (viewMode !== 'cockpit') {
+    // Animate rear turbojet afterburner cones (only visible while turbojets are firing)
+    const showAfterburners = viewMode !== 'cockpit' && Boolean(state.turbo) && !state.crashed;
+    if (showAfterburners) {
       const pulse = 0.85 + Math.sin(flightTime * 40) * 0.15;
       for (let i = 0; i < afterburners.length; i++) {
         const flame = afterburners[i];
-        if (state.turbo) {
-          flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.35 * pulse);
-          flame.material.color.setHex(0xff9b3d);
-          flame.material.opacity = 0.9;
-        } else {
-          const idleScale = 0.32 + Math.max(0, inThrust) * 0.35;
-          flame.scale.set(0.6, 0.6, idleScale * pulse);
-          flame.material.color.setHex(0x3fe0ff);
-          flame.material.opacity = 0.15 + Math.max(0, inThrust) * 0.15;
-        }
+        flame.visible = true;
+        flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.35 * pulse);
+        flame.material.color.setHex(0xff9b3d);
+        flame.material.opacity = 0.9;
+      }
+    } else {
+      for (let i = 0; i < afterburners.length; i++) {
+        afterburners[i].visible = false;
       }
     }
 

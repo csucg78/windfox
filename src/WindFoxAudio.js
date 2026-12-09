@@ -18,9 +18,10 @@ const CHAINGUN_SAMPLE_URLS = [
   './audio/chaingun_burst_1.mp3',
   './audio/chaingun_burst_2.mp3',
   './audio/chaingun_burst_3.mp3',
+  './audio/chaingun_burst_4.mp3',
 ];
-// Active firing windows (before reverb tail) aligned to the 103.5ms (~9.66 Hz) round period
-const CHAINGUN_BURST_ACTIVE_DURATIONS = [4.347, 2.898, 3.312];
+// Active firing windows (before reverb tail) for the 4 rotating Airwolf chaingun bursts
+const CHAINGUN_BURST_ACTIVE_DURATIONS = [4.65, 3.15, 3.68, 3.98];
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -73,7 +74,7 @@ export class WindFoxAudio {
     this._rocketAudioBuffers = [null, null, null];
     this._rocketIndex = 0;
     this._chaingunBufferPromises = null;
-    this._chaingunAudioBuffers = [null, null, null];
+    this._chaingunAudioBuffers = [null, null, null, null];
     this._chaingunIndex = 0;
     this._activeChaingun = null;
     this._cannonFiring = false;
@@ -374,9 +375,12 @@ export class WindFoxAudio {
     const externalHoverGain = ctx.createGain();
     externalHoverGain.gain.setValueAtTime(0, now);
 
+    const externalHoverVca = ctx.createGain();
+    externalHoverVca.gain.setValueAtTime(1.0, now);
+
     const externalHoverLowShelf = ctx.createBiquadFilter();
     externalHoverLowShelf.type = 'lowshelf';
-    externalHoverLowShelf.frequency.value = 130;
+    externalHoverLowShelf.frequency.value = 135;
     externalHoverLowShelf.gain.value = 0;
 
     const externalHoverLPF = ctx.createBiquadFilter();
@@ -384,7 +388,8 @@ export class WindFoxAudio {
     externalHoverLPF.frequency.value = 12000;
     externalHoverLPF.Q.value = 0.7;
 
-    externalHoverGain.connect(externalHoverLowShelf);
+    externalHoverGain.connect(externalHoverVca);
+    externalHoverVca.connect(externalHoverLowShelf);
     externalHoverLowShelf.connect(externalHoverLPF);
     externalHoverLPF.connect(compressor);
 
@@ -449,6 +454,12 @@ export class WindFoxAudio {
     const sampleBladeModGain2 = ctx.createGain();
     sampleBladeModGain2.gain.setValueAtTime(0, now);
 
+    const extBladeModGain1 = ctx.createGain();
+    extBladeModGain1.gain.setValueAtTime(0, now);
+
+    const extBladeModGain2 = ctx.createGain();
+    extBladeModGain2.gain.setValueAtTime(0, now);
+
     bladeLfo1.connect(bladeModGain1);
     bladeLfo2.connect(bladeModGain2);
     bladeModGain1.connect(rotorThumpVca.gain);
@@ -458,6 +469,11 @@ export class WindFoxAudio {
     bladeLfo2.connect(sampleBladeModGain2);
     sampleBladeModGain1.connect(cockpitSampleVca.gain);
     sampleBladeModGain2.connect(cockpitSampleVca.gain);
+
+    bladeLfo1.connect(extBladeModGain1);
+    bladeLfo2.connect(extBladeModGain2);
+    extBladeModGain1.connect(externalHoverVca.gain);
+    extBladeModGain2.connect(externalHoverVca.gain);
 
     // 58.6 Hz Cabin Drum + 145 / 179 / 249 Hz Airframe Harmonic Cluster
     const drumOsc = ctx.createOscillator();
@@ -631,8 +647,11 @@ export class WindFoxAudio {
       sampleBladeModGain2,
       lairAmbienceGain,
       externalHoverGain,
+      externalHoverVca,
       externalHoverLowShelf,
       externalHoverLPF,
+      extBladeModGain1,
+      extBladeModGain2,
       sfxBus,
       sfxGain,
       brownBuffer,
@@ -691,7 +710,16 @@ export class WindFoxAudio {
         })
         .then((decoded) => {
           if (decoded && this.ctx === ctx) {
-            this._chaingunAudioBuffers[i] = decoded;
+            // Reject completely silent/corrupt buffers so synth cannon fallback stays active
+            const ch = decoded.getChannelData(0);
+            let peak = 0;
+            for (let s = 0; s < ch.length; s += 16) {
+              const a = Math.abs(ch[s]);
+              if (a > peak) peak = a;
+            }
+            if (peak > 0.002) {
+              this._chaingunAudioBuffers[i] = decoded;
+            }
           }
         })
         .catch(() => {});
@@ -727,7 +755,7 @@ export class WindFoxAudio {
     src.buffer = this._chaingunAudioBuffers[pickedIdx];
 
     const gain = ctx.createGain();
-    const peak = this.interiorActive ? 0.58 : 0.72;
+    const peak = this.interiorActive ? 0.74 : 0.88;
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.linearRampToValueAtTime(peak, now + 0.004);
     src.connect(gain);
@@ -1702,6 +1730,34 @@ export class WindFoxAudio {
     const speedRatio = clamp(speed / CRUISE_MAX_SPEED_MPS, 0, 2.35);
     const diveExcess = clamp((speed - CRUISE_MAX_SPEED_MPS) / 80, 0, 1.05);
 
+    // Realistic helicopter steep pull-up / high-collective / BVI disc-loading acoustic surge
+    const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
+    const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
+    const posCollective = clamp(
+      Math.max(verticalInput, typeof state.collective === 'number' ? state.collective : 0),
+      0,
+      1.0
+    );
+    const climbFactor = clamp((typeof state.vsiMps === 'number' ? state.vsiMps : 0) / 14, 0, 1.15);
+    const posGStress = clamp((gLoad - 1.0) / 2.2, 0, 1.35);
+    const noseUpFlare =
+      clamp((typeof state.pitch === 'number' ? state.pitch : 0) / 0.45, 0, 1.0) *
+      clamp(speed / 28, 0, 1.0);
+    const pullUpLoad =
+      clamp(
+        posCollective * 0.65 + climbFactor * 0.42 + posGStress * 0.72 + noseUpFlare * 0.48,
+        0,
+        1.45
+      ) *
+      (1 - unloadAmount * 0.85);
+
+    // Keep 2/rev & 4/rev blade-pass slap LFOs synced to rotor RPM in both External and Cockpit views
+    if (!this.muted) {
+      const bladePassHz = Math.max(0.5, (rpm / 60) * 2) * (1 + unloadAmount * 0.05);
+      this._nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, 0.04);
+      this._nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, 0.04);
+    }
+
     // Volumetric Lair cavern wind ambience (active before takeoff in External & Cockpit views)
     if (this._lairLoaded && this._nodes.lairAmbienceGain) {
       const targetLairGain = this._computeLairTargetGain(state);
@@ -1744,49 +1800,63 @@ export class WindFoxAudio {
       } else {
         const rpmRatio = clamp(rpm / NOMINAL_ROTOR_RPM, 0, 1.15);
         const rpmEnvelope = clamp(rpm / 180, 0, 1);
-        const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
-        const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
-        const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
+        const collectiveLoad = clamp(posCollective * 0.85 + thrustInput * 0.3, 0, 1.15);
 
         const targetExtRate = clamp(
           0.42 +
             0.58 * rpmRatio +
-            collectiveLoad * 0.04 +
-            bladeThumpLoad * 0.085 +
+            collectiveLoad * 0.045 +
+            pullUpLoad * 0.085 +
+            bladeThumpLoad * 0.065 +
             diveExcess * 0.04 -
             unloadAmount * 0.065,
           0.35,
-          1.24
+          1.28
         );
         const targetExtGain =
           state.inLair && state.landed
             ? 0.3 * rpmEnvelope
             : clamp(
-                (0.68 +
-                  collectiveLoad * 0.12 +
+                (0.62 +
+                  collectiveLoad * 0.14 +
+                  pullUpLoad * 0.24 +
                   speedRatio * 0.05 +
                   diveExcess * 0.06 +
                   bladeThumpLoad * 0.14 +
                   (inGroundEffect ? 0.06 : 0) -
-                  unloadAmount * 0.14) *
-                  (state.turbo ? 0.8 : 1.0),
+                  unloadAmount * 0.16) *
+                  (state.turbo ? 0.82 : 1.0),
                 0,
-                0.96
+                1.12
               ) * rpmEnvelope;
-        const targetExtShelfGain = inGroundEffect ? 4.5 : -unloadAmount * 3.0;
-        const targetExtLpfFreq = clamp(
-          12000 + bladeThumpLoad * 4500 + diveExcess * 2500 - unloadAmount * 1500,
-          4500,
-          18000
+        const targetExtShelfGain = clamp(
+          Math.max(inGroundEffect ? 4.5 : 0, pullUpLoad * 5.8 + bladeThumpLoad * 1.8) -
+            unloadAmount * 3.0,
+          -4.0,
+          8.0
         );
+        const targetExtLpfFreq = clamp(
+          10500 + pullUpLoad * 5500 + bladeThumpLoad * 3800 + diveExcess * 2500 - unloadAmount * 1500,
+          4500,
+          18500
+        );
+        const targetExtLpfQ = clamp(0.7 + pullUpLoad * 0.55 + bladeThumpLoad * 0.35 - unloadAmount * 0.15, 0.5, 1.75);
+        const extSlapMod =
+          clamp(0.015 + pullUpLoad * 0.22 + bladeThumpLoad * 0.14, 0, 0.38) *
+          (1 - unloadAmount * 0.85) *
+          rpmEnvelope;
 
         if (Math.abs(targetExtGain - this._lastExtGain) > 0.005) {
           this._lastExtGain = targetExtGain;
-          this._nodes.externalHoverGain.gain.setTargetAtTime(targetExtGain, now, 0.09);
+          this._nodes.externalHoverGain.gain.setTargetAtTime(targetExtGain, now, 0.08);
         }
         if (Math.abs(targetExtRate - this._lastExtRate) > 0.004) {
           this._lastExtRate = targetExtRate;
           this._extSource.playbackRate.setTargetAtTime(targetExtRate, now, 0.06);
+        }
+        if (this._nodes.extBladeModGain1 && this._nodes.extBladeModGain2) {
+          this._nodes.extBladeModGain1.gain.setTargetAtTime(extSlapMod, now, 0.06);
+          this._nodes.extBladeModGain2.gain.setTargetAtTime(extSlapMod * 0.38, now, 0.06);
         }
         if (
           this._nodes.externalHoverLowShelf &&
@@ -1801,6 +1871,7 @@ export class WindFoxAudio {
         ) {
           this._lastExtLpfFreq = targetExtLpfFreq;
           this._nodes.externalHoverLPF.frequency.setTargetAtTime(targetExtLpfFreq, now, 0.08);
+          this._nodes.externalHoverLPF.Q.setTargetAtTime(targetExtLpfQ, now, 0.08);
         }
       }
     }
@@ -1818,75 +1889,83 @@ export class WindFoxAudio {
         const rpmEnvelope = clamp(rpm / 180, 0, 1);
         const bladePassHz = Math.max(0.5, (rpm / 60) * 2) * (1 + unloadAmount * 0.05);
 
-        const verticalInput = input && input.vertical > 0 ? input.vertical : 0;
-        const thrustInput = input && input.thrust > 0 ? input.thrust : 0;
-        const collectiveLoad = clamp(verticalInput * 0.75 + thrustInput * 0.35, 0, 1.1);
+        const collectiveLoad = clamp(posCollective * 0.85 + thrustInput * 0.3, 0, 1.15);
 
-        // Keep blade-pass LFOs synced to rotor RPM in both sample & synth paths
-        nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, tau);
-        nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, tau);
-
-        // IGE low-end warmth / negative-G lightness on cabin shelf
-        const cabinShelfDb = inGroundEffect ? 7.0 : 3.5 - unloadAmount * 4.0;
+        // IGE low-end warmth / pull-up rotor load / negative-G lightness on cabin shelf
+        const cabinShelfDb = clamp(
+          (inGroundEffect ? 7.0 : 3.5) + pullUpLoad * 3.2 - unloadAmount * 4.0,
+          -1.5,
+          9.5
+        );
         nodes.cabinLowShelf.gain.setTargetAtTime(cabinShelfDb, now, tau);
 
         // High-speed dive & maneuver airflow rush (active in both sample & synth paths)
         nodes.airflowBPF.frequency.setTargetAtTime(
-          260 + speedRatio * 280 + diveExcess * 380 + maneuverLoad * 260,
+          260 + speedRatio * 280 + diveExcess * 380 + (maneuverLoad + pullUpLoad * 0.5) * 260,
           now,
           tau
         );
         const airBase = this._sampleLoaded ? 0.005 : 0.03;
         const airGain = clamp(
-          (airBase + speedRatio * 0.045 + diveExcess * 0.085 + maneuverLoad * 0.055) *
+          (airBase + speedRatio * 0.045 + diveExcess * 0.085 + (maneuverLoad + pullUpLoad * 0.45) * 0.055) *
             (0.25 + 0.75 * rpmEnvelope),
           0,
-          0.28
+          0.32
         );
         nodes.airflowGain.gain.setTargetAtTime(airGain, now, tau);
 
         if (this._sampleLoaded && this._sampleSource) {
           this._sampleSource.playbackRate.setTargetAtTime(
             clamp(
-              0.45 + 0.55 * rpmRatio + bladeThumpLoad * 0.055 + diveExcess * 0.03 + unloadAmount * 0.045,
+              0.45 +
+                0.55 * rpmRatio +
+                pullUpLoad * 0.065 +
+                bladeThumpLoad * 0.055 +
+                diveExcess * 0.03 +
+                unloadAmount * 0.045,
               0.35,
-              1.18
+              1.24
             ),
             now,
             tau
           );
           nodes.cockpitSampleGain.gain.setTargetAtTime(
             clamp(
-              (0.92 + collectiveLoad * 0.1 + speedRatio * 0.045 + bladeThumpLoad * 0.12) *
+              (0.86 + collectiveLoad * 0.12 + pullUpLoad * 0.22 + speedRatio * 0.045 + bladeThumpLoad * 0.12) *
                 (1 - unloadAmount * 0.14) *
                 rpmEnvelope,
               0,
-              1.18
+              1.28
             ),
             now,
             tau
           );
           const sampleSlapMod =
-            (0.015 + bladeThumpLoad * 0.16) * (1 - unloadAmount) * rpmEnvelope;
+            clamp(0.015 + pullUpLoad * 0.18 + bladeThumpLoad * 0.16, 0, 0.36) *
+            (1 - unloadAmount) *
+            rpmEnvelope;
           nodes.sampleBladeModGain1.gain.setTargetAtTime(sampleSlapMod, now, tau);
-          nodes.sampleBladeModGain2.gain.setTargetAtTime(sampleSlapMod * 0.35, now, tau);
+          nodes.sampleBladeModGain2.gain.setTargetAtTime(sampleSlapMod * 0.38, now, tau);
 
-          const sampleShelfDb = inGroundEffect
-            ? 4.2
-            : bladeThumpLoad * 1.5 - unloadAmount * 4.5;
+          const sampleShelfDb = clamp(
+            Math.max(inGroundEffect ? 4.2 : 0, pullUpLoad * 4.8 + bladeThumpLoad * 1.6) -
+              unloadAmount * 4.5,
+            -4.5,
+            7.2
+          );
           nodes.cockpitSampleLowShelf.gain.setTargetAtTime(sampleShelfDb, now, tau);
 
           nodes.cockpitSampleLPF.frequency.setTargetAtTime(
             clamp(
-              9500 + bladeThumpLoad * 4500 + diveExcess * 2500 - unloadAmount * 1400,
+              9200 + pullUpLoad * 5200 + bladeThumpLoad * 4200 + diveExcess * 2500 - unloadAmount * 1400,
               3500,
-              18000
+              18500
             ),
             now,
             tau
           );
           nodes.cockpitSampleLPF.Q.setTargetAtTime(
-            clamp(0.7 + bladeThumpLoad * 0.8 - unloadAmount * 0.15, 0.5, 1.8),
+            clamp(0.7 + pullUpLoad * 0.55 + bladeThumpLoad * 0.65 - unloadAmount * 0.15, 0.5, 1.9),
             now,
             tau
           );
@@ -2078,7 +2157,7 @@ export class WindFoxAudio {
       }
       this._activeChaingun = null;
     }
-    this._chaingunAudioBuffers = [null, null, null];
+    this._chaingunAudioBuffers = [null, null, null, null];
     this._chaingunIndex = 0;
     this._cannonFiring = false;
     this.initializedFlags = false;

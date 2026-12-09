@@ -597,6 +597,87 @@ body {
   box-shadow: 0 0 12px rgba(255, 79, 66, 0.85);
 }
 
+/* Live CCIP 30mm gun impact projection pipper */
+.hud-gun-pipper {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  will-change: transform;
+}
+
+.hud-gun-pipper.is-hidden {
+  display: none;
+}
+
+.gun-pipper-ring {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid rgba(255, 207, 92, 0.88);
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(255, 184, 77, 0.45);
+  transition: border-color 80ms linear, transform 80ms linear;
+}
+
+.gun-pipper-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #ffe08a;
+  box-shadow: 0 0 6px rgba(255, 210, 100, 0.9);
+}
+
+.gun-pipper-range {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 4px);
+  transform: translateX(-50%);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 214, 118, 0.9);
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.85);
+  white-space: nowrap;
+}
+
+.hud-gun-pipper.is-airborne .gun-pipper-ring {
+  border-style: dashed;
+  border-color: rgba(130, 223, 242, 0.55);
+  box-shadow: none;
+}
+
+.hud-gun-pipper.is-airborne .gun-pipper-dot {
+  background: rgba(130, 223, 242, 0.75);
+  box-shadow: none;
+}
+
+.hud-gun-pipper.is-airborne .gun-pipper-range {
+  color: rgba(130, 223, 242, 0.72);
+}
+
+.hud-gun-pipper.is-on-target .gun-pipper-ring {
+  border-color: #ff4f42;
+  border-width: 2px;
+  transform: scale(0.82);
+  box-shadow: 0 0 12px rgba(255, 79, 66, 0.85);
+}
+
+.hud-gun-pipper.is-on-target .gun-pipper-dot {
+  background: #ff6b57;
+  box-shadow: 0 0 8px rgba(255, 79, 66, 0.95);
+}
+
+.hud-gun-pipper.is-on-target .gun-pipper-range {
+  color: #ff7a6b;
+}
+
 .hud-reticle.hit-flash .reticle-cross {
   background: #ff4f42;
 }

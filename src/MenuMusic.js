@@ -21,6 +21,7 @@ export class MenuMusic {
     this._fadeToken = 0;
     this._fadeRaf = null;
     this._playToken = 0;
+    this._playPending = false;
     this._gestureAttached = false;
     this._onGesture = this._handleGesture.bind(this);
 
@@ -108,6 +109,7 @@ export class MenuMusic {
       this._detachGestureListeners();
       return;
     }
+    if (this._playPending) return;
     if (event && (event.type === 'pointerdown' || event.type === 'touchstart' || event.type === 'click')) {
       const target = event.target;
       if (target && typeof target.closest === 'function' && target.closest('#opt-audio-btn')) {
@@ -157,6 +159,7 @@ export class MenuMusic {
 
     if (this.muted) {
       this._cancelFade();
+      this._playPending = false;
       this.audio.volume = 0;
       this.audio.pause();
       this.playing = false;
@@ -166,15 +169,18 @@ export class MenuMusic {
       return;
     }
 
-    if (!this.audio.paused && this.playing) {
+    if (!this.audio.paused) {
+      this._playPending = false;
       this.awaitingGesture = false;
       this._detachGestureListeners();
-      this._fadeTo(this.baseVolume, 220);
+      this.playing = true;
+      this._fadeTo(this.baseVolume, 260);
       this._notify();
       return;
     }
 
     const token = ++this._playToken;
+    this._playPending = true;
     this._cancelFade();
     this.audio.preload = 'auto';
     this.audio.volume = 0;
@@ -189,12 +195,16 @@ export class MenuMusic {
     if (playResult && typeof playResult.then === 'function') {
       playResult
         .then(() => {
-          if (token !== this._playToken || !this.active || this.muted) {
+          if (token === this._playToken) {
+            this._playPending = false;
+          }
+          if (!this.active || this.muted) {
             this.audio.pause();
             this.audio.volume = 0;
             this.playing = false;
             return;
           }
+          if (token !== this._playToken) return;
           this.awaitingGesture = false;
           this._detachGestureListeners();
           this.playing = true;
@@ -202,13 +212,16 @@ export class MenuMusic {
           this._notify();
         })
         .catch(() => {
-          if (token !== this._playToken || !this.active || this.muted) return;
+          if (token !== this._playToken) return;
+          this._playPending = false;
+          if (!this.active || this.muted) return;
           this.playing = false;
           this.awaitingGesture = true;
           this._attachGestureListeners();
           this._notify();
         });
     } else {
+      this._playPending = false;
       this.awaitingGesture = false;
       this._detachGestureListeners();
       this.playing = true;
@@ -224,6 +237,7 @@ export class MenuMusic {
   stop(fadeOutMs = 320) {
     this.active = false;
     this.awaitingGesture = false;
+    this._playPending = false;
     this._playToken++;
     this._detachGestureListeners();
 
@@ -271,6 +285,7 @@ export class MenuMusic {
 
     if (nextMuted) {
       this._cancelFade();
+      this._playPending = false;
       this._playToken++;
       this.playing = false;
       this.awaitingGesture = false;
