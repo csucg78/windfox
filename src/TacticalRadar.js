@@ -9,6 +9,7 @@ const COMPASS_HALF_SPAN_DEG = 75;
 const RADAR_SIZE = 172;
 const DEFAULT_HELIPAD = { x: 0, z: 0 };
 const EMPTY_RADAR_CONTACTS = [];
+const RADAR_RING_FRACS = [1 / 3, 2 / 3];
 const CARDINALS = [
   ['N', 0],
   ['E', 90],
@@ -295,9 +296,9 @@ export class TacticalRadar {
     // Range rings (300m, 600m) + crosshairs
     ctx.strokeStyle = primaryDim;
     ctx.lineWidth = 1;
-    for (const frac of [1 / 3, 2 / 3]) {
+    for (let i = 0; i < RADAR_RING_FRACS.length; i++) {
       ctx.beginPath();
-      ctx.arc(cx, cy, radius * frac, 0, Math.PI * 2);
+      ctx.arc(cx, cy, radius * RADAR_RING_FRACS[i], 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.beginPath();
@@ -327,22 +328,31 @@ export class TacticalRadar {
       ctx.fillText('H', px, py + 0.5);
     }
 
-    // Contacts: destroyed wrecks vs active haulers & AA gun-truck escorts
+    // Contacts: batch destroyed X wrecks in one path, then draw active haulers & AA gun-trucks
+    ctx.strokeStyle = 'rgba(180, 130, 110, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    let hasDestroyed = false;
     for (let i = 0; i < contacts.length; i++) {
       const c = contacts[i];
+      if (!c.destroyed) continue;
+      hasDestroyed = true;
       this._projectLocal(heliState, cosY, sinY, radius, cx, cy, c.x, c.z);
       const { px, py } = this._proj;
-      if (c.destroyed) {
-        ctx.strokeStyle = 'rgba(180, 130, 110, 0.45)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(px - 2.5, py - 2.5);
-        ctx.lineTo(px + 2.5, py + 2.5);
-        ctx.moveTo(px + 2.5, py - 2.5);
-        ctx.lineTo(px - 2.5, py + 2.5);
-        ctx.stroke();
-        continue;
-      }
+      ctx.moveTo(px - 2.5, py - 2.5);
+      ctx.lineTo(px + 2.5, py + 2.5);
+      ctx.moveTo(px + 2.5, py - 2.5);
+      ctx.lineTo(px - 2.5, py + 2.5);
+    }
+    if (hasDestroyed) {
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i];
+      if (c.destroyed) continue;
+      this._projectLocal(heliState, cosY, sinY, radius, cx, cy, c.x, c.z);
+      const { px, py } = this._proj;
 
       if (c.isAA) {
         ctx.fillStyle = c.isLocked ? '#ffe082' : '#ffb84d';

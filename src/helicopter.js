@@ -152,8 +152,11 @@ export function createWindFox() {
   const tmpInvWorld = new THREE.Matrix4();
   let mainRotorObj = null;
   let mainRotorDetached = false;
+  let tailRotorDetached = false;
   let secondaryBroken = false;
   let bounceSfxCooldown = 0;
+  let lastGroundY = 0;
+  let flightTime = 0;
 
   group.position.copy(state.position);
 
@@ -643,6 +646,8 @@ export function createWindFox() {
       rotorStrobe.blurDisc.visible = false;
       mainRotorObj.visible = true;
       rotorStrobe._setSolidOpacity(1.0);
+    } else if (part.obj === tailRotor) {
+      tailRotorDetached = true;
     }
 
     tmpOutDir.subVectors(tmpWorldCom, state.position);
@@ -799,8 +804,11 @@ export function createWindFox() {
     }
     debrisGroup.visible = false;
     mainRotorDetached = false;
+    tailRotorDetached = false;
     secondaryBroken = false;
     bounceSfxCooldown = 0;
+    lastGroundY = 0;
+    flightTime = 0;
     state.smokeBurstPositions.length = 0;
 
     state.position.set(0, 1.35, 0);
@@ -869,7 +877,7 @@ export function createWindFox() {
     if (!mainRotorDetached) {
       rotorStrobe.update(clampedDt, state.rotorRpm);
     }
-    if (tailRotor && !breakableParts.some((p) => p.obj === tailRotor && p.detached)) {
+    if (tailRotor && !tailRotorDetached) {
       tailRotor.rotation.x += 34 * (state.rotorRpm / 348) * clampedDt;
     }
 
@@ -1035,8 +1043,24 @@ export function createWindFox() {
     }
   }
 
+  function checkRotorProbe(px, pz, rotorY, getGroundHeight) {
+    if (getGroundHeight(px, pz) > rotorY) {
+      sampleGroundNormal(getGroundHeight, px, pz, impactNormal);
+      triggerCrash(
+        'ROTOR STRIKE — ROCK WALL',
+        impactNormal.x,
+        impactNormal.y,
+        impactNormal.z,
+        Math.max(14, state.velocity.length())
+      );
+      return true;
+    }
+    return false;
+  }
+
   function update(dt, input, getGroundHeight, lair = null) {
     const clampedDt = Math.min(dt, 0.05);
+    flightTime += clampedDt;
     if (state.damageFlashTimer > 0) {
       state.damageFlashTimer = Math.max(0, state.damageFlashTimer - clampedDt);
     }
@@ -1136,9 +1160,8 @@ export function createWindFox() {
     }
     state.velocity.y *= Math.exp(-1.45 * clampedDt);
 
-    // Smooth cyclic stick response & ground contact check
-    const floorPreview =
-      getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
+    // Smooth cyclic stick response & ground contact check (uses cached lastGroundY)
+    const floorPreview = lastGroundY + (state.gearDown ? 1.35 : 2.0);
     const onGround =
       state.position.y <= floorPreview + 0.15 && state.gearDown && input.vertical <= 0;
     const pitchRate = input.thrust !== 0 ? 3.2 : 2.2;
@@ -1252,35 +1275,29 @@ export function createWindFox() {
       }
     }
 
-    // Rotor-tip rock strike check against steep exterior cliffs / mesa walls
+    // Rotor-tip rock strike check against steep exterior cliffs / mesa walls (zero allocation)
     if (!state.crashed && !state.inLair && state.hasExitedLair) {
       const rotorY = state.position.y + 1.85;
       const probeR = 4.6;
-      const probes = [
-        [state.position.x + forwardVec.x * probeR, state.position.z + forwardVec.z * probeR],
-        [state.position.x - forwardVec.x * probeR, state.position.z - forwardVec.z * probeR],
-        [state.position.x + rightVec.x * probeR, state.position.z + rightVec.z * probeR],
-        [state.position.x - rightVec.x * probeR, state.position.z - rightVec.z * probeR],
-      ];
-      for (let i = 0; i < probes.length; i++) {
-        const px = probes[i][0];
-        const pz = probes[i][1];
-        if (getGroundHeight(px, pz) > rotorY) {
-          sampleGroundNormal(getGroundHeight, px, pz, impactNormal);
-          triggerCrash(
-            'ROTOR STRIKE — ROCK WALL',
-            impactNormal.x,
-            impactNormal.y,
-            impactNormal.z,
-            Math.max(14, state.velocity.length())
-          );
-          break;
+      const sx = state.position.x;
+      const sz = state.position.z;
+      const fx = forwardVec.x * probeR;
+      const fz = forwardVec.z * probeR;
+      const rx = rightVec.x * probeR;
+      const rz = rightVec.z * probeR;
+      if (!checkRotorProbe(sx + fx, sz + fz, rotorY, getGroundHeight)) {
+        if (!checkRotorProbe(sx - fx, sz - fz, rotorY, getGroundHeight)) {
+          if (!checkRotorProbe(sx + rx, sz + rz, rotorY, getGroundHeight)) {
+            checkRotorProbe(sx - rx, sz - rz, rotorY, getGroundHeight);
+          }
         }
       }
     }
 
     // Terrain / slope impact vs safe gear-down landing
-    const floorHeight = getGroundHeight(state.position.x, state.position.z) + (state.gearDown ? 1.35 : 2.0);
+    const groundAtPos = getGroundHeight(state.position.x, state.position.z);
+    lastGroundY = groundAtPos;
+    const floorHeight = groundAtPos + (state.gearDown ? 1.35 : 2.0);
     if (!state.crashed && state.position.y < floorHeight) {
       sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);
       const normalImpact = -state.velocity.dot(impactNormal);
@@ -1404,18 +1421,21 @@ export function createWindFox() {
       tailRotor.rotation.x += 34 * (state.rotorRpm / 348) * clampedDt;
     }
 
-    // Animate rear turbojet afterburner cones (only brightly ignited while F is held & fueled)
-    const pulse = 0.85 + Math.sin(performance.now() * 0.04) * 0.15;
-    for (const flame of afterburners) {
-      if (state.turbo) {
-        flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.35 * pulse);
-        flame.material.color.setHex(0xff9b3d);
-        flame.material.opacity = 0.9;
-      } else {
-        const idleScale = 0.32 + Math.max(0, input.thrust) * 0.35;
-        flame.scale.set(0.6, 0.6, idleScale * pulse);
-        flame.material.color.setHex(0x3fe0ff);
-        flame.material.opacity = 0.15 + Math.max(0, input.thrust) * 0.15;
+    // Animate rear turbojet afterburner cones (skip when hidden in cockpit view)
+    if (viewMode !== 'cockpit') {
+      const pulse = 0.85 + Math.sin(flightTime * 40) * 0.15;
+      for (let i = 0; i < afterburners.length; i++) {
+        const flame = afterburners[i];
+        if (state.turbo) {
+          flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.35 * pulse);
+          flame.material.color.setHex(0xff9b3d);
+          flame.material.opacity = 0.9;
+        } else {
+          const idleScale = 0.32 + Math.max(0, input.thrust) * 0.35;
+          flame.scale.set(0.6, 0.6, idleScale * pulse);
+          flame.material.color.setHex(0x3fe0ff);
+          flame.material.opacity = 0.15 + Math.max(0, input.thrust) * 0.15;
+        }
       }
     }
 

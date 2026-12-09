@@ -249,56 +249,73 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   function createArmyTruckMesh(isAA = false) {
     const group = new THREE.Group();
 
+    const origColors = [isAA ? 0x4b422b : 0x3f4c2e, 0x262d1e, 0x142228];
+    const origRoughness = [0.78, 0.82, 0.18];
+
     // Per-truck hull materials so destroyed trucks char black individually
     const oliveMat = new THREE.MeshStandardMaterial({
-      color: isAA ? 0x4b422b : 0x3f4c2e,
-      roughness: 0.78,
+      color: origColors[0],
+      roughness: origRoughness[0],
       metalness: 0.15,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x262d1e,
-      roughness: 0.82,
+      color: origColors[1],
+      roughness: origRoughness[1],
       metalness: 0.2,
     });
     const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x142228,
-      roughness: 0.18,
+      color: origColors[2],
+      roughness: origRoughness[2],
       metalness: 0.55,
     });
+
+    const staticMeshes = [];
+    const freezeStatic = (m) => {
+      m.matrixAutoUpdate = false;
+      m.updateMatrix();
+      staticMeshes.push(m);
+    };
 
     // Lower armored chassis frame (oriented forward along -Z)
     const chassis = new THREE.Mesh(chassisGeo, trimMat);
     chassis.position.set(0, 0.95, 0);
     group.add(chassis);
+    freezeStatic(chassis);
 
     // Armored cab nose & cabin (-Z front)
     const hood = new THREE.Mesh(hoodGeo, oliveMat);
     hood.position.set(0, 1.55, -3.15);
     group.add(hood);
+    freezeStatic(hood);
 
     const cab = new THREE.Mesh(cabGeo, oliveMat);
     cab.position.set(0, 2.05, -1.75);
     group.add(cab);
+    freezeStatic(cab);
 
     const windshield = new THREE.Mesh(windshieldGeo, glassMat);
     windshield.position.set(0, 2.32, -2.62);
     group.add(windshield);
+    freezeStatic(windshield);
 
     // Rear open-top flatbed & side stake rails
     const bedFloor = new THREE.Mesh(bedFloorGeo, oliveMat);
     bedFloor.position.set(0, 1.38, 1.45);
     group.add(bedFloor);
+    freezeStatic(bedFloor);
 
     const wreckHideParts = [hood, cab, windshield];
     for (const side of [-1, 1]) {
       const rail = new THREE.Mesh(railGeo, oliveMat);
       rail.position.set(side * 1.31, 1.9, 1.45);
       group.add(rail);
+      freezeStatic(rail);
       wreckHideParts.push(rail);
     }
     const tailgate = new THREE.Mesh(tailgateGeo, oliveMat);
     tailgate.position.set(0, 1.82, 3.85);
     group.add(tailgate);
+    freezeStatic(tailgate);
     wreckHideParts.push(tailgate);
 
     const gpuGroup = new THREE.Group();
@@ -309,12 +326,14 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       const aaStripe = new THREE.Mesh(aaStripeGeo, aaBeaconMat);
       aaStripe.position.set(0, 2.52, -1.75);
       group.add(aaStripe);
+      freezeStatic(aaStripe);
       wreckHideParts.push(aaStripe);
 
       turretYawGroup = new THREE.Group();
       turretYawGroup.position.set(0, 1.75, 1.45);
       const tBase = new THREE.Mesh(turretBaseGeo, trimMat);
       turretYawGroup.add(tBase);
+      freezeStatic(tBase);
 
       turretPitchGroup = new THREE.Group();
       turretPitchGroup.position.set(0, 0.38, 0);
@@ -323,6 +342,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         const barrel = new THREE.Mesh(turretBarrelGeo, gunmetalMat);
         barrel.position.set(side, 0, -1.25);
         turretPitchGroup.add(barrel);
+        freezeStatic(barrel);
       }
       turretYawGroup.add(turretPitchGroup);
       group.add(turretYawGroup);
@@ -340,10 +360,12 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         const crate = new THREE.Mesh(crateGeo, crateMat);
         crate.position.set(cx, cy, cz);
         gpuGroup.add(crate);
+        freezeStatic(crate);
 
         const ledBar = new THREE.Mesh(ledBarGeo, beaconMat);
         ledBar.position.set(cx, cy + 0.56, cz);
         gpuGroup.add(ledBar);
+        freezeStatic(ledBar);
       }
       group.add(gpuGroup);
     }
@@ -353,10 +375,12 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       const hl = new THREE.Mesh(lightGeo, headLightMat);
       hl.position.set(side * 0.9, 1.38, -4.02);
       group.add(hl);
+      freezeStatic(hl);
 
       const tl = new THREE.Mesh(lightGeo, tailLightMat);
       tl.position.set(side * 0.96, 1.15, 4.12);
       group.add(tl);
+      freezeStatic(tl);
     }
 
     // 6 rotating tires
@@ -378,6 +402,8 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       turretPitchGroup,
       wreckHideParts,
       chassisMaterials: [oliveMat, trimMat, glassMat],
+      origColors,
+      origRoughness,
     };
   }
 
@@ -814,56 +840,93 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   }
 
   function initTrucks() {
-    for (const t of trucks) {
-      missionRoot.remove(t.mesh);
-    }
-    trucks.length = 0;
     convoyAlert.clear();
 
+    const reuse = trucks.length === TRUCK_COUNT;
     const tmpPos = { x: 0, z: 0 };
     const tmpAhead = { x: 0, z: 0 };
     let nextId = 1;
+    let truckIdx = 0;
 
     for (const convoy of CONVOYS) {
       convoyAlert.set(convoy.id, 0);
       for (const cfg of convoy.spawns) {
-        const built = createArmyTruckMesh(cfg.isAA);
         sampleConvoyXZ(convoy, cfg.progress, cfg.laneOffset, tmpPos);
         const nextY = getGroundHeight(tmpPos.x, tmpPos.z);
         sampleConvoyXZ(convoy, cfg.progress + convoy.dir * 6, cfg.laneOffset, tmpAhead);
         const dirX = tmpAhead.x - tmpPos.x;
         const dirZ = tmpAhead.z - tmpPos.z;
-
-        built.group.position.set(tmpPos.x, nextY, tmpPos.z);
-        built.group.rotation.y = Math.atan2(-dirX, -dirZ);
-        missionRoot.add(built.group);
-
+        const yaw = Math.atan2(-dirX, -dirZ);
         const maxHp = cfg.isAA ? AA_MAX_HP : HAULER_MAX_HP;
-        trucks.push({
-          id: nextId++,
-          convoyId: convoy.id,
-          convoy,
-          isAA: cfg.isAA,
-          progress: cfg.progress,
-          laneOffset: cfg.laneOffset,
-          speed: convoy.baseSpeed,
-          hp: maxHp,
-          maxHp,
-          destroyed: false,
-          mesh: built.group,
-          wheels: built.wheels,
-          gpuGroup: built.gpuGroup,
-          turretYawGroup: built.turretYawGroup,
-          turretPitchGroup: built.turretPitchGroup,
-          wreckHideParts: built.wreckHideParts,
-          chassisMaterials: built.chassisMaterials,
-          smokeTimer: Math.random() * 0.5,
-          dustTimer: Math.random() * 0.3,
-          aaCooldown: 1.0 + Math.random() * 1.2,
-          aaBurstRemaining: 0,
-          aaBurstTimer: 0,
-          position: built.group.position,
-        });
+
+        if (reuse) {
+          const truck = trucks[truckIdx++];
+          truck.progress = cfg.progress;
+          truck.laneOffset = cfg.laneOffset;
+          truck.speed = convoy.baseSpeed;
+          truck.hp = maxHp;
+          truck.maxHp = maxHp;
+          truck.destroyed = false;
+          truck.smokeTimer = Math.random() * 0.5;
+          truck.dustTimer = Math.random() * 0.3;
+          truck.aaCooldown = 1.0 + Math.random() * 1.2;
+          truck.aaBurstRemaining = 0;
+          truck.aaBurstTimer = 0;
+
+          truck.gpuGroup.visible = true;
+          for (let p = 0; p < truck.wreckHideParts.length; p++) {
+            truck.wreckHideParts[p].visible = true;
+          }
+          for (let w = 0; w < truck.wheels.length; w++) {
+            truck.wheels[w].visible = true;
+            truck.wheels[w].rotation.x = 0;
+          }
+          if (truck.turretYawGroup) {
+            truck.turretYawGroup.rotation.y = 0;
+          }
+          if (truck.turretPitchGroup) {
+            truck.turretPitchGroup.rotation.x = 0.35;
+          }
+          for (let m = 0; m < truck.chassisMaterials.length; m++) {
+            truck.chassisMaterials[m].color.setHex(truck.origColors[m]);
+            truck.chassisMaterials[m].roughness = truck.origRoughness[m];
+          }
+          truck.mesh.position.set(tmpPos.x, nextY, tmpPos.z);
+          truck.mesh.rotation.y = yaw;
+        } else {
+          const built = createArmyTruckMesh(cfg.isAA);
+          built.group.position.set(tmpPos.x, nextY, tmpPos.z);
+          built.group.rotation.y = yaw;
+          missionRoot.add(built.group);
+
+          trucks.push({
+            id: nextId++,
+            convoyId: convoy.id,
+            convoy,
+            isAA: cfg.isAA,
+            progress: cfg.progress,
+            laneOffset: cfg.laneOffset,
+            speed: convoy.baseSpeed,
+            hp: maxHp,
+            maxHp,
+            destroyed: false,
+            mesh: built.group,
+            wheels: built.wheels,
+            gpuGroup: built.gpuGroup,
+            turretYawGroup: built.turretYawGroup,
+            turretPitchGroup: built.turretPitchGroup,
+            wreckHideParts: built.wreckHideParts,
+            chassisMaterials: built.chassisMaterials,
+            origColors: built.origColors,
+            origRoughness: built.origRoughness,
+            smokeTimer: Math.random() * 0.5,
+            dustTimer: Math.random() * 0.3,
+            aaCooldown: 1.0 + Math.random() * 1.2,
+            aaBurstRemaining: 0,
+            aaBurstTimer: 0,
+            position: built.group.position,
+          });
+        }
       }
     }
   }
@@ -1219,39 +1282,44 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       }
     }
 
-    // Decay convoy panic alerts
-    for (const convoy of CONVOYS) {
-      const al = convoyAlert.get(convoy.id) || 0;
-      if (al > 0) {
-        convoyAlert.set(convoy.id, Math.max(0, al - clampedDt / 18));
-      }
-    }
-
-    // 1. Update all 3 convoys & AA escort turrets
-    for (let tIdx = 0; tIdx < trucks.length; tIdx++) {
-      const truck = trucks[tIdx];
-      if (truck.destroyed) {
-        truck.smokeTimer -= clampedDt;
-        if (truck.smokeTimer <= 0) {
-          truck.smokeTimer = 0.28 + Math.random() * 0.2;
-          spawnSmoke(
-            truck.position.x + (Math.random() - 0.5) * 1.5,
-            truck.position.y + 1.8,
-            truck.position.z + (Math.random() - 0.5) * 1.5,
-            1.35,
-            true,
-            2.1
-          );
+    // Decay convoy panic alerts & update all 3 convoys (skip while hovering inside Lair)
+    if (convoyActive) {
+      for (let c = 0; c < CONVOYS.length; c++) {
+        const cid = CONVOYS[c].id;
+        const al = convoyAlert.get(cid) || 0;
+        if (al > 0) {
+          convoyAlert.set(cid, Math.max(0, al - clampedDt / 18));
         }
-        continue;
       }
 
-      const convoy = truck.convoy;
-      const alert = convoyAlert.get(convoy.id) || 0;
-      const effSpeed = convoy.baseSpeed * (1 + alert * 0.35);
-      truck.speed = effSpeed;
+      // 1. Update all 3 convoys & AA escort turrets
+      for (let tIdx = 0; tIdx < trucks.length; tIdx++) {
+        const truck = trucks[tIdx];
+        if (truck.destroyed) {
+          const rdx = truck.position.x - playerPos.x;
+          const rdz = truck.position.z - playerPos.z;
+          if (rdx * rdx + rdz * rdz < 902500) {
+            truck.smokeTimer -= clampedDt;
+            if (truck.smokeTimer <= 0) {
+              truck.smokeTimer = 0.28 + Math.random() * 0.2;
+              spawnSmoke(
+                truck.position.x + (Math.random() - 0.5) * 1.5,
+                truck.position.y + 1.8,
+                truck.position.z + (Math.random() - 0.5) * 1.5,
+                1.35,
+                true,
+                2.1
+              );
+            }
+          }
+          continue;
+        }
 
-      if (convoyActive) {
+        const convoy = truck.convoy;
+        const alert = convoyAlert.get(convoy.id) || 0;
+        const effSpeed = convoy.baseSpeed * (1 + alert * 0.35);
+        truck.speed = effSpeed;
+
         truck.progress += convoy.dir * effSpeed * clampedDt;
         if (
           (convoy.dir < 0 && truck.progress < convoy.loopEnd) ||
@@ -1259,120 +1327,125 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         ) {
           truck.progress = convoy.loopStart;
         }
-      }
 
-      const weave = alert > 0.05 ? Math.sin(elapsed * 1.1 + truck.id) * 6.0 * alert : 0;
-      const effLane = truck.laneOffset + weave;
+        const weave = alert > 0.05 ? Math.sin(elapsed * 1.1 + truck.id) * 6.0 * alert : 0;
+        const effLane = truck.laneOffset + weave;
 
-      sampleConvoyXZ(convoy, truck.progress, effLane, _roadPos);
-      const nextY = getGroundHeight(_roadPos.x, _roadPos.z);
+        sampleConvoyXZ(convoy, truck.progress, effLane, _roadPos);
+        const nextY = getGroundHeight(_roadPos.x, _roadPos.z);
 
-      sampleConvoyXZ(convoy, truck.progress + convoy.dir * 6, effLane, _roadAhead);
-      const dirX = _roadAhead.x - _roadPos.x;
-      const dirZ = _roadAhead.z - _roadPos.z;
-      const truckYaw = Math.atan2(-dirX, -dirZ);
+        sampleConvoyXZ(convoy, truck.progress + convoy.dir * 6, effLane, _roadAhead);
+        const dirX = _roadAhead.x - _roadPos.x;
+        const dirZ = _roadAhead.z - _roadPos.z;
+        const truckYaw = Math.atan2(-dirX, -dirZ);
 
-      truck.mesh.position.set(_roadPos.x, nextY, _roadPos.z);
-      truck.mesh.rotation.y = truckYaw;
+        truck.mesh.position.set(_roadPos.x, nextY, _roadPos.z);
+        truck.mesh.rotation.y = truckYaw;
 
-      // Spin 6 wheels
-      if (convoyActive) {
+        // Spin 6 wheels
         const wheelSpin = (effSpeed / 0.62) * clampedDt;
         for (let w = 0; w < truck.wheels.length; w++) {
           truck.wheels[w].rotation.x -= wheelSpin;
         }
-      }
 
-      // AA Gun-Truck turret tracking & 3-round flak bursts
-      if (
-        truck.isAA &&
-        truck.turretYawGroup &&
-        convoyActive &&
-        heliState.hasExitedLair &&
-        !heliState.crashed
-      ) {
-        const dx = playerPos.x - _roadPos.x;
-        const dy = playerPos.y + 0.4 - (nextY + 2.2);
-        const dz = playerPos.z - _roadPos.z;
-        const horizDist = Math.hypot(dx, dz);
-        const dist = Math.hypot(dx, dy, dz);
+        const rdx = _roadPos.x - playerPos.x;
+        const rdz = _roadPos.z - playerPos.z;
+        const pDistSq = rdx * rdx + rdz * rdz;
 
-        if (dist < 520 && dist > 18) {
-          const targetWorldYaw = Math.atan2(-dx, -dz);
-          truck.turretYawGroup.rotation.y = targetWorldYaw - truckYaw;
-          if (truck.turretPitchGroup) {
-            truck.turretPitchGroup.rotation.x = THREE.MathUtils.clamp(
-              Math.atan2(dy, horizDist),
-              0.05,
-              1.1
-            );
-          }
+        // AA Gun-Truck turret tracking & 3-round flak bursts
+        if (
+          truck.isAA &&
+          truck.turretYawGroup &&
+          heliState.hasExitedLair &&
+          !heliState.crashed
+        ) {
+          const dx = playerPos.x - _roadPos.x;
+          const dy = playerPos.y + 0.4 - (nextY + 2.2);
+          const dz = playerPos.z - _roadPos.z;
+          const horizSq = dx * dx + dz * dz;
+          const distSq = horizSq + dy * dy;
 
-          if (truck.aaBurstRemaining > 0) {
-            truck.aaBurstTimer -= clampedDt;
-            if (truck.aaBurstTimer <= 0) {
-              truck.aaBurstTimer = 0.11;
-              truck.aaBurstRemaining -= 1;
-
-              const tFlight = dist / ENEMY_FLAK_SPEED;
-              const vel = heliState.velocity;
-              _tmpTarget.set(
-                playerPos.x + vel.x * tFlight * 0.45,
-                playerPos.y + vel.y * tFlight * 0.35,
-                playerPos.z + vel.z * tFlight * 0.45
+          if (distSq < 270400 && distSq > 324) {
+            const dist = Math.sqrt(distSq);
+            const horizDist = Math.sqrt(horizSq);
+            const targetWorldYaw = Math.atan2(-dx, -dz);
+            truck.turretYawGroup.rotation.y = targetWorldYaw - truckYaw;
+            if (truck.turretPitchGroup) {
+              truck.turretPitchGroup.rotation.x = THREE.MathUtils.clamp(
+                Math.atan2(dy, horizDist),
+                0.05,
+                1.1
               );
-              const muzzleX = _roadPos.x;
-              const muzzleY = nextY + 2.55;
-              const muzzleZ = _roadPos.z;
-              _tmpDir.set(_tmpTarget.x - muzzleX, _tmpTarget.y - muzzleY, _tmpTarget.z - muzzleZ).normalize();
-              _tmpDir.x += (Math.random() - 0.5) * 0.055;
-              _tmpDir.y += (Math.random() - 0.5) * 0.045;
-              _tmpDir.z += (Math.random() - 0.5) * 0.055;
-              _tmpDir.normalize();
-
-              const flak = acquireProjectile(enemyFlakPool);
-              flak.mesh.position.set(muzzleX, muzzleY, muzzleZ);
-              flak.mesh.lookAt(
-                muzzleX + _tmpDir.x * 10,
-                muzzleY + _tmpDir.y * 10,
-                muzzleZ + _tmpDir.z * 10
-              );
-              flak.mesh.visible = true;
-              flak.prevPos.set(muzzleX, muzzleY, muzzleZ);
-              flak.velocity.copy(_tmpDir).multiplyScalar(ENEMY_FLAK_SPEED);
-              flak.age = 0;
-              flak.maxAge = 2.6;
-              flak.target = null;
-
-              spawnMuzzleFlash(flak.mesh.position);
             }
-          } else {
-            truck.aaCooldown -= clampedDt;
-            if (truck.aaCooldown <= 0) {
-              truck.aaCooldown = 1.75 + Math.random() * 0.65;
-              truck.aaBurstRemaining = 3;
-              truck.aaBurstTimer = 0;
+
+            if (truck.aaBurstRemaining > 0) {
+              truck.aaBurstTimer -= clampedDt;
+              if (truck.aaBurstTimer <= 0) {
+                truck.aaBurstTimer = 0.11;
+                truck.aaBurstRemaining -= 1;
+
+                const tFlight = dist / ENEMY_FLAK_SPEED;
+                const vel = heliState.velocity;
+                _tmpTarget.set(
+                  playerPos.x + vel.x * tFlight * 0.45,
+                  playerPos.y + vel.y * tFlight * 0.35,
+                  playerPos.z + vel.z * tFlight * 0.45
+                );
+                const muzzleX = _roadPos.x;
+                const muzzleY = nextY + 2.55;
+                const muzzleZ = _roadPos.z;
+                _tmpDir.set(_tmpTarget.x - muzzleX, _tmpTarget.y - muzzleY, _tmpTarget.z - muzzleZ).normalize();
+                _tmpDir.x += (Math.random() - 0.5) * 0.055;
+                _tmpDir.y += (Math.random() - 0.5) * 0.045;
+                _tmpDir.z += (Math.random() - 0.5) * 0.055;
+                _tmpDir.normalize();
+
+                const flak = acquireProjectile(enemyFlakPool);
+                flak.mesh.position.set(muzzleX, muzzleY, muzzleZ);
+                flak.mesh.lookAt(
+                  muzzleX + _tmpDir.x * 10,
+                  muzzleY + _tmpDir.y * 10,
+                  muzzleZ + _tmpDir.z * 10
+                );
+                flak.mesh.visible = true;
+                flak.prevPos.set(muzzleX, muzzleY, muzzleZ);
+                flak.velocity.copy(_tmpDir).multiplyScalar(ENEMY_FLAK_SPEED);
+                flak.age = 0;
+                flak.maxAge = 2.6;
+                flak.target = null;
+
+                spawnMuzzleFlash(flak.mesh.position);
+              }
+            } else {
+              truck.aaCooldown -= clampedDt;
+              if (truck.aaCooldown <= 0) {
+                truck.aaCooldown = 1.75 + Math.random() * 0.65;
+                truck.aaBurstRemaining = 3;
+                truck.aaBurstTimer = 0;
+              }
             }
           }
         }
-      }
 
-      // Dust behind moving convoy or dark smoke if damaged
-      truck.dustTimer -= clampedDt;
-      if (truck.dustTimer <= 0) {
-        truck.dustTimer = 0.25 + Math.random() * 0.2;
-        const dLen = Math.hypot(dirX, dirZ) || 1;
-        if (truck.hp < truck.maxHp * 0.5) {
-          spawnSmoke(_roadPos.x, nextY + 2.3, _roadPos.z, 1.15, true, 1.4);
-        } else if (convoyActive) {
-          spawnSmoke(
-            _roadPos.x - (dirX / dLen) * 4.3,
-            nextY + 0.6,
-            _roadPos.z - (dirZ / dLen) * 4.3,
-            0.75,
-            false,
-            0.85
-          );
+        // Dust behind moving convoy or dark smoke if damaged (distance-gated)
+        if (pDistSq < 422500) {
+          truck.dustTimer -= clampedDt;
+          if (truck.dustTimer <= 0) {
+            truck.dustTimer = 0.25 + Math.random() * 0.2;
+            const dLen = Math.hypot(dirX, dirZ) || 1;
+            if (truck.hp < truck.maxHp * 0.5) {
+              spawnSmoke(_roadPos.x, nextY + 2.3, _roadPos.z, 1.15, true, 1.4);
+            } else {
+              spawnSmoke(
+                _roadPos.x - (dirX / dLen) * 4.3,
+                nextY + 0.6,
+                _roadPos.z - (dirZ / dLen) * 4.3,
+                0.75,
+                false,
+                0.85
+              );
+            }
+          }
         }
       }
     }
@@ -1477,8 +1550,8 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         }
       }
 
-      // Check ground impact
-      if (!hit) {
+      // Check ground impact (short-circuit above max mesa height)
+      if (!hit && _tmpNext.y < 94) {
         const groundY = getGroundHeight(_tmpNext.x, _tmpNext.z);
         if (_tmpNext.y <= groundY + 0.35) {
           _tmpNext.y = groundY + 0.35;
@@ -1549,12 +1622,14 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         p.mesh.rotation.x += p.rotVel.x * clampedDt;
         p.mesh.rotation.y += p.rotVel.y * clampedDt;
         p.mesh.rotation.z += p.rotVel.z * clampedDt;
-        const gy = getGroundHeight(p.mesh.position.x, p.mesh.position.z) + 0.15;
-        if (p.mesh.position.y < gy) {
-          p.mesh.position.y = gy;
-          p.velocity.y = Math.abs(p.velocity.y) * 0.35;
-          p.velocity.x *= 0.65;
-          p.velocity.z *= 0.65;
+        if (p.mesh.position.y < 94) {
+          const gy = getGroundHeight(p.mesh.position.x, p.mesh.position.z) + 0.15;
+          if (p.mesh.position.y < gy) {
+            p.mesh.position.y = gy;
+            p.velocity.y = Math.abs(p.velocity.y) * 0.35;
+            p.velocity.x *= 0.65;
+            p.velocity.z *= 0.65;
+          }
         }
       } else {
         p.mesh.position.addScaledVector(p.velocity, clampedDt);
@@ -1654,7 +1729,11 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     isLocked: false,
     isAA: false,
   }));
-  const nearestOffscreenByConvoy = new Map();
+  const nearestOffscreenByConvoy = {
+    ALPHA: { active: false, truck: null, sx: 0, sy: 0, dist: 0 },
+    BRAVO: { active: false, truck: null, sx: 0, sy: 0, dist: 0 },
+    GAMMA: { active: false, truck: null, sx: 0, sy: 0, dist: 0 },
+  };
   const hudStateResult = {
     levelTitle: state.levelTitle,
     totalTrucks: TRUCK_COUNT,
@@ -1704,7 +1783,9 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     let markerCount = 0;
     const padX = 36;
     const padY = 44;
-    nearestOffscreenByConvoy.clear();
+    for (let c = 0; c < CONVOYS.length; c++) {
+      nearestOffscreenByConvoy[CONVOYS[c].id].active = false;
+    }
 
     for (let i = 0; i < trucks.length; i++) {
       const truck = trucks[i];
@@ -1727,9 +1808,13 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         inFront && sx >= padX && sx <= width - padX && sy >= padY && sy <= height - padY;
 
       if (!onScreen) {
-        const bestOff = nearestOffscreenByConvoy.get(truck.convoyId);
-        if (!bestOff || dist < bestOff.dist) {
-          nearestOffscreenByConvoy.set(truck.convoyId, { truck, sx, sy, dist });
+        const bestOff = nearestOffscreenByConvoy[truck.convoyId];
+        if (!bestOff.active || dist < bestOff.dist) {
+          bestOff.active = true;
+          bestOff.truck = truck;
+          bestOff.sx = sx;
+          bestOff.sy = sy;
+          bestOff.dist = dist;
         }
         continue;
       }
@@ -1767,7 +1852,10 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     const cy = height * 0.5;
     const maxDx = cx - padX;
     const maxDy = cy - padY;
-    for (const [convoyId, entry] of nearestOffscreenByConvoy.entries()) {
+    for (let c = 0; c < CONVOYS.length; c++) {
+      const convoyId = CONVOYS[c].id;
+      const entry = nearestOffscreenByConvoy[convoyId];
+      if (!entry.active) continue;
       const dx = entry.sx - cx;
       const dy = entry.sy - cy;
       const edgeAngle = Math.atan2(dy, dx);
@@ -1884,17 +1972,19 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   };
 
   function spawnCrashExplosion(pos) {
+    triggerBlastLight(pos, 26, 0.42);
     const fb = spawnFromPool(
       fireballPool,
       'flash',
       pos.x,
       pos.y + 1.5,
       pos.z,
-      0xff9830,
+      0xfff4c2,
       0.98,
       2.4,
       15.0,
-      0.95
+      0.95,
+      true
     );
     fb.velocity.set(0, 5.5, 0);
 
@@ -1969,9 +2059,14 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     );
   }
 
+  function canFireCannon() {
+    return cannonCooldown <= 0 && !state.gunOverheated;
+  }
+
   return {
     state,
     briefing,
+    canFireCannon,
     fireCannon,
     fireMissile,
     spawnCrashExplosion,
