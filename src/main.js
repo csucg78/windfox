@@ -1,9 +1,6 @@
 import * as THREE from 'three';
-import { createDesertWorld, SUN_DIRECTION } from './terrain.js';
-import { createWindFox } from './helicopter.js';
 import { SegmentDisplay } from './SegmentDisplay.js';
 import { WindFoxAudio } from './WindFoxAudio.js';
-import { createLevel1Mission } from './mission.js';
 import { TacticalRadar } from './TacticalRadar.js';
 import { AttitudeHud } from './AttitudeHud.js';
 import { MenuGrid } from './MenuGrid.js';
@@ -56,6 +53,12 @@ const authGateEl = document.getElementById('auth-gate');
 const authFormEl = document.getElementById('auth-form');
 const authInputEl = document.getElementById('auth-input');
 const authErrorEl = document.getElementById('auth-error');
+const loadingScreenEl = document.getElementById('loading-screen');
+const loadingStatusEl = document.getElementById('loading-status');
+const loadingPctEl = document.getElementById('loading-pct');
+const loadingBarTrackEl = document.getElementById('loading-bar-track');
+const loadingBarFillEl = document.getElementById('loading-bar-fill');
+const loadingStartPromptEl = document.getElementById('loading-start-prompt');
 
 const ACCESS_COOKIE_NAME = 'airwolf_access';
 const ACCESS_HASH_HEX = '82a1930bd1eea4d1d608e59e027c2d5c69ed633b87b94c2ede3325d6b7f3e431';
@@ -99,14 +102,27 @@ const menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
 });
 const menuShowcase = new MenuShowcase(document.getElementById('menu-showcase-canvas'), {
   modelUrl: './models/windfox.glb',
-  onRequestClose: () => setMenuShowcaseActive(false),
+  calloutsSvg: document.getElementById('menu-showcase-callouts-svg'),
+  calloutsCards: document.getElementById('menu-showcase-callouts-cards'),
+  onTypeChar: (ch) => cockpitAudio.playTypingChar(ch, 0.065),
+  onRequestClose: () => {
+    if (loadingActive) {
+      if (loadingReady) {
+        dismissLoadingScreen();
+      }
+      return;
+    }
+    setMenuShowcaseActive(false);
+  },
 });
 
 function setMenuShowcaseActive(active) {
+  if (loadingActive) return;
   const next = Boolean(active) && !levelStarted && isAuthenticated && !menuGrid.isAnimatingIntro();
   if (levelScreenEl) {
     levelScreenEl.classList.toggle('showcase-active', next);
   }
+  menuShowcase.setLoadingMode(false);
   menuShowcase.setActive(next);
 }
 const cockpitAudio = new WindFoxAudio();
@@ -242,7 +258,7 @@ const camera = new THREE.PerspectiveCamera(
 // Procedural PMREM environment maps:
 // 1. Desert sunset (warm horizon + sunset hotspot)
 // 2. Airwolf Lair (pitch-black cavern + intense overhead cool-white skylight + steel-blue mist)
-function createEnvironments() {
+function createEnvironments(sunDirection) {
   const pmrem = new THREE.PMREMGenerator(renderer);
 
   // --- Sunset environment ---
@@ -271,7 +287,7 @@ function createEnvironments() {
     color: new THREE.Color(4.5, 2.3, 0.95),
   });
   const sunSpot = new THREE.Mesh(sunSpotGeo, sunSpotMat);
-  sunSpot.position.copy(SUN_DIRECTION).multiplyScalar(18);
+  sunSpot.position.copy(sunDirection).multiplyScalar(18);
   sunsetScene.add(sunSpot);
 
   const sunsetRT = pmrem.fromScene(sunsetScene, 0.04);
@@ -335,34 +351,15 @@ function createEnvironments() {
   };
 }
 
-const { sunsetEnvTex, lairEnvTex } = createEnvironments();
-scene.environment = lairEnvTex;
-scene.environmentIntensity = 0.85;
-
-// 1980s desert sunset lighting
-const hemiLight = new THREE.HemisphereLight(0xffb884, 0x3a1c2d, 0.95);
-hemiLight.matrixAutoUpdate = false;
-hemiLight.updateMatrix();
-scene.add(hemiLight);
-
-const sunLight = new THREE.DirectionalLight(0xffd292, 2.65);
-sunLight.position.copy(SUN_DIRECTION).multiplyScalar(420);
-sunLight.matrixAutoUpdate = false;
-sunLight.updateMatrix();
-scene.add(sunLight);
-
-const rimLight = new THREE.DirectionalLight(0x76b0ff, 0.88);
-rimLight.position.set(-SUN_DIRECTION.x * 260, 110, -SUN_DIRECTION.z * 260);
-rimLight.matrixAutoUpdate = false;
-rimLight.updateMatrix();
-scene.add(rimLight);
-
-// World, player aircraft, and Level 1 mission ("Jensen's Mistake")
-const desert = createDesertWorld(scene);
-const windfox = createWindFox();
-scene.add(windfox.group);
-scene.add(windfox.debrisGroup);
-const mission = createLevel1Mission(scene, desert.getGroundHeight, cockpitAudio);
+// Lazy-loaded world, lighting, player aircraft, and Level 1 mission
+let sunsetEnvTex = null;
+let lairEnvTex = null;
+let hemiLight = null;
+let sunLight = null;
+let rimLight = null;
+let desert = null;
+let windfox = null;
+let mission = null;
 
 // Dynamic Lair cavern-to-sunset lighting transition
 const SUNSET_HEMI_SKY = new THREE.Color(0xffb884);
@@ -376,6 +373,7 @@ const LAIR_FOG_DENSITY = 0.0115;
 let lairLightClock = 0;
 
 function updateLairLighting(pos, inLair, dt) {
+  if (!desert || !hemiLight || !sunLight || !rimLight) return;
   lairLightClock += dt;
   const lair = desert.lair;
   if (lair && lair.beamMat) {
@@ -489,16 +487,27 @@ let selectedMissionIdx = 0;
 let preferredStartView = 'external';
 let lastLoadPctStr = '';
 
+// 4-second rotating-helicopter loading screen & staged lazy-loading state
+const LOADING_DURATION_SEC = 4.0;
+let loadingActive = false;
+let loadingReady = false;
+let loadingElapsed = 0;
+let lazyStage = 0;
+let lazyStagePending = false;
+let worldReady = false;
+let lastLoadingPctInt = -1;
+let lastLoadingStatusText = '';
+
 const MISSIONS = [
   {
     id: 'level1',
     mode: 'level1',
     playable: true,
     code: 'MISSION 01',
-    title: mission.briefing.title,
-    sector: mission.briefing.sector,
-    summary: mission.briefing.summary,
-    goals: mission.briefing.goals,
+    title: "JENSEN'S MISTAKE",
+    sector: 'MONUMENT CANYON · INTERCEPT CORRIDOR',
+    summary: 'Loading tactical dossier...',
+    goals: ['Stand by for FIRM mission briefing...'],
     badge: 'READY',
     badgeClass: 'badge-ready',
     threat: 'HIGH',
@@ -771,7 +780,7 @@ function openMissionMenu() {
 }
 
 function launchSelectedMission() {
-  if (!isAuthenticated || levelStarted) return;
+  if (!isAuthenticated || levelStarted || loadingActive || !worldReady || !windfox || !mission) return;
   const selected = MISSIONS[selectedMissionIdx];
   if (!selected || !selected.playable) return;
 
@@ -794,6 +803,168 @@ function launchSelectedMission() {
   updateHUD();
 }
 
+function setLoadingVisuals(progress01, statusText, isReady) {
+  const pctInt = Math.max(0, Math.min(100, Math.round(progress01 * 100)));
+  if (pctInt !== lastLoadingPctInt) {
+    lastLoadingPctInt = pctInt;
+    if (loadingBarFillEl) {
+      loadingBarFillEl.style.width = `${pctInt}%`;
+    }
+    if (loadingBarTrackEl) {
+      loadingBarTrackEl.setAttribute('aria-valuenow', String(pctInt));
+    }
+    if (loadingPctEl) {
+      loadingPctEl.textContent = `${pctInt}%`;
+    }
+  }
+  if (statusText !== lastLoadingStatusText) {
+    lastLoadingStatusText = statusText;
+    if (loadingStatusEl) {
+      loadingStatusEl.textContent = statusText;
+    }
+  }
+  if (levelScreenEl) {
+    levelScreenEl.classList.toggle('loading-ready', Boolean(isReady));
+  }
+}
+
+function startLoadingScreen() {
+  loadingActive = true;
+  loadingReady = false;
+  loadingElapsed = 0;
+  lastLoadingPctInt = -1;
+  lastLoadingStatusText = '';
+  if (levelScreenEl) {
+    levelScreenEl.classList.add('loading-active');
+    levelScreenEl.classList.remove('loading-ready');
+  }
+  if (loadingScreenEl) {
+    loadingScreenEl.setAttribute('aria-hidden', 'false');
+  }
+  setLoadingVisuals(0, 'INITIALIZING AIRWOLF...', false);
+  menuShowcase.setLoadingMode(true);
+  menuShowcase.setActive(true);
+  menuMusic.start();
+}
+
+function dismissLoadingScreen() {
+  if (!loadingActive || !loadingReady) return;
+  loadingActive = false;
+  if (levelScreenEl) {
+    levelScreenEl.classList.remove('loading-active');
+    levelScreenEl.classList.remove('loading-ready');
+  }
+  if (loadingScreenEl) {
+    loadingScreenEl.setAttribute('aria-hidden', 'true');
+  }
+  menuShowcase.setActive(false);
+  menuShowcase.setLoadingMode(false);
+  cockpitAudio.unlock();
+  menuGrid.playIntro();
+  menuMusic.start();
+  syncOptionButtons();
+}
+
+function stepLazyLoad(elapsed) {
+  if (lazyStagePending || worldReady) return;
+
+  if (lazyStage === 0 && elapsed >= 0.2) {
+    lazyStagePending = true;
+    import('./terrain.js')
+      .then(({ createDesertWorld, SUN_DIRECTION }) => {
+        const envs = createEnvironments(SUN_DIRECTION);
+        sunsetEnvTex = envs.sunsetEnvTex;
+        lairEnvTex = envs.lairEnvTex;
+        scene.environment = lairEnvTex;
+        scene.environmentIntensity = 0.85;
+
+        hemiLight = new THREE.HemisphereLight(0xffb884, 0x3a1c2d, 0.95);
+        hemiLight.matrixAutoUpdate = false;
+        hemiLight.updateMatrix();
+        scene.add(hemiLight);
+
+        sunLight = new THREE.DirectionalLight(0xffd292, 2.65);
+        sunLight.position.copy(SUN_DIRECTION).multiplyScalar(420);
+        sunLight.matrixAutoUpdate = false;
+        sunLight.updateMatrix();
+        scene.add(sunLight);
+
+        rimLight = new THREE.DirectionalLight(0x76b0ff, 0.88);
+        rimLight.position.set(-SUN_DIRECTION.x * 260, 110, -SUN_DIRECTION.z * 260);
+        rimLight.matrixAutoUpdate = false;
+        rimLight.updateMatrix();
+        scene.add(rimLight);
+
+        desert = createDesertWorld(scene);
+        lazyStage = 1;
+        lazyStagePending = false;
+      })
+      .catch((err) => {
+        console.error('Failed to lazy-load terrain:', err);
+        lazyStagePending = false;
+      });
+    return;
+  }
+
+  if (lazyStage === 1 && elapsed >= 1.15) {
+    lazyStagePending = true;
+    import('./helicopter.js')
+      .then(({ createWindFox }) => {
+        windfox = createWindFox();
+        scene.add(windfox.group);
+        scene.add(windfox.debrisGroup);
+        lazyStage = 2;
+        lazyStagePending = false;
+      })
+      .catch((err) => {
+        console.error('Failed to lazy-load helicopter:', err);
+        lazyStagePending = false;
+      });
+    return;
+  }
+
+  if (lazyStage === 2 && elapsed >= 2.05) {
+    lazyStagePending = true;
+    import('./mission.js')
+      .then(({ createLevel1Mission }) => {
+        mission = createLevel1Mission(scene, desert.getGroundHeight, cockpitAudio);
+        MISSIONS[0].title = mission.briefing.title;
+        MISSIONS[0].sector = mission.briefing.sector;
+        MISSIONS[0].summary = mission.briefing.summary;
+        MISSIONS[0].goals = mission.briefing.goals;
+        renderMissionList();
+        selectMission(selectedMissionIdx, { animate: false });
+        lazyStage = 3;
+        lazyStagePending = false;
+      })
+      .catch((err) => {
+        console.error('Failed to lazy-load mission:', err);
+        lazyStagePending = false;
+      });
+    return;
+  }
+
+  if (
+    lazyStage === 3 &&
+    elapsed >= 2.95 &&
+    windfox &&
+    windfox.state.modelLoaded &&
+    desert &&
+    desert.lair.loaded
+  ) {
+    shadersCompiled = true;
+    renderer.compile(scene, camera);
+    desert.update(windfox.state.position, 0);
+    updateLairLighting(windfox.state.position, windfox.state.inLair, 0);
+    camera.lookAt(chaseTarget);
+    updateHUD();
+    renderer.render(scene, camera);
+    needsStaticRender = false;
+    lazyStage = 4;
+    worldReady = true;
+  }
+}
+
 renderMissionList();
 selectMission(0, { animate: false });
 syncOptionButtons();
@@ -801,14 +972,20 @@ syncOptionButtons();
 if (isAuthenticated) {
   if (levelScreenEl) levelScreenEl.classList.remove('auth-locked');
   if (authGateEl) authGateEl.classList.add('is-hidden');
-  menuGrid.playIntro();
-  menuMusic.start();
+  startLoadingScreen();
 } else {
   if (levelScreenEl) levelScreenEl.classList.add('auth-locked');
   if (authGateEl) authGateEl.classList.remove('is-hidden');
   if (authInputEl) {
     requestAnimationFrame(() => authInputEl.focus());
   }
+}
+
+if (loadingStartPromptEl) {
+  loadingStartPromptEl.addEventListener('click', (event) => {
+    event.stopPropagation();
+    dismissLoadingScreen();
+  });
 }
 
 if (authFormEl) {
@@ -835,8 +1012,7 @@ if (authFormEl) {
       }
       if (authGateEl) authGateEl.classList.add('is-hidden');
       if (levelScreenEl) levelScreenEl.classList.remove('auth-locked');
-      menuGrid.playIntro();
-      menuMusic.start({ reset: true });
+      startLoadingScreen();
       syncOptionButtons();
     } else {
       menuMusic.stop(0);
@@ -906,7 +1082,7 @@ if (menuReplayIntroBtnEl) {
 
 if (levelScreenEl) {
   levelScreenEl.addEventListener('click', () => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || loadingActive) return;
     if (menuGrid.isIntroActive()) {
       menuGrid.skipIntro();
     }
@@ -943,6 +1119,20 @@ function relaunchFromLair() {
 window.addEventListener('keydown', (event) => {
   if (!levelStarted) {
     if (!isAuthenticated) return;
+    if (loadingActive) {
+      if (
+        loadingReady &&
+        !event.repeat &&
+        event.key !== 'Shift' &&
+        event.key !== 'Control' &&
+        event.key !== 'Alt' &&
+        event.key !== 'Meta'
+      ) {
+        event.preventDefault();
+        dismissLoadingScreen();
+      }
+      return;
+    }
     if (menuGrid.isIntroActive()) {
       if (
         !event.repeat &&
@@ -2168,10 +2358,37 @@ function animate(now) {
   if (!levelStarted) {
     menuGrid.update(dt);
     menuShowcase.update(dt);
+
+    if (loadingActive) {
+      loadingElapsed += dt;
+      stepLazyLoad(loadingElapsed);
+
+      const timeProgress = Math.min(1, loadingElapsed / LOADING_DURATION_SEC);
+      const displayProgress = worldReady ? timeProgress : Math.min(timeProgress, 0.96);
+      const isComplete = timeProgress >= 1 && worldReady;
+
+      let statusText = 'INITIALIZING AIRWOLF...';
+      if (isComplete) {
+        statusText = 'SYSTEMS ONLINE';
+      } else if (lazyStage >= 3) {
+        statusText = 'COMPILING FLIGHT SHADERS...';
+      } else if (lazyStage >= 2) {
+        statusText = 'ARMING WEAPONS & RADAR...';
+      } else if (lazyStage >= 1) {
+        statusText = 'LOADING TERRAIN & LAIR...';
+      }
+
+      if (isComplete && !loadingReady) {
+        loadingReady = true;
+      }
+      setLoadingVisuals(isComplete ? 1 : displayProgress, statusText, loadingReady);
+      return;
+    }
+
     const introAnimating = menuGrid.isAnimatingIntro();
-    const modelReady = Boolean(windfox.state.modelLoaded);
-    const lairReady = Boolean(desert.lair.loaded);
-    const assetsReady = modelReady && lairReady;
+    const modelReady = Boolean(windfox && windfox.state.modelLoaded);
+    const lairReady = Boolean(desert && desert.lair.loaded);
+    const assetsReady = modelReady && lairReady && Boolean(mission);
     if (!introAnimating && assetsReady && !shadersCompiled) {
       shadersCompiled = true;
       renderer.compile(scene, camera);
@@ -2190,7 +2407,7 @@ function animate(now) {
         levelPromptEl.classList.toggle('is-ready', fullyOnline);
       }
     }
-    if (!introAnimating && needsStaticRender) {
+    if (!introAnimating && needsStaticRender && desert && windfox && mission) {
       needsStaticRender = false;
       desert.update(windfox.state.position, 0);
       camera.lookAt(chaseTarget);

@@ -223,6 +223,10 @@
     <div id="level-screen" class="level-screen auth-locked" role="dialog" aria-modal="true" aria-labelledby="level-title">
       <canvas id="menu-grid-canvas" class="menu-grid-canvas" aria-hidden="true"></canvas>
       <canvas id="menu-showcase-canvas" class="menu-showcase-canvas" aria-hidden="true"></canvas>
+      <div id="menu-showcase-callouts" class="menu-showcase-callouts" aria-hidden="true">
+        <svg id="menu-showcase-callouts-svg" class="menu-showcase-callouts-svg"></svg>
+        <div id="menu-showcase-callouts-cards" class="menu-showcase-callouts-cards"></div>
+      </div>
       <div class="menu-stage">
         <div class="menu-logo-slot">
           <button
@@ -291,6 +295,29 @@
 
       <div id="menu-intro-skip" class="menu-intro-skip" aria-hidden="true">CLICK OR PRESS ANY KEY TO SKIP</div>
       <div id="menu-showcase-hint" class="menu-showcase-hint" aria-hidden="true">DRAG TO ORBIT · CLICK OR PRESS ESC TO RETURN</div>
+
+      <div id="loading-screen" class="loading-screen" aria-hidden="true">
+        <div class="loading-panel">
+          <div class="loading-status-row">
+            <span id="loading-status" class="loading-status">INITIALIZING AIRWOLF...</span>
+            <span id="loading-pct" class="loading-pct">0%</span>
+          </div>
+          <div
+            id="loading-bar-track"
+            class="loading-bar-track"
+            role="progressbar"
+            aria-label="Loading Airwolf"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <div id="loading-bar-fill" class="loading-bar-fill"></div>
+          </div>
+          <div id="loading-start-prompt" class="loading-start-prompt" aria-live="polite">
+            PRESS ANY KEY TO START
+          </div>
+        </div>
+      </div>
 
       <div id="auth-gate" class="auth-gate" role="region" aria-label="Security clearance">
         <form id="auth-form" class="auth-card" autocomplete="off">
