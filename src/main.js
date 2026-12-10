@@ -8,7 +8,12 @@ import { MenuMusic } from './MenuMusic.js';
 import { MenuShowcase } from './MenuShowcase.js';
 
 const canvas = document.getElementById('game-canvas');
+const missionDissolveCanvasEl = document.getElementById('mission-dissolve-canvas');
+const missionDissolveCtx = missionDissolveCanvasEl ? missionDissolveCanvasEl.getContext('2d') : null;
 const hudEl = document.getElementById('hud');
+const missionIntroOverlayEl = document.getElementById('mission-intro-overlay');
+const missionIntroCodeEl = document.getElementById('mission-intro-code');
+const missionIntroTitleEl = document.getElementById('mission-intro-title');
 const hudBoostEl = document.getElementById('hud-boost');
 const boostBarsContainer = document.getElementById('hud-boost-bars');
 const hudMissionEl = document.getElementById('hud-mission');
@@ -31,6 +36,10 @@ const hudCrashEl = document.getElementById('hud-crash');
 const hudCrashReasonEl = document.getElementById('hud-crash-reason');
 const hudCrashStatsEl = document.getElementById('hud-crash-stats');
 const hudCrashRetryBtnEl = document.getElementById('hud-crash-retry-btn');
+const hudPauseEl = document.getElementById('hud-pause');
+const hudPauseResumeBtnEl = document.getElementById('hud-pause-resume-btn');
+const hudPauseFullscreenBtnEl = document.getElementById('hud-pause-fullscreen-btn');
+const hudPauseMenuBtnEl = document.getElementById('hud-pause-menu-btn');
 const controlsPanelEl = document.getElementById('hud-controls');
 const controlsCloseBtnEl = document.getElementById('hud-controls-close');
 const controlsOpenBtnEl = document.getElementById('hud-controls-open');
@@ -46,6 +55,7 @@ const levelLoadBarEl = document.getElementById('level-load-bar-fill');
 const levelLaunchBtnEl = document.getElementById('level-launch-btn');
 const optViewBtnEl = document.getElementById('opt-view-btn');
 const optAudioBtnEl = document.getElementById('opt-audio-btn');
+const optFullscreenBtnEl = document.getElementById('opt-fullscreen-btn');
 const menuLogoBtnEl = document.getElementById('menu-logo-btn');
 const menuLogoImgEl = document.getElementById('menu-airwolf-logo');
 const menuReplayIntroBtnEl = document.getElementById('menu-replay-intro-btn');
@@ -212,7 +222,7 @@ const boostStatusDisplay = new SegmentDisplay(document.getElementById('hud-boost
 const trucksRemDisplay = new SegmentDisplay(document.getElementById('hud-trucks-rem'), {
   mode: '7seg',
   length: 2,
-  initialText: '15',
+  initialText: '06',
 });
 const missionStatusDisplay = new SegmentDisplay(document.getElementById('hud-mission-status'), {
   mode: '14seg',
@@ -399,6 +409,9 @@ function updateLairLighting(pos, inLair, dt) {
     scene.fog.color.copy(SUNSET_FOG_COLOR).lerp(LAIR_FOG_COLOR, lairDepth);
     scene.fog.density = THREE.MathUtils.lerp(SUNSET_FOG_DENSITY, LAIR_FOG_DENSITY, lairDepth);
   }
+  if (desert.setAerialFogMix) {
+    desert.setAerialFogMix(1 - lairDepth);
+  }
 
   // Swap IBL reflection environment for crisp overhead skylight glints inside the lair
   const useLairEnv = lairDepth > 0.45;
@@ -511,7 +524,7 @@ const MISSIONS = [
     badge: 'READY',
     badgeClass: 'badge-ready',
     threat: 'HIGH',
-    sub: 'MONUMENT CANYON · 15 TARGETS',
+    sub: 'NORTHERN CANYON · 1 CONVOY (6 TARGETS)',
   },
   {
     id: 'freeflight',
@@ -573,6 +586,43 @@ const MISSIONS = [
 
 const missionCardButtons = [];
 
+function isFullscreenSupported() {
+  if (typeof document === 'undefined') return false;
+  const el = document.documentElement;
+  return Boolean(
+    document.fullscreenEnabled ||
+      document.webkitFullscreenEnabled ||
+      (el && (typeof el.requestFullscreen === 'function' || typeof el.webkitRequestFullscreen === 'function'))
+  );
+}
+
+function isFullscreenActive() {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function toggleFullscreen() {
+  if (!isFullscreenSupported()) return;
+  try {
+    if (isFullscreenActive()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) {
+        const res = exit.call(document);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      }
+    } else {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) {
+        const res = req.call(el);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      }
+    }
+  } catch {
+    // Ignore fullscreen permission errors
+  }
+}
+
 function syncOptionButtons() {
   if (optViewBtnEl) {
     optViewBtnEl.textContent =
@@ -581,7 +631,20 @@ function syncOptionButtons() {
   if (optAudioBtnEl) {
     optAudioBtnEl.textContent = cockpitAudio.muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
   }
+  const fsSupported = isFullscreenSupported();
+  const fsLabel = isFullscreenActive() ? 'FULLSCREEN: ON' : 'FULLSCREEN: OFF';
+  if (optFullscreenBtnEl) {
+    optFullscreenBtnEl.style.display = fsSupported ? '' : 'none';
+    optFullscreenBtnEl.textContent = fsLabel;
+  }
+  if (hudPauseFullscreenBtnEl) {
+    hudPauseFullscreenBtnEl.style.display = fsSupported ? '' : 'none';
+    hudPauseFullscreenBtnEl.textContent = fsLabel;
+  }
 }
+
+document.addEventListener('fullscreenchange', syncOptionButtons);
+document.addEventListener('webkitfullscreenchange', syncOptionButtons);
 
 let dossierTypeTimer = null;
 let toastTypeTimer = null;
@@ -746,10 +809,150 @@ function resetChaseCameraState() {
   aeroBlend = 0;
 }
 
+// 3-second orbiting aerial mission intro camera state
+const LEVEL_INTRO_DURATION_SEC = 3.0;
+const LEVEL_INTRO_START_ANGLE = 0.52;
+const LEVEL_INTRO_SWEEP_RAD = 0.92;
+const INTRO_IDLE_INPUT = Object.freeze({
+  thrust: 0,
+  yaw: 0,
+  strafe: 0,
+  vertical: 0,
+  turboHeld: false,
+  acroHold: false,
+  analogCyclic: false,
+  fireCannon: false,
+  fireMissile: false,
+  toggleGear: false,
+  toggleWeapons: false,
+  toggleFlightMode: false,
+  toggleRotorSpool: false,
+  toggleFilmCadence: false,
+});
+let levelIntroActive = false;
+let levelIntroElapsed = 0;
+let gamePaused = false;
+
+function setGamePaused(paused) {
+  const next = Boolean(paused) && levelStarted;
+  if (gamePaused === next) return;
+  gamePaused = next;
+  if (next) {
+    if (levelIntroActive) {
+      endLevelIntro({ restoreHeloView: true });
+    }
+    clearInputState();
+    cockpitAudio.setCannonFiring(false);
+    if (cockpitAudio.ctx && cockpitAudio.ctx.state === 'running') {
+      cockpitAudio.ctx.suspend().catch(() => {});
+    }
+    syncOptionButtons();
+    if (hudPauseEl) {
+      hudPauseEl.classList.remove('is-hidden');
+    }
+  } else {
+    if (hudPauseEl) {
+      hudPauseEl.classList.add('is-hidden');
+    }
+    if (levelStarted && !cockpitAudio.muted && cockpitAudio.ctx && cockpitAudio.ctx.state === 'suspended') {
+      cockpitAudio.ctx.resume().catch(() => {});
+    }
+  }
+}
+
+let dissolveRafId = null;
+
+function cancelMissionDissolve() {
+  if (dissolveRafId !== null) {
+    cancelAnimationFrame(dissolveRafId);
+    dissolveRafId = null;
+  }
+  if (missionDissolveCanvasEl) {
+    missionDissolveCanvasEl.classList.remove('is-active', 'is-fading');
+  }
+}
+
+function triggerMissionDissolve() {
+  if (!missionDissolveCanvasEl || !missionDissolveCtx || !canvas) return;
+  cancelMissionDissolve();
+  if (canvas.width > 0 && canvas.height > 0) {
+    missionDissolveCanvasEl.width = canvas.width;
+    missionDissolveCanvasEl.height = canvas.height;
+    missionDissolveCtx.drawImage(canvas, 0, 0);
+    missionDissolveCanvasEl.classList.add('is-active');
+    void missionDissolveCanvasEl.offsetWidth;
+    dissolveRafId = requestAnimationFrame(() => {
+      dissolveRafId = null;
+      missionDissolveCanvasEl.classList.remove('is-active');
+      missionDissolveCanvasEl.classList.add('is-fading');
+    });
+  }
+}
+
+function startLevelIntro(missionMeta) {
+  cancelMissionDissolve();
+  levelIntroActive = true;
+  levelIntroElapsed = 0;
+  setViewMode('external');
+  if (hudEl) {
+    hudEl.classList.add('is-intro-cinematic');
+  }
+  if (missionIntroCodeEl) {
+    missionIntroCodeEl.textContent = (missionMeta && missionMeta.code) || '';
+  }
+  if (missionIntroTitleEl) {
+    missionIntroTitleEl.textContent = (missionMeta && missionMeta.title) || '';
+  }
+  if (missionIntroOverlayEl) {
+    missionIntroOverlayEl.setAttribute('aria-hidden', 'false');
+    missionIntroOverlayEl.classList.add('is-visible');
+  }
+  camera.fov = 56;
+  camera.updateProjectionMatrix();
+  updateLevelIntroCamera(0);
+}
+
+function updateLevelIntroCamera(t) {
+  const angle = LEVEL_INTRO_START_ANGLE + t * LEVEL_INTRO_SWEEP_RAD;
+  const radius = THREE.MathUtils.lerp(205, 168, t);
+  const camY = THREE.MathUtils.lerp(116, 92, t);
+  camera.position.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(0, 32, 0);
+}
+
+function endLevelIntro({ restoreHeloView = true } = {}) {
+  if (!levelIntroActive) return;
+  levelIntroActive = false;
+  levelIntroElapsed = 0;
+  if (missionIntroOverlayEl) {
+    missionIntroOverlayEl.classList.remove('is-visible');
+    missionIntroOverlayEl.setAttribute('aria-hidden', 'true');
+  }
+  if (hudEl) {
+    hudEl.classList.remove('is-intro-cinematic');
+  }
+  if (restoreHeloView && windfox && desert) {
+    clearInputState();
+    resetOrbitCamera();
+    resetChaseCameraState();
+    setViewMode(preferredStartView);
+    camera.fov = viewMode === 'cockpit' ? 66 : 60;
+    camera.updateProjectionMatrix();
+    updateLairLighting(windfox.state.position, windfox.state.inLair, 0);
+    desert.update(windfox.state.position, 0);
+    updateHUD();
+  }
+}
+
 function openMissionMenu() {
+  cancelMissionDissolve();
+  setGamePaused(false);
+  endLevelIntro({ restoreHeloView: false });
   levelStarted = false;
   needsStaticRender = true;
   clearInputState();
+  setGamePaused(false);
   cancelDossierTypewriter();
   cancelToastTypewriter();
   if (viewMode === 'cockpit') {
@@ -785,13 +988,14 @@ function launchSelectedMission() {
   if (!selected || !selected.playable) return;
 
   clearInputState();
+  setGamePaused(false);
   cancelDossierTypewriter();
   cancelToastTypewriter();
   windfox.resetToLair();
   mission.reset(selected.mode);
   resetOrbitCamera();
   resetChaseCameraState();
-  setViewMode(preferredStartView);
+  setViewMode('external');
   lastCrashVisible = null;
   levelStarted = true;
   setMenuShowcaseActive(false);
@@ -800,7 +1004,7 @@ function launchSelectedMission() {
   }
   menuMusic.stop(320);
   cockpitAudio.unlock();
-  updateHUD();
+  startLevelIntro(selected);
 }
 
 function setLoadingVisuals(progress01, statusText, isReady) {
@@ -913,6 +1117,7 @@ function stepLazyLoad(elapsed) {
         windfox = createWindFox();
         scene.add(windfox.group);
         scene.add(windfox.debrisGroup);
+        scene.add(windfox.groundEffectsGroup);
         lazyStage = 2;
         lazyStagePending = false;
       })
@@ -1059,6 +1264,30 @@ if (optAudioBtnEl) {
   });
 }
 
+if (optFullscreenBtnEl) {
+  optFullscreenBtnEl.addEventListener('click', () => {
+    toggleFullscreen();
+  });
+}
+
+if (hudPauseResumeBtnEl) {
+  hudPauseResumeBtnEl.addEventListener('click', () => {
+    setGamePaused(false);
+  });
+}
+
+if (hudPauseFullscreenBtnEl) {
+  hudPauseFullscreenBtnEl.addEventListener('click', () => {
+    toggleFullscreen();
+  });
+}
+
+if (hudPauseMenuBtnEl) {
+  hudPauseMenuBtnEl.addEventListener('click', () => {
+    openMissionMenu();
+  });
+}
+
 if (levelLaunchBtnEl) {
   levelLaunchBtnEl.addEventListener('click', () => {
     launchSelectedMission();
@@ -1101,6 +1330,7 @@ function setControlsVisible(visible) {
 
 function relaunchFromLair() {
   clearInputState();
+  setGamePaused(false);
   cancelDossierTypewriter();
   cancelToastTypewriter();
   if (viewMode === 'cockpit') {
@@ -1113,7 +1343,7 @@ function relaunchFromLair() {
   resetChaseCameraState();
   lastCrashVisible = null;
   levelStarted = true;
-  updateHUD();
+  startLevelIntro(selected);
 }
 
 window.addEventListener('keydown', (event) => {
@@ -1189,8 +1419,18 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Escape') {
     event.preventDefault();
     if (!event.repeat) {
+      setGamePaused(!gamePaused);
+    }
+    return;
+  }
+  if (gamePaused) {
+    if (!event.repeat && event.code === 'Enter') {
+      event.preventDefault();
       openMissionMenu();
     }
+    return;
+  }
+  if (levelIntroActive) {
     return;
   }
   if (preventedKeys.has(event.code) || (event.ctrlKey && !event.metaKey)) {
@@ -2234,17 +2474,27 @@ function updateHUD() {
   }
 
   if (hudToastEl) {
-    const showToast = !crashed && hudMission.killMessageTimer > 0 && !hudMission.complete;
+    const showKillToast = !crashed && hudMission.killMessageTimer > 0 && !hudMission.complete;
+    const showHammerheadToast = !crashed && Boolean(windfox.state.hammerhead) && !hudMission.complete;
+    const showToast = showKillToast || showHammerheadToast;
+    const toastText = showKillToast
+      ? hudMission.killMessage
+      : showHammerheadToast
+        ? windfox.state.hammerheadDir > 0
+          ? 'HAMMERHEAD LEFT'
+          : 'HAMMERHEAD RIGHT'
+        : '';
     if (showToast !== lastToastVisible) {
       lastToastVisible = showToast;
       hudToastEl.classList.toggle('is-hidden', !showToast);
       if (!showToast) {
         cancelToastTypewriter();
+        lastToastText = '';
       }
     }
-    if (showToast && hudMission.killMessage !== lastToastText) {
-      lastToastText = hudMission.killMessage;
-      typewriteToast(hudToastEl, hudMission.killMessage);
+    if (showToast && toastText !== lastToastText) {
+      lastToastText = toastText;
+      typewriteToast(hudToastEl, toastText);
     }
   }
 
@@ -2413,6 +2663,29 @@ function animate(now) {
       camera.lookAt(chaseTarget);
       updateHUD();
       renderer.render(scene, camera);
+    }
+    return;
+  }
+
+  if (gamePaused) {
+    return;
+  }
+
+  if (levelIntroActive) {
+    levelIntroElapsed += dt;
+    const t = Math.min(1, levelIntroElapsed / LEVEL_INTRO_DURATION_SEC);
+
+    windfox.update(dt, INTRO_IDLE_INPUT, desert.getGroundHeight, desert.lair);
+    cockpitAudio.update(dt, windfox.state, INTRO_IDLE_INPUT);
+    updateLevelIntroCamera(t);
+    desert.update(camera.position, dt);
+    updateLairLighting(camera.position, false, dt);
+    renderer.render(scene, camera);
+
+    if (levelIntroElapsed >= LEVEL_INTRO_DURATION_SEC) {
+      // Capture final aerial vista frame right after render for a true 850ms optical crossfade dissolve
+      triggerMissionDissolve();
+      endLevelIntro({ restoreHeloView: true });
     }
     return;
   }

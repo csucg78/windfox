@@ -9,6 +9,12 @@
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
+    <canvas id="mission-dissolve-canvas" class="mission-dissolve-canvas" aria-hidden="true"></canvas>
+
+    <div id="mission-intro-overlay" class="mission-intro-overlay" aria-hidden="true">
+      <div id="mission-intro-code" class="mission-intro-code">MISSION 01</div>
+      <div id="mission-intro-title" class="mission-intro-title">JENSEN'S MISTAKE</div>
+    </div>
 
     <div id="hud" class="hud">
       <div class="hud-top">
@@ -123,7 +129,7 @@
               <span class="telem-label">TRUCKS</span>
               <div class="seg-bay seg-bay-mini">
                 <span id="hud-trucks-rem" class="telem-seg"></span>
-                <span id="hud-trucks-total" class="telem-unit">/ 15</span>
+                <span id="hud-trucks-total" class="telem-unit">/ 6</span>
               </div>
             </div>
           </div>
@@ -162,16 +168,27 @@
         <span id="hud-gun-range" class="gun-pipper-range">520M</span>
       </div>
 
-      <div id="hud-complete" class="hud-panel hud-complete is-hidden">
-        <div class="complete-title">MISSION COMPLETE // JENSEN'S MISTAKE</div>
-        <div class="complete-sub">ALL 15 CONVOY TRUCKS DESTROYED</div>
-        <div id="hud-complete-stats" class="complete-stats">ILLEGAL GPUS VAPORIZED: 96,000 · TIME: 00:00</div>
+      <div id="hud-complete" class="hud-complete is-hidden">
+        <div class="complete-kicker">MISSION COMPLETE</div>
+        <div class="complete-title">JENSEN'S MISTAKE</div>
+        <div class="complete-sub">CONVOY DESTROYED</div>
+        <div id="hud-complete-stats" class="complete-stats">ILLEGAL GPUS VAPORIZED: 32,000 · TIME: 00:00</div>
         <button id="hud-replay-btn" class="hud-replay-btn" type="button">PLAY AGAIN (P)</button>
       </div>
 
       <div id="hud-crash" class="hud-panel hud-crash is-hidden">
         <div class="crash-title">AIRWOLF DESTROYED</div>
         <button id="hud-crash-retry-btn" class="hud-crash-btn" type="button">RELAUNCH FROM LAIR (P)</button>
+      </div>
+
+      <div id="hud-pause" class="hud-panel hud-pause is-hidden" role="dialog" aria-modal="true" aria-labelledby="hud-pause-title">
+        <div id="hud-pause-title" class="pause-title">RETURN TO MAIN MENU?</div>
+        <div class="pause-sub">CURRENT SORTIE PROGRESS WILL BE LOST</div>
+        <div class="pause-actions">
+          <button id="hud-pause-resume-btn" class="hud-pause-btn is-primary" type="button">RESUME FLIGHT (ESC)</button>
+          <button id="hud-pause-fullscreen-btn" class="hud-pause-btn" type="button">FULLSCREEN: OFF</button>
+          <button id="hud-pause-menu-btn" class="hud-pause-btn is-danger" type="button">MAIN MENU (ENTER)</button>
+        </div>
       </div>
 
       <div class="hud-bottom">
@@ -207,6 +224,7 @@
             <span><kbd>HOLD F</kbd> TURBO</span>
             <span><kbd>F+S</kbd> LOOP</span>
             <span><kbd>F+Q/E</kbd> BARREL</span>
+            <span><kbd>CLIMB+Q/E</kbd> HAMMERHEAD</span>
             <span><kbd>H</kbd> SAS/ACRO</span>
             <span><kbd>B</kbd> MOUSE FLY</span>
             <span><kbd>G</kbd> GEAR</span>
@@ -283,6 +301,7 @@
               <div class="menu-options">
                 <button id="opt-view-btn" class="menu-opt-btn" type="button">START VIEW: EXTERNAL</button>
                 <button id="opt-audio-btn" class="menu-opt-btn" type="button">AUDIO: ON</button>
+                <button id="opt-fullscreen-btn" class="menu-opt-btn" type="button">FULLSCREEN: OFF</button>
               </div>
 
               <div class="menu-actions">

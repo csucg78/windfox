@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
 
 function hash1D(n) {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -22,6 +23,201 @@ const C_CLIFF_BUFF = new THREE.Color(0xdc824e);
 const C_CLIFF_DARK = new THREE.Color(0x6d2622);
 const C_CAPROCK = new THREE.Color(0xd69058);
 
+function tileNoise(u, v, freqU, freqV, seed = 0) {
+  const x = u * freqU;
+  const y = v * freqV;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uy = fy * fy * (3 - 2 * fy);
+  const x0 = ((ix % freqU) + freqU) % freqU;
+  const x1 = (x0 + 1) % freqU;
+  const y0 = ((iy % freqV) + freqV) % freqV;
+  const y1 = (y0 + 1) % freqV;
+  const a = hash2D(x0 + seed * 17, y0 + seed * 31);
+  const b = hash2D(x1 + seed * 17, y0 + seed * 31);
+  const c = hash2D(x0 + seed * 17, y1 + seed * 31);
+  const d = hash2D(x1 + seed * 17, y1 + seed * 31);
+  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+}
+
+/**
+ * Converts a tileable [0..1] Float32 heightfield into a tangent-space RGB normal map
+ * using a seamless 3x3 Sobel gradient filter (run once at load time).
+ */
+function buildNormalMapFromHeightfield(heights, size, strength = 2.6) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  const sample = (x, y) => {
+    const wx = ((x % size) + size) % size;
+    const wy = ((y % size) + size) % size;
+    return heights[wy * size + wx];
+  };
+
+  for (let py = 0; py < size; py++) {
+    for (let px = 0; px < size; px++) {
+      const tl = sample(px - 1, py - 1);
+      const t = sample(px, py - 1);
+      const tr = sample(px + 1, py - 1);
+      const l = sample(px - 1, py);
+      const r = sample(px + 1, py);
+      const bl = sample(px - 1, py + 1);
+      const b = sample(px, py + 1);
+      const br = sample(px + 1, py + 1);
+
+      const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
+      const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
+
+      let nx = -dX * strength;
+      let ny = -dY * strength;
+      let nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const idx = (py * size + px) * 4;
+      data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  const normalMap = new THREE.CanvasTexture(canvas);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.anisotropy = 4;
+  return normalMap;
+}
+
+/**
+ * Shared Monument Valley shader hook: injects height-based valley haze and
+ * directional Mie sunset inscattering vs cool twilight aerial perspective
+ * via `patchAerialFogShader` (preserving dense cavern fog inside the Lair).
+ * Also optionally applies dual-frequency (1x + 0.17x) anti-tiling detail blending.
+ */
+export function applyMonumentAtmosphericShader(material, fogOrSunDir, { dualFreqDetail = true } = {}) {
+  const sharedUniforms =
+    fogOrSunDir && fogOrSunDir.uSunDir && fogOrSunDir.uAerialMix
+      ? fogOrSunDir
+      : createAerialFogUniforms(fogOrSunDir);
+  const cacheTag = dualFreqDetail ? 'mv-atmos-dual-v2' : 'mv-atmos-v2';
+  material.customProgramCacheKey = () => cacheTag;
+  material.onBeforeCompile = (shader) => {
+    patchAerialFogShader(shader, sharedUniforms);
+
+    if (dualFreqDetail) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `#ifdef USE_MAP
+  vec4 mvMicroDiff = texture2D( map, vMapUv );
+  vec4 mvMacroDiff = texture2D( map, vMapUv * 0.17 + vec2(0.37, 0.21) );
+  vec4 sampledDiffuseColor = mix( mvMicroDiff, mvMacroDiff, 0.42 );
+  diffuseColor *= sampledDiffuseColor;
+#endif`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#if defined( USE_NORMALMAP_TANGENTSPACE )
+  vec3 mvNMicro = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+  vec3 mvNMacro = texture2D( normalMap, vNormalMapUv * 0.17 + vec2(0.37, 0.21) ).xyz * 2.0 - 1.0;
+  vec3 mapN = normalize( vec3( (mvNMicro.xy * 0.68 + mvNMacro.xy * 0.32) * normalScale, mvNMicro.z ) );
+  normal = normalize( tbn * mapN );
+#endif`
+        );
+    }
+  };
+}
+
+/**
+ * Generates shared tileable procedural detail albedo + Sobel tangent-space RGB
+ * normal maps for realistic Navajo sandstone cliffs and wind-rippled desert sand.
+ */
+export function createDesertSurfaceTextures() {
+  const makePair = (mode) => {
+    const size = 512;
+    const albedoCanvas = document.createElement('canvas');
+    albedoCanvas.width = size;
+    albedoCanvas.height = size;
+    const aCtx = albedoCanvas.getContext('2d');
+    const aImg = aCtx.createImageData(size, size);
+    const aData = aImg.data;
+    const heights = new Float32Array(size * size);
+
+    const isCliff = mode === 'cliff';
+    for (let py = 0; py < size; py++) {
+      const v = py / size;
+      const strataB = Math.sin(v * Math.PI * 2 * 23 + 1.3) * 0.5 + 0.5;
+      for (let px = 0; px < size; px++) {
+        const u = px / size;
+        const idx = (py * size + px) * 4;
+
+        let heightVal;
+        let shade;
+        if (isCliff) {
+          const warp = (tileNoise(u, v, 6, 6, 1) - 0.5) * 0.08;
+          const vW = ((v + warp) % 1 + 1) % 1;
+          const ledge =
+            (Math.sin(vW * Math.PI * 2 * 11) * 0.5 + 0.5) * 0.5 +
+            (Math.sin(vW * Math.PI * 2 * 29 + 0.8) * 0.5 + 0.5) * 0.3 +
+            strataB * 0.2;
+          // Vertical erosion cracks & desert varnish streaks
+          const crack = tileNoise(u, v, 24, 5, 3);
+          const grit = tileNoise(u, v, 48, 48, 7) * 0.6 + tileNoise(u, v, 96, 96, 11) * 0.4;
+          heightVal = ledge * 0.56 + crack * 0.24 + grit * 0.2;
+          shade = 0.78 + ledge * 0.24 + (grit - 0.5) * 0.16 - (crack < 0.22 ? 0.14 : 0);
+        } else {
+          // Wind-rippled desert sand + fine alkali gravel & pebble speckles
+          const ripplePhase = (u * 14 + v * 5 + (tileNoise(u, v, 4, 4, 2) - 0.5) * 1.4) * Math.PI * 2;
+          const ripple = Math.sin(ripplePhase) * 0.5 + 0.5;
+          const coarse = tileNoise(u, v, 10, 10, 5);
+          const fine = tileNoise(u, v, 44, 44, 9);
+          const pebble = tileNoise(u, v, 96, 96, 13);
+          heightVal = ripple * 0.34 + coarse * 0.28 + fine * 0.24 + pebble * 0.14;
+          shade = 0.84 + (coarse - 0.5) * 0.18 + (ripple - 0.5) * 0.1 + (pebble - 0.5) * 0.14;
+        }
+
+        const r = Math.min(255, Math.max(0, Math.round(shade * 250)));
+        const g = Math.min(255, Math.max(0, Math.round(shade * (isCliff ? 242 : 246))));
+        const b = Math.min(255, Math.max(0, Math.round(shade * (isCliff ? 236 : 240))));
+        aData[idx] = r;
+        aData[idx + 1] = g;
+        aData[idx + 2] = b;
+        aData[idx + 3] = 255;
+
+        heights[py * size + px] = heightVal;
+      }
+    }
+
+    aCtx.putImageData(aImg, 0, 0);
+
+    const map = new THREE.CanvasTexture(albedoCanvas);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+
+    const normalMap = buildNormalMapFromHeightfield(heights, size, isCliff ? 3.4 : 2.3);
+
+    return { map, normalMap };
+  };
+
+  return {
+    sand: makePair('sand'),
+    cliff: makePair('cliff'),
+  };
+}
+
 /**
  * Builds a single fluted, stratified Monument Valley sandstone pillar/butte
  * with a sweeping concave talus scree apron, sheer ribbed cliff face, and flat caprock.
@@ -33,8 +229,8 @@ function buildFlutedButteGeometry({
   baseRadiusZ,
   height,
   talusRatio = 0.36,
-  radialSegments = 22,
-  heightSegments = 12,
+  radialSegments = 36,
+  heightSegments = 20,
   fluteDepth = 0.12,
   fluteFreq = 7,
   seed = 1.0,
@@ -49,6 +245,7 @@ function buildFlutedButteGeometry({
 
   const positions = new Float32Array(totalVerts * 3);
   const colors = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
   const indices = [];
 
   const scratch = new THREE.Color();
@@ -122,6 +319,8 @@ function buildFlutedButteGeometry({
       positions[idx * 3] = x;
       positions[idx * 3 + 1] = y + yOffset;
       positions[idx * 3 + 2] = z;
+      uvs[idx * 2] = (c / cols) * Math.max(2, Math.round((baseRadiusX + baseRadiusZ) * 0.045));
+      uvs[idx * 2 + 1] = (y / 38);
 
       // Color by elevation zone + sedimentary strata + vertical desert varnish
       if (t < talusRatio) {
@@ -143,10 +342,16 @@ function buildFlutedButteGeometry({
         scratch.copy(C_CLIFF_BUFF).lerp(C_CAPROCK, u);
       }
 
+      // Baked base-seam, talus-gully & recessed cliff-flute ambient occlusion (~20% darkening in crevices)
+      const baseAo = 0.78 + 0.22 * smoothstep(0.0, 0.18, t);
+      const gullyAo = 1.0 - Math.max(0, 1.0 - colFlute[c]) * 0.72;
+      const talusGrooveAo = t < talusRatio ? 1.0 - Math.max(0, 1.0 - talusGully) * 2.2 : 1.0;
+      const ao = baseAo * gullyAo * talusGrooveAo;
+
       const micro = (hash1D(idx * 7.3 + seed * 19.1) - 0.5) * 0.045;
-      colors[idx * 3] = Math.min(1, Math.max(0, scratch.r + micro));
-      colors[idx * 3 + 1] = Math.min(1, Math.max(0, scratch.g + micro * 0.75));
-      colors[idx * 3 + 2] = Math.min(1, Math.max(0, scratch.b + micro * 0.55));
+      colors[idx * 3] = Math.min(1, Math.max(0, scratch.r * ao + micro));
+      colors[idx * 3 + 1] = Math.min(1, Math.max(0, scratch.g * ao + micro * 0.75));
+      colors[idx * 3 + 2] = Math.min(1, Math.max(0, scratch.b * ao + micro * 0.55));
     }
   }
 
@@ -167,6 +372,8 @@ function buildFlutedButteGeometry({
   positions[topCenterIdx * 3] = 0;
   positions[topCenterIdx * 3 + 1] = height;
   positions[topCenterIdx * 3 + 2] = 0;
+  uvs[topCenterIdx * 2] = 0.5;
+  uvs[topCenterIdx * 2 + 1] = 0.5;
   colors[topCenterIdx * 3] = C_CAPROCK.r;
   colors[topCenterIdx * 3 + 1] = C_CAPROCK.g;
   colors[topCenterIdx * 3 + 2] = C_CAPROCK.b;
@@ -178,6 +385,8 @@ function buildFlutedButteGeometry({
     positions[dstIdx * 3] = positions[srcIdx * 3];
     positions[dstIdx * 3 + 1] = positions[srcIdx * 3 + 1];
     positions[dstIdx * 3 + 2] = positions[srcIdx * 3 + 2];
+    uvs[dstIdx * 2] = 0.5 + positions[srcIdx * 3] * 0.02;
+    uvs[dstIdx * 2 + 1] = 0.5 + positions[srcIdx * 3 + 2] * 0.02;
     colors[dstIdx * 3] = C_CAPROCK.r * 0.96;
     colors[dstIdx * 3 + 1] = C_CAPROCK.g * 0.96;
     colors[dstIdx * 3 + 2] = C_CAPROCK.b * 0.96;
@@ -191,6 +400,7 @@ function buildFlutedButteGeometry({
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -234,25 +444,34 @@ export function createMonumentValleyScenery(
   sampleDesertHeight,
   sampleCanyonCenterX,
   sampleEastCanyonZ,
-  sampleWestCanyonZ
+  sampleWestCanyonZ,
+  surfaceTextures = null,
+  sunDir = null
 ) {
   const monumentsGroup = new THREE.Group();
   scene.add(monumentsGroup);
 
+  const cliffTex = surfaceTextures ? surfaceTextures.cliff : null;
   const monumentMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.93,
+    map: cliffTex ? cliffTex.map : null,
+    normalMap: cliffTex ? cliffTex.normalMap : null,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.92,
     metalness: 0.02,
-    flatShading: true,
+    flatShading: false,
   });
+  if (sunDir) {
+    applyMonumentAtmosphericShader(monumentMat, sunDir, { dualFreqDetail: true });
+  }
 
   // Safety check: keep monuments strictly clear of the Lair and all three convoy roads
   function isClearOfCorridors(x, z, padRadius) {
     const distOrigin = Math.hypot(x, z);
     if (distOrigin < 125 + padRadius) return false;
 
-    if (z < 120 && z > -2400) {
-      if (Math.abs(x - sampleCanyonCenterX(z)) < 58 + padRadius) return false;
+    if (z < 120 && z > -2850) {
+      if (Math.abs(x - sampleCanyonCenterX(z)) < 68 + padRadius) return false;
     }
     if (x > 60 && x < 2400) {
       if (Math.abs(z - sampleEastCanyonZ(x)) < 54 + padRadius) return false;
@@ -482,14 +701,25 @@ export function createMonumentValleyScenery(
   }
 
   // 3. Instanced Monument Valley sagebrush/creosote desert scrub tufts across the valley floor
-  const scrubGeo = new THREE.DodecahedronGeometry(0.95, 0);
-  scrubGeo.scale(1.35, 0.58, 1.25);
+  const scrubGeo = new THREE.IcosahedronGeometry(0.95, 1);
+  const scrubPos = scrubGeo.attributes.position;
+  for (let i = 0; i < scrubPos.count; i++) {
+    const vx = scrubPos.getX(i);
+    const vy = scrubPos.getY(i);
+    const vz = scrubPos.getZ(i);
+    const lobe = 0.78 + 0.42 * hash2D(Math.round(vx * 9 + 3), Math.round(vz * 9 - 5));
+    scrubPos.setXYZ(i, vx * 1.35 * lobe, (vy > 0 ? vy * 0.62 : vy * 0.35) * lobe, vz * 1.25 * lobe);
+  }
+  scrubGeo.computeVertexNormals();
   const scrubMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.96,
+    roughness: 0.95,
     metalness: 0.0,
-    flatShading: true,
+    flatShading: false,
   });
+  if (sunDir) {
+    applyMonumentAtmosphericShader(scrubMat, sunDir, { dualFreqDetail: false });
+  }
 
   const SCRUB_MAX = 720;
   const scrubMatrices = [];
@@ -546,15 +776,38 @@ export function createMonumentValleyScenery(
     monumentsGroup.add(scrubMesh);
   }
 
-  // 4. Instanced red sandstone boulders & talus outcrops around valley margins
-  const rockGeo = new THREE.DodecahedronGeometry(1.6, 0);
-  rockGeo.scale(1.3, 0.72, 1.1);
+  // 4. Instanced red sandstone boulders & talus outcrops around valley margins (with baked base AO)
+  const rockGeo = new THREE.IcosahedronGeometry(1.6, 2);
+  const rockPos = rockGeo.attributes.position;
+  const rockVertColors = new Float32Array(rockPos.count * 3);
+  for (let i = 0; i < rockPos.count; i++) {
+    const vx = rockPos.getX(i);
+    const vy = rockPos.getY(i);
+    const vz = rockPos.getZ(i);
+    const crag = 0.84 + 0.32 * hash2D(Math.round(vx * 7 + 11), Math.round(vz * 7 - 4));
+    const strata = 1.0 + Math.sin(vy * 3.8) * 0.06;
+    const ny = (vy > 0.35 ? 0.35 + (vy - 0.35) * 0.5 : vy) * 0.74 * crag;
+    rockPos.setXYZ(i, vx * 1.28 * crag * strata, ny, vz * 1.12 * crag * strata);
+    const baseAo = 0.74 + 0.26 * smoothstep(-0.95, 0.35, ny);
+    rockVertColors[i * 3] = baseAo;
+    rockVertColors[i * 3 + 1] = baseAo;
+    rockVertColors[i * 3 + 2] = baseAo;
+  }
+  rockGeo.setAttribute('color', new THREE.BufferAttribute(rockVertColors, 3));
+  rockGeo.computeVertexNormals();
   const rockMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.94,
+    vertexColors: true,
+    map: cliffTex ? cliffTex.map : null,
+    normalMap: cliffTex ? cliffTex.normalMap : null,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.93,
     metalness: 0.02,
-    flatShading: true,
+    flatShading: false,
   });
+  if (sunDir) {
+    applyMonumentAtmosphericShader(rockMat, sunDir, { dualFreqDetail: false });
+  }
 
   const ROCK_MAX = 190;
   const rockMatrices = [];

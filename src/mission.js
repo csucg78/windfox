@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { sampleCanyonCenterX, sampleEastCanyonZ, sampleWestCanyonZ } from './terrain.js';
 
-const TRUCK_COUNT = 15;
-const HAULER_COUNT = 12;
+const TRUCK_COUNT = 6;
+const HAULER_COUNT = 4;
 const CHIPS_PER_TRUCK = 8000;
 const CANNON_COOLDOWN = 0.1035; // ~9.66 rounds/sec (580 RPM), synced to chaingun burst audio
 const MISSILE_COOLDOWN = 1.25;
@@ -10,54 +10,25 @@ const SALVO_COOLDOWN = 1.05;
 const CANNON_SPEED = 360;
 const MISSILE_SPEED = 230;
 const ROCKET_SPEED = 195;
-const ENEMY_FLAK_SPEED = 210;
+const ENEMY_FLAK_SPEED = 290;
 const HAULER_MAX_HP = 160;
-const AA_MAX_HP = 200;
+const AA_MAX_HP = 280;
 
 const CONVOYS = [
   {
     id: 'ALPHA',
     axis: 'z',
     dir: -1,
-    baseSpeed: 14.5,
-    loopStart: -240,
-    loopEnd: -2250,
+    baseSpeed: 16.5,
+    loopStart: -1050,
+    loopEnd: -2450,
     spawns: [
-      { progress: -340, laneOffset: -7, isAA: false },
-      { progress: -405, laneOffset: 8, isAA: true },
-      { progress: -470, laneOffset: -8, isAA: false },
-      { progress: -535, laneOffset: 7, isAA: false },
-      { progress: -600, laneOffset: -6, isAA: false },
-    ],
-  },
-  {
-    id: 'BRAVO',
-    axis: 'x',
-    dir: 1,
-    baseSpeed: 15.5,
-    loopStart: 260,
-    loopEnd: 2200,
-    spawns: [
-      { progress: 420, laneOffset: -7, isAA: false },
-      { progress: 485, laneOffset: 8, isAA: false },
-      { progress: 550, laneOffset: -6, isAA: true },
-      { progress: 615, laneOffset: 7, isAA: false },
-      { progress: 680, laneOffset: -7, isAA: false },
-    ],
-  },
-  {
-    id: 'GAMMA',
-    axis: 'x',
-    dir: -1,
-    baseSpeed: 16.0,
-    loopStart: -260,
-    loopEnd: -2200,
-    spawns: [
-      { progress: -420, laneOffset: 7, isAA: false },
-      { progress: -485, laneOffset: -7, isAA: true },
-      { progress: -550, laneOffset: 8, isAA: false },
-      { progress: -615, laneOffset: -6, isAA: false },
-      { progress: -680, laneOffset: 7, isAA: false },
+      { progress: -1420, laneOffset: -7, isAA: true },
+      { progress: -1485, laneOffset: 8, isAA: false },
+      { progress: -1550, laneOffset: -8, isAA: false },
+      { progress: -1615, laneOffset: 7, isAA: false },
+      { progress: -1680, laneOffset: -6, isAA: false },
+      { progress: -1745, laneOffset: 7, isAA: true },
     ],
   },
 ];
@@ -388,6 +359,70 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
   });
   const beaconMat = new THREE.MeshBasicMaterial({ color: 0x76b900 });
   const aaBeaconMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
+
+  // Soft alpha-blended ground contact shadow decal shared across convoy trucks (0 shadow-map cost)
+  const truckShadowCanvas = document.createElement('canvas');
+  truckShadowCanvas.width = 128;
+  truckShadowCanvas.height = 128;
+  const tsCtx = truckShadowCanvas.getContext('2d');
+  tsCtx.save();
+  tsCtx.translate(64, 64);
+  tsCtx.scale(0.56, 0.94);
+  const tsGrad = tsCtx.createRadialGradient(0, 0, 8, 0, 0, 62);
+  tsGrad.addColorStop(0.0, 'rgba(14, 7, 5, 0.82)');
+  tsGrad.addColorStop(0.58, 'rgba(18, 9, 6, 0.52)');
+  tsGrad.addColorStop(0.84, 'rgba(22, 11, 7, 0.18)');
+  tsGrad.addColorStop(1.0, 'rgba(22, 11, 7, 0.0)');
+  tsCtx.fillStyle = tsGrad;
+  tsCtx.beginPath();
+  tsCtx.arc(0, 0, 62, 0, Math.PI * 2);
+  tsCtx.fill();
+  tsCtx.restore();
+  const truckShadowTex = new THREE.CanvasTexture(truckShadowCanvas);
+  truckShadowTex.colorSpace = THREE.SRGBColorSpace;
+  const truckShadowGeo = new THREE.PlaneGeometry(5.0, 10.6);
+  truckShadowGeo.rotateX(-Math.PI / 2);
+  const truckShadowMat = new THREE.MeshBasicMaterial({
+    map: truckShadowTex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const truckShadowWreckMat = new THREE.MeshBasicMaterial({
+    map: truckShadowTex,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const _truckUp = new THREE.Vector3(0, 1, 0);
+  const _truckLocalNormal = new THREE.Vector3(0, 1, 0);
+
+  function alignTruckShadowToSlope(contactShadow, x, z, yaw) {
+    const eps = 2.2;
+    const hL = getGroundHeight(x - eps, z);
+    const hR = getGroundHeight(x + eps, z);
+    const hD = getGroundHeight(x, z - eps);
+    const hU = getGroundHeight(x, z + eps);
+    const nx = hL - hR;
+    const ny = 2 * eps;
+    const nz = hD - hU;
+    const invLen = 1 / (Math.hypot(nx, ny, nz) || 1);
+    const wx = nx * invLen;
+    const wy = ny * invLen;
+    const wz = nz * invLen;
+    // Rotate world terrain normal into truck-local frame (undo truck yaw) so the decal matches slope & yaw
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    _truckLocalNormal.set(wx * cosY - wz * sinY, wy, wx * sinY + wz * cosY).normalize();
+    contactShadow.quaternion.setFromUnitVectors(_truckUp, _truckLocalNormal);
+    contactShadow.position.y = 0.09 + (1 - wy) * 0.45;
+  }
   const headLightMat = new THREE.MeshBasicMaterial({ color: 0xffe09a });
   const tailLightMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
 
@@ -448,6 +483,11 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     bedFloor.position.set(0, 1.38, 1.45);
     group.add(bedFloor);
     freezeStatic(bedFloor);
+
+    const contactShadow = new THREE.Mesh(truckShadowGeo, truckShadowMat);
+    contactShadow.position.set(0, 0.09, 0.25);
+    contactShadow.renderOrder = 1;
+    group.add(contactShadow);
 
     const wreckHideParts = [hood, cab, windshield];
     for (const side of [-1, 1]) {
@@ -546,6 +586,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       turretYawGroup,
       turretPitchGroup,
       wreckHideParts,
+      contactShadow,
       chassisMaterials: [oliveMat, trimMat, glassMat],
       origColors,
       origRoughness,
@@ -1342,10 +1383,16 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
           }
           truck.mesh.position.set(tmpPos.x, nextY, tmpPos.z);
           truck.mesh.rotation.y = yaw;
+          truck.wreckFade = 0;
+          truck.contactShadow.material = truckShadowMat;
+          truck.contactShadow.scale.set(1, 1, 1);
+          truck.contactShadow.visible = true;
+          alignTruckShadowToSlope(truck.contactShadow, tmpPos.x, tmpPos.z, yaw);
         } else {
           const built = createArmyTruckMesh(cfg.isAA);
           built.group.position.set(tmpPos.x, nextY, tmpPos.z);
           built.group.rotation.y = yaw;
+          alignTruckShadowToSlope(built.contactShadow, tmpPos.x, tmpPos.z, yaw);
           missionRoot.add(built.group);
 
           trucks.push({
@@ -1359,12 +1406,14 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
             hp: maxHp,
             maxHp,
             destroyed: false,
+            wreckFade: 0,
             mesh: built.group,
             wheels: built.wheels,
             gpuGroup: built.gpuGroup,
             turretYawGroup: built.turretYawGroup,
             turretPitchGroup: built.turretPitchGroup,
             wreckHideParts: built.wreckHideParts,
+            contactShadow: built.contactShadow,
             chassisMaterials: built.chassisMaterials,
             origColors: built.origColors,
             origRoughness: built.origRoughness,
@@ -1424,6 +1473,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
     if (truck.hp <= 0) {
       truck.destroyed = true;
+      truck.wreckFade = 0;
       truck.speed = 0;
       truck.aaBurstRemaining = 0;
       truck.gpuGroup.visible = false;
@@ -1815,6 +1865,15 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
       for (let tIdx = 0; tIdx < trucks.length; tIdx++) {
         const truck = trucks[tIdx];
         if (truck.destroyed) {
+          if (truck.wreckFade < 1.0) {
+            truck.wreckFade = Math.min(1.0, truck.wreckFade + clampedDt / 0.65);
+            const sx = 1.0 - truck.wreckFade * 0.24;
+            const sz = 1.0 - truck.wreckFade * 0.28;
+            truck.contactShadow.scale.set(sx, 1, sz);
+            if (truck.wreckFade >= 0.35 && truck.contactShadow.material !== truckShadowWreckMat) {
+              truck.contactShadow.material = truckShadowWreckMat;
+            }
+          }
           const rdx = truck.position.x - playerPos.x;
           const rdz = truck.position.z - playerPos.z;
           if (rdx * rdx + rdz * rdz < 902500) {
@@ -1880,6 +1939,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
 
         truck.mesh.position.set(_roadPos.x, nextY, _roadPos.z);
         truck.mesh.rotation.y = truckYaw;
+        alignTruckShadowToSlope(truck.contactShadow, _roadPos.x, _roadPos.z, truckYaw);
 
         // Spin 6 wheels
         const wheelSpin = (effSpeed / 0.62) * clampedDt;
@@ -1891,7 +1951,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         const rdz = _roadPos.z - playerPos.z;
         const pDistSq = rdx * rdx + rdz * rdz;
 
-        // AA Gun-Truck turret tracking & 3-round flak bursts
+        // AA Gun-Truck turret tracking & rapid 5-round predictive flak bursts
         if (
           truck.isAA &&
           truck.turretYawGroup &&
@@ -1904,7 +1964,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
           const horizSq = dx * dx + dz * dz;
           const distSq = horizSq + dy * dy;
 
-          if (distSq < 270400 && distSq > 324) {
+          if (distSq < 562500 && distSq > 324) {
             const dist = Math.sqrt(distSq);
             const horizDist = Math.sqrt(horizSq);
             const targetWorldYaw = Math.atan2(-dx, -dz);
@@ -1913,30 +1973,30 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
               truck.turretPitchGroup.rotation.x = THREE.MathUtils.clamp(
                 Math.atan2(dy, horizDist),
                 0.05,
-                1.1
+                1.15
               );
             }
 
             if (truck.aaBurstRemaining > 0) {
               truck.aaBurstTimer -= clampedDt;
               if (truck.aaBurstTimer <= 0) {
-                truck.aaBurstTimer = 0.11;
+                truck.aaBurstTimer = 0.085;
                 truck.aaBurstRemaining -= 1;
 
                 const tFlight = dist / ENEMY_FLAK_SPEED;
                 const vel = heliState.velocity;
                 _tmpTarget.set(
-                  playerPos.x + vel.x * tFlight * 0.45,
-                  playerPos.y + vel.y * tFlight * 0.35,
-                  playerPos.z + vel.z * tFlight * 0.45
+                  playerPos.x + vel.x * tFlight * 0.78,
+                  playerPos.y + vel.y * tFlight * 0.65,
+                  playerPos.z + vel.z * tFlight * 0.78
                 );
                 const muzzleX = _roadPos.x;
                 const muzzleY = nextY + 2.55;
                 const muzzleZ = _roadPos.z;
                 _tmpDir.set(_tmpTarget.x - muzzleX, _tmpTarget.y - muzzleY, _tmpTarget.z - muzzleZ).normalize();
-                _tmpDir.x += (Math.random() - 0.5) * 0.055;
-                _tmpDir.y += (Math.random() - 0.5) * 0.045;
-                _tmpDir.z += (Math.random() - 0.5) * 0.055;
+                _tmpDir.x += (Math.random() - 0.5) * 0.032;
+                _tmpDir.y += (Math.random() - 0.5) * 0.026;
+                _tmpDir.z += (Math.random() - 0.5) * 0.032;
                 _tmpDir.normalize();
 
                 const flak = acquireProjectile(enemyFlakPool);
@@ -1950,7 +2010,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
                 flak.prevPos.set(muzzleX, muzzleY, muzzleZ);
                 flak.velocity.copy(_tmpDir).multiplyScalar(ENEMY_FLAK_SPEED);
                 flak.age = 0;
-                flak.maxAge = 2.6;
+                flak.maxAge = 2.9;
                 flak.target = null;
 
                 spawnMuzzleFlash(flak.mesh.position);
@@ -1958,8 +2018,8 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
             } else {
               truck.aaCooldown -= clampedDt;
               if (truck.aaCooldown <= 0) {
-                truck.aaCooldown = 1.75 + Math.random() * 0.65;
-                truck.aaBurstRemaining = 3;
+                truck.aaCooldown = 1.05 + Math.random() * 0.45;
+                truck.aaBurstRemaining = 5;
                 truck.aaBurstTimer = 0;
               }
             }
@@ -2044,12 +2104,12 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         if (!heliState.crashed) {
           if (
             closestDistSqSegmentToPoint(proj.prevPos, _tmpNext, playerPos, _tmpAB, _tmpAP) <=
-            4.4 * 4.4
+            4.8 * 4.8
           ) {
             if (typeof onPlayerHit === 'function') {
-              onPlayerHit(9, _tmpNext, 'SHOT DOWN — AA FLAK');
+              onPlayerHit(14, _tmpNext, 'SHOT DOWN — AA FLAK');
             }
-            spawnImpactSparks(_tmpNext, 1.1);
+            spawnImpactSparks(_tmpNext, 1.25);
             hit = true;
           }
         }
@@ -2443,7 +2503,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
         continue;
       }
 
-      if (dist > 1350 && truck !== currentLockedTruck && truck !== lockingTruck) {
+      if (dist > 900 && truck !== currentLockedTruck && truck !== lockingTruck) {
         continue;
       }
 
@@ -2479,7 +2539,7 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     for (let c = 0; c < CONVOYS.length; c++) {
       const convoyId = CONVOYS[c].id;
       const entry = nearestOffscreenByConvoy[convoyId];
-      if (!entry.active) continue;
+      if (!entry.active || entry.dist > 1150) continue;
       const dx = entry.sx - cx;
       const dy = entry.sy - cy;
       const edgeAngle = Math.atan2(dy, dx);
@@ -2607,10 +2667,10 @@ export function createLevel1Mission(scene, getGroundHeight, audio) {
     title: "JENSEN'S MISTAKE",
     sector: 'MONUMENT CANYON · AIRWOLF LAIR',
     summary:
-      'Three heavily armed smuggling convoys (ALPHA North, BRAVO East, GAMMA West) are hauling 96,000 black-market H200 GPUs under AA gun-truck escort.',
+      'A heavily guarded smuggling convoy (ALPHA) is moving deep through the northern canyon hauling 32,000 black-market H200 GPUs under heavy dual AA gun-truck escort.',
     goals: [
       'Climb out of the Airwolf Lair chimney (HOLD SPACE) & retract landing gear (G)',
-      'Clear 3 convoys (15 trucks, including AA escorts) — keep moving to evade AA flak',
+      'Search the outer northern canyon to locate and destroy the 6-truck convoy (4 haulers + 2 heavy AA escorts)',
       'LMB/J: 30mm Chain Guns · RMB/K: Hydra Rocket Salvo (Free-Aim) or AGM Missile (Locked)',
     ],
   };

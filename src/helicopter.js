@@ -63,6 +63,144 @@ export function createWindFox() {
   const debrisGroup = new THREE.Group();
   debrisGroup.visible = false;
 
+  // World-space outdoor ground effects (AGL-attenuated contact shadow + <18m rotor downwash dust ring)
+  const groundEffectsGroup = new THREE.Group();
+
+  const createHeliShadowTexture = () => {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+
+    // Soft outer rotor-disc shadow penumbra
+    const outer = ctx.createRadialGradient(cx, cy, 4, cx, cy, cx);
+    outer.addColorStop(0.0, 'rgba(24, 12, 8, 0.52)');
+    outer.addColorStop(0.42, 'rgba(28, 14, 9, 0.28)');
+    outer.addColorStop(0.75, 'rgba(32, 16, 10, 0.11)');
+    outer.addColorStop(1.0, 'rgba(32, 16, 10, 0.0)');
+    ctx.fillStyle = outer;
+    ctx.fillRect(0, 0, size, size);
+
+    // Darker elongated fuselage core shadow
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(0.36, 0.78);
+    const core = ctx.createRadialGradient(0, 0, 2, 0, 0, cx * 0.78);
+    core.addColorStop(0.0, 'rgba(14, 7, 5, 0.78)');
+    core.addColorStop(0.55, 'rgba(18, 9, 6, 0.38)');
+    core.addColorStop(1.0, 'rgba(18, 9, 6, 0.0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(0, 0, cx * 0.78, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const contactShadowGeo = new THREE.PlaneGeometry(14.5, 16.5);
+  contactShadowGeo.rotateX(-Math.PI / 2);
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: createHeliShadowTexture(),
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const contactShadowMesh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+  contactShadowMesh.visible = false;
+  contactShadowMesh.renderOrder = 1;
+  groundEffectsGroup.add(contactShadowMesh);
+
+  // Lightweight animated procedural desert sand downwash ring (1 draw call, zero particle churn)
+  const downwashGeo = new THREE.PlaneGeometry(24, 24);
+  downwashGeo.rotateX(-Math.PI / 2);
+  const downwashUniforms = {
+    uTime: { value: 0 },
+    uIntensity: { value: 0 },
+  };
+  const downwashMat = new THREE.ShaderMaterial({
+    uniforms: downwashUniforms,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIntensity;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoisePeriodic(vec2 p, float periodX) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float ix0 = mod(i.x, periodX);
+        float ix1 = mod(i.x + 1.0, periodX);
+        float a = hash21(vec2(ix0, i.y));
+        float b = hash21(vec2(ix1, i.y));
+        float c = hash21(vec2(ix0, i.y + 1.0));
+        float d = hash21(vec2(ix1, i.y + 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r >= 1.0) discard;
+
+        // Periodic angular coordinate [0, 1) eliminates any atan(-PI..PI) radial seam
+        float angleNorm = atan(p.y, p.x) * 0.15915494 + 0.5;
+        // Outward-scrolling swirling sand plumes driven by rotor vortex
+        vec2 swirlA = vec2(angleNorm * 14.0 - uTime * 2.4, r * 6.5 - uTime * 3.8);
+        vec2 swirlB = vec2(angleNorm * 24.0 + uTime * 1.6, r * 10.5 - uTime * 5.2);
+        float n = vnoisePeriodic(swirlA, 14.0) * 0.62 + vnoisePeriodic(swirlB, 24.0) * 0.38;
+
+        // Hollow calm eye under rotor hub -> dense billowing sand ring -> wispy outer dispersal
+        float innerMask = smoothstep(0.14, 0.42, r);
+        float outerMask = 1.0 - smoothstep(0.56, 1.0, r);
+        float ring = innerMask * outerMask;
+        float wisps = smoothstep(0.26, 0.84, n);
+        float alpha = ring * (0.42 + 0.58 * wisps) * uIntensity * 0.58;
+        if (alpha < 0.005) discard;
+
+        // Warm sunset-lit Monument Valley sand ochre dust
+        vec3 dustCol = mix(vec3(0.68, 0.36, 0.22), vec3(0.92, 0.66, 0.42), n);
+        gl_FragColor = vec4(dustCol, alpha);
+      }
+    `,
+  });
+  const downwashMesh = new THREE.Mesh(downwashGeo, downwashMat);
+  downwashMesh.visible = false;
+  downwashMesh.renderOrder = 2;
+  groundEffectsGroup.add(downwashMesh);
+
+  const groundEffectUp = new THREE.Vector3(0, 1, 0);
+  const groundSlopeNormal = new THREE.Vector3(0, 1, 0);
+  const groundSlopeQuat = new THREE.Quaternion();
+  const groundYawQuat = new THREE.Quaternion();
+  let downwashClock = 0;
+
   // Rotate glTF +Z nose to Three.js -Z forward and center vertically around flight pivot
   const modelContainer = new THREE.Group();
   modelContainer.rotation.y = Math.PI;
@@ -123,6 +261,9 @@ export function createWindFox() {
     inverted: false,
     inGroundEffect: false,
     acroActive: false,
+    hammerhead: false,
+    hammerheadDir: 0,
+    hammerheadJustStarted: false,
     yaw: 0,
     yawVelocity: 0,
     pitch: 0,
@@ -215,6 +356,11 @@ export function createWindFox() {
   let rollHoldTimer = 0;
   let lastPitchSign = 0;
   let lastRollSign = 0;
+  let hammerheadPhase = null; // 'bleed' | 'pivot' | 'dive' | null
+  let hammerheadDir = 0; // +1 = left (Q), -1 = right (E)
+  let hammerheadTurned = 0;
+  let hammerheadPhaseTimer = 0;
+  let hammerheadCooldown = 0;
 
   group.position.copy(state.position);
 
@@ -1064,6 +1210,10 @@ export function createWindFox() {
     tmpTanVel.copy(state.velocity);
 
     debrisGroup.visible = true;
+    contactShadowMesh.visible = false;
+    contactShadowMat.opacity = 0;
+    downwashMesh.visible = false;
+    downwashUniforms.uIntensity.value = 0;
     secondaryBroken = preCrashSpeed >= 22.0;
     detachByMaxTier(secondaryBroken ? 1 : 0, ux, uy, uz, preCrashSpeed, tmpTanVel);
 
@@ -1137,6 +1287,12 @@ export function createWindFox() {
       part.angVel.set(0, 0, 0);
     }
     debrisGroup.visible = false;
+    contactShadowMesh.visible = false;
+    contactShadowMat.opacity = 0;
+    downwashMesh.visible = false;
+    downwashUniforms.uIntensity.value = 0;
+    downwashUniforms.uTime.value = 0;
+    downwashClock = 0;
     mainRotorDetached = false;
     tailRotorDetached = false;
     tailRotorStrobe.group.visible = true;
@@ -1155,6 +1311,11 @@ export function createWindFox() {
     rollHoldTimer = 0;
     lastPitchSign = 0;
     lastRollSign = 0;
+    hammerheadPhase = null;
+    hammerheadDir = 0;
+    hammerheadTurned = 0;
+    hammerheadPhaseTimer = 0;
+    hammerheadCooldown = 0;
     resetWingTrails();
     state.smokeBurstPositions.length = 0;
 
@@ -1168,6 +1329,9 @@ export function createWindFox() {
     state.inverted = false;
     state.inGroundEffect = false;
     state.acroActive = false;
+    state.hammerhead = false;
+    state.hammerheadDir = 0;
+    state.hammerheadJustStarted = false;
     state.yaw = 0;
     state.yawVelocity = 0;
     state.pitch = 0;
@@ -1612,13 +1776,51 @@ export function createWindFox() {
     const onGround =
       state.position.y <= floorPreview + 0.15 && state.gearDown && inVertical <= 0;
     const inLairGuard = Boolean(state.inLair);
+    state.hammerheadJustStarted = false;
+    if (hammerheadCooldown > 0) {
+      hammerheadCooldown = Math.max(0, hammerheadCooldown - clampedDt);
+    }
+
+    // Trigger Hammerhead / Stall Turn when climbing near-vertical and deploying Q (left) or E (right)
+    const aglPre = Math.max(0, state.position.y - lastGroundY);
+    if (
+      !hammerheadPhase &&
+      hammerheadCooldown <= 0 &&
+      !onGround &&
+      !inLairGuard &&
+      !state.gearDown &&
+      !state.gearSpinOut &&
+      aglPre > 26 &&
+      localFwd.y > 0.72 &&
+      Math.abs(inStrafe) > 0.12
+    ) {
+      hammerheadPhase = state.velocity.y > 16 ? 'bleed' : 'pivot';
+      hammerheadDir = inStrafe < 0 ? 1 : -1; // Q = left yaw pivot (+Y), E = right yaw pivot (-Y)
+      hammerheadTurned = 0;
+      hammerheadPhaseTimer = 0;
+      state.hammerheadJustStarted = true;
+    }
+
+    // Safety abort if low to terrain or spinning out
+    if (hammerheadPhase && (state.gearSpinOut || inLairGuard || onGround || (hammerheadPhase === 'dive' && aglPre < 32))) {
+      hammerheadPhase = null;
+      hammerheadDir = 0;
+      hammerheadCooldown = 0.5;
+    }
+
+    const hammerheadActive = Boolean(hammerheadPhase);
+    state.hammerhead = hammerheadActive;
+    state.hammerheadDir = hammerheadDir;
+
     const fullAcro =
       !inLairGuard &&
       !state.gearSpinOut &&
+      !hammerheadActive &&
       (state.flightMode === 'acro' || (!state.gearDown && acroHold));
     const turboLooping =
       !inLairGuard &&
       !state.gearSpinOut &&
+      !hammerheadActive &&
       state.flightMode === 'sas' &&
       state.turbo &&
       !state.gearDown &&
@@ -1627,12 +1829,13 @@ export function createWindFox() {
     const turboRolling =
       !inLairGuard &&
       !state.gearSpinOut &&
+      !hammerheadActive &&
       state.flightMode === 'sas' &&
       state.turbo &&
       !state.gearDown &&
       !acroHold &&
       Math.abs(inStrafe) > 0.12;
-    state.acroActive = fullAcro || turboLooping || turboRolling;
+    state.acroActive = fullAcro || turboLooping || turboRolling || hammerheadActive;
 
     const preSpeed = state.velocity.length();
     const preVelFwd = state.velocity.dot(localFwd);
@@ -1700,6 +1903,67 @@ export function createWindFox() {
         inYaw * 1.15 * rotorAuthority,
         groundLerp
       );
+    } else if (hammerheadActive) {
+      // Hammerhead / Stall Turn:
+      // 1) 'bleed': hold near-vertical climb while upward momentum bleeds off toward apex
+      // 2) 'pivot': crisp 180° tail-rotor yaw cartwheel around body-local Y axis at the apex
+      // 3) 'dive': hold clean vertical dive along the reciprocal path before handing back control
+      hammerheadPhaseTimer += clampedDt;
+      const dampAlpha = 1 - Math.exp(-10.0 * clampedDt);
+
+      if (hammerheadPhase === 'bleed') {
+        const pitchErr = Math.max(0, Math.PI * 0.48 - Math.asin(THREE.MathUtils.clamp(localFwd.y, -1, 1)));
+        const targetPitchRate = THREE.MathUtils.clamp(pitchErr * 3.8, 0, 2.2);
+        state.angularVelocity.x = THREE.MathUtils.lerp(state.angularVelocity.x, targetPitchRate, dampAlpha);
+        state.angularVelocity.y = THREE.MathUtils.lerp(state.angularVelocity.y, 0, dampAlpha);
+        state.angularVelocity.z = THREE.MathUtils.lerp(state.angularVelocity.z, 0, dampAlpha);
+        state.velocity.y = Math.max(state.velocity.y - 16.0 * clampedDt, -2.0);
+        if (state.velocity.y <= 13.5 || hammerheadPhaseTimer >= 0.8) {
+          hammerheadPhase = 'pivot';
+          hammerheadPhaseTimer = 0;
+          hammerheadTurned = 0;
+        }
+      } else if (hammerheadPhase === 'pivot') {
+        const progress = THREE.MathUtils.clamp(hammerheadTurned / Math.PI, 0, 1);
+        const bell = Math.sin(progress * Math.PI);
+        const pivotRate = 1.45 + 2.35 * bell;
+        const targetYawRate = hammerheadDir * pivotRate;
+        state.angularVelocity.x = THREE.MathUtils.lerp(state.angularVelocity.x, 0, dampAlpha);
+        state.angularVelocity.z = THREE.MathUtils.lerp(state.angularVelocity.z, 0, dampAlpha);
+        state.angularVelocity.y = THREE.MathUtils.lerp(
+          state.angularVelocity.y,
+          targetYawRate,
+          1 - Math.exp(-14.0 * clampedDt)
+        );
+        hammerheadTurned += Math.abs(state.angularVelocity.y) * clampedDt;
+
+        // Damp lateral & remaining upward drift at the apex so Airwolf pivots cleanly on its wingtip
+        const apexDamp = Math.exp(-2.8 * clampedDt);
+        state.velocity.x *= apexDamp;
+        state.velocity.z *= apexDamp;
+        if (state.velocity.y > 0) {
+          state.velocity.y *= Math.exp(-4.5 * clampedDt);
+        }
+
+        if (hammerheadTurned >= Math.PI * 0.985 || hammerheadPhaseTimer >= 1.8) {
+          hammerheadPhase = 'dive';
+          hammerheadPhaseTimer = 0;
+          state.angularVelocity.set(0, 0, 0);
+        }
+      } else if (hammerheadPhase === 'dive') {
+        state.angularVelocity.x = THREE.MathUtils.lerp(state.angularVelocity.x, 0, dampAlpha);
+        state.angularVelocity.y = THREE.MathUtils.lerp(state.angularVelocity.y, 0, dampAlpha);
+        state.angularVelocity.z = THREE.MathUtils.lerp(state.angularVelocity.z, 0, dampAlpha);
+        state.velocity.addScaledVector(localFwd, 22.0 * clampedDt);
+
+        if (hammerheadPhaseTimer >= 0.45 || (hammerheadPhaseTimer >= 0.18 && Math.abs(inThrust) > 0.5)) {
+          hammerheadPhase = null;
+          hammerheadDir = 0;
+          hammerheadCooldown = 0.65;
+          state.hammerhead = false;
+          state.hammerheadDir = 0;
+        }
+      }
     } else if (fullAcro) {
       // Full manual 6-DOF rate-command cyclic (precision tap-vs-hold ramp for keyboard, curved response for analog)
       const pitchRamp = analogCyclic
@@ -2291,6 +2555,76 @@ export function createWindFox() {
     // High-G / high-speed sponson condensation streak ribbons
     updateWingTrails(clampedDt, !state.landed);
 
+    // Outdoor AGL-attenuated contact shadow + <18m rotor downwash desert dust ring
+    const groundAgl = Math.max(0, state.position.y - lastGroundY);
+    const aglClearance = Math.max(0, groundAgl - 1.35);
+    let lairOutdoorMask = 1.0;
+    if (state.inLair) {
+      lairOutdoorMask = 0.0;
+    } else if (lair) {
+      // Smoothly suppress outdoor ground decals over the hollow Lair volcano footprint
+      const lairDist = Math.hypot(
+        state.position.x - lair.centerX,
+        state.position.z - lair.centerZ
+      );
+      lairOutdoorMask = THREE.MathUtils.smoothstep(lairDist, 46, 66);
+    }
+
+    if (!state.crashed && lairOutdoorMask > 0.005 && aglClearance < 48) {
+      sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, groundSlopeNormal);
+      groundSlopeQuat.setFromUnitVectors(groundEffectUp, groundSlopeNormal);
+      const slopeLift = (1 - groundSlopeNormal.y) * 1.15;
+
+      // Grounded hull/rotor contact shadow (attenuates & softens with altitude)
+      const shadowT = THREE.MathUtils.smoothstep(aglClearance, 0, 48);
+      const shadowOpacity = (1 - shadowT) * 0.66 * lairOutdoorMask;
+      if (shadowOpacity > 0.005) {
+        contactShadowMesh.visible = true;
+        contactShadowMesh.position.set(
+          state.position.x,
+          lastGroundY + 0.14 + slopeLift * 0.65,
+          state.position.z
+        );
+        groundYawQuat.setFromAxisAngle(groundEffectUp, state.yaw);
+        contactShadowMesh.quaternion.copy(groundSlopeQuat).multiply(groundYawQuat);
+        const sScale = 1.0 + shadowT * 0.82;
+        contactShadowMesh.scale.set(sScale, 1, sScale);
+        contactShadowMat.opacity = shadowOpacity;
+      } else {
+        contactShadowMesh.visible = false;
+      }
+
+      // Swirling desert sand downwash ring when flying below ~18m AGL over open sand
+      const rpmFactor = THREE.MathUtils.smoothstep(state.rotorRpm, 95, 320);
+      const collectiveFactor =
+        0.68 + 0.48 * THREE.MathUtils.clamp((state.collective + 0.35) / 1.35, 0, 1);
+      const proxFactor = 1 - THREE.MathUtils.smoothstep(aglClearance, 0.0, 18.0);
+      const dwIntensity = Math.min(1.0, proxFactor * rpmFactor * collectiveFactor * lairOutdoorMask);
+      if (aglClearance < 18 && dwIntensity > 0.015) {
+        const swirlSpeed = 0.65 + 0.85 * proxFactor * rpmFactor * collectiveFactor;
+        downwashClock += clampedDt * swirlSpeed;
+        downwashUniforms.uTime.value = downwashClock;
+        downwashUniforms.uIntensity.value = dwIntensity;
+        downwashMesh.visible = true;
+        downwashMesh.position.set(
+          state.position.x,
+          lastGroundY + 0.22 + slopeLift,
+          state.position.z
+        );
+        downwashMesh.quaternion.copy(groundSlopeQuat);
+        const dScale = 0.78 + proxFactor * (0.36 + 0.14 * collectiveFactor);
+        downwashMesh.scale.set(dScale, 1, dScale);
+      } else {
+        downwashMesh.visible = false;
+        downwashUniforms.uIntensity.value = 0;
+      }
+    } else {
+      contactShadowMesh.visible = false;
+      contactShadowMat.opacity = 0;
+      downwashMesh.visible = false;
+      downwashUniforms.uIntensity.value = 0;
+    }
+
     // Live 20 Hz cockpit glare-shield Artificial Horizon CRT update
     if (viewMode === 'cockpit' && podCtx && podTex) {
       podCrtTimer += clampedDt;
@@ -2310,6 +2644,7 @@ export function createWindFox() {
   return {
     group,
     debrisGroup,
+    groundEffectsGroup,
     state,
     rotorStrobe,
     tailRotorStrobe,

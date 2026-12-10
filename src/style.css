@@ -57,6 +57,77 @@ body {
   justify-content: space-between;
   padding: 14px 16px;
   text-shadow: 0 0 8px rgba(77, 255, 145, 0.45);
+  transition: opacity 650ms ease;
+}
+
+.hud.is-intro-cinematic {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mission-dissolve-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 20;
+  display: block;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.mission-dissolve-canvas.is-active {
+  opacity: 1;
+  visibility: visible;
+  transition: none;
+}
+
+.mission-dissolve-canvas.is-fading {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 850ms ease-in-out, visibility 850ms ease-in-out;
+}
+
+.mission-intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 850ms ease-in-out, visibility 850ms ease-in-out;
+}
+
+.mission-intro-overlay.is-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.mission-intro-code {
+  font-family: var(--font-display);
+  font-size: clamp(13px, 1.6vw, 18px);
+  letter-spacing: 0.24em;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
+}
+
+.mission-intro-title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 5vw, 56px);
+  font-weight: normal;
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  text-shadow:
+    3px 3px 0 #000000,
+    4px 4px 0 #000000;
 }
 
 .hud-top {
@@ -838,62 +909,78 @@ body {
   position: fixed;
   top: 50%;
   left: 50%;
-  z-index: 5;
+  z-index: 25;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  padding: 20px 28px;
+  padding: 24px 32px;
   text-align: center;
-  backdrop-filter: blur(5px);
-  border-color: var(--hud-green);
-  box-shadow: 0 0 36px rgba(77, 255, 145, 0.25), inset 0 0 24px rgba(77, 255, 145, 0.14);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .hud-complete.is-hidden {
   display: none;
 }
 
+.complete-kicker {
+  font-family: var(--font-display);
+  font-size: clamp(13px, 1.6vw, 18px);
+  font-weight: normal;
+  letter-spacing: 0.24em;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
+}
+
 .complete-title {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: clamp(28px, 5vw, 56px);
   font-weight: normal;
-  letter-spacing: 0.1em;
-  color: var(--font-display-color);
-  text-shadow: var(--font-display-shadow);
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  text-shadow:
+    3px 3px 0 #000000,
+    4px 4px 0 #000000;
 }
 
 .complete-sub {
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  color: #ffe09e;
+  font-family: var(--font-display);
+  font-size: clamp(12px, 1.5vw, 17px);
+  letter-spacing: 0.2em;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
 }
 
 .complete-stats {
   font-size: 11px;
-  letter-spacing: 0.1em;
-  color: rgba(184, 255, 210, 0.9);
+  letter-spacing: 0.14em;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
 }
 
 .hud-replay-btn {
-  margin-top: 4px;
+  margin-top: 10px;
   pointer-events: auto;
   cursor: pointer;
-  font: inherit;
-  font-size: 11px;
-  letter-spacing: 0.14em;
-  padding: 7px 16px;
-  border-radius: 3px;
-  border: 1px solid var(--hud-green);
-  background: rgba(77, 255, 145, 0.16);
-  color: #b8ffd2;
-  transition: background 120ms, box-shadow 120ms;
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 0.16em;
+  padding: 9px 20px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(0, 0, 0, 0.55);
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
+  box-shadow: 3px 3px 0 #000000;
+  transition: background 120ms, transform 100ms;
 }
 
 .hud-replay-btn:hover {
-  background: rgba(77, 255, 145, 0.28);
-  box-shadow: 0 0 12px rgba(77, 255, 145, 0.4);
+  background: rgba(0, 0, 0, 0.8);
+  transform: translate(-1px, -1px);
 }
 
 .hud-crash {
@@ -956,6 +1043,99 @@ body {
 .hud-crash-btn:hover {
   background: rgba(255, 79, 66, 0.32);
   box-shadow: 0 0 12px rgba(255, 79, 66, 0.45);
+}
+
+.hud-pause {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  z-index: 26;
+  transform: translate(-50%, -50%);
+  width: min(380px, 90vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 26px;
+  text-align: center;
+  background: rgba(7, 14, 19, 0.9);
+  border-color: rgba(88, 186, 212, 0.65);
+  backdrop-filter: blur(6px);
+  box-shadow:
+    0 0 42px rgba(40, 148, 182, 0.28),
+    inset 0 0 24px rgba(88, 186, 212, 0.12);
+  pointer-events: auto;
+}
+
+.hud-pause.is-hidden {
+  display: none;
+}
+
+.pause-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: normal;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
+}
+
+.pause-sub {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: rgba(176, 224, 240, 0.85);
+}
+
+.pause-actions {
+  width: 100%;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hud-pause-btn {
+  width: 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.15em;
+  padding: 9px 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(88, 186, 212, 0.45);
+  background: rgba(14, 26, 36, 0.85);
+  color: #ccebf5;
+  transition: background 120ms, border-color 120ms, box-shadow 120ms;
+}
+
+.hud-pause-btn:hover {
+  border-color: #7bdaf0;
+  background: rgba(22, 42, 56, 0.95);
+  color: #ffffff;
+}
+
+.hud-pause-btn.is-primary {
+  border-color: var(--hud-green);
+  background: rgba(77, 255, 145, 0.16);
+  color: #c8ffdc;
+}
+
+.hud-pause-btn.is-primary:hover {
+  background: rgba(77, 255, 145, 0.28);
+  box-shadow: 0 0 14px rgba(77, 255, 145, 0.35);
+}
+
+.hud-pause-btn.is-danger {
+  border-color: rgba(255, 184, 77, 0.65);
+  background: rgba(255, 184, 77, 0.12);
+  color: #ffe09e;
+}
+
+.hud-pause-btn.is-danger:hover {
+  border-color: #ffb84d;
+  background: rgba(255, 184, 77, 0.24);
+  box-shadow: 0 0 14px rgba(255, 184, 77, 0.32);
 }
 
 .hud.is-crashed .hud-telemetry,

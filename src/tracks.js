@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { applyAerialPerspectiveFog } from './aerialFog.js';
 
-const CELL_SIZE = 10; // Matches CHUNK_SIZE / CHUNK_SEGMENTS (320 / 32) in terrain.js
+const CELL_SIZE = 320 / 48; // Matches CHUNK_SIZE / CHUNK_SEGMENTS (320 / 48) in terrain.js
 
 // Three desert canyon smuggling corridors matching CONVOYS in mission.js
 // Each corridor carries two parallel truck lanes around laneOffset -7m and +7.2m
@@ -321,7 +322,8 @@ export function createDesertVehicleTracks(
   sampleHeight,
   sampleCanyonCenterX,
   sampleEastCanyonZ,
-  sampleWestCanyonZ
+  sampleWestCanyonZ,
+  aerialFogUniforms = null
 ) {
   const trackGroup = new THREE.Group();
   scene.add(trackGroup);
@@ -341,6 +343,7 @@ export function createDesertVehicleTracks(
   });
 
   // Softly fade track opacity at canyon start/end using custom per-vertex aTrackFade
+  trackMat.customProgramCacheKey = () => 'mv-tracks-fade-v1';
   trackMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -356,13 +359,16 @@ export function createDesertVehicleTracks(
         '#include <map_fragment>\ndiffuseColor.a *= vTrackFade;'
       );
   };
+  if (aerialFogUniforms) {
+    applyAerialPerspectiveFog(trackMat, aerialFogUniforms);
+  }
 
   const routes = [
     {
       id: 'ALPHA',
       axis: 'z',
       start: -185,
-      end: -2310,
+      end: -2680,
       sampleCenter: (z) => ({ x: sampleCanyonCenterX(z), z }),
     },
     {
