@@ -4,7 +4,8 @@ import bpy
 import bmesh
 from mathutils import Vector
 
-OUT_PATH = "/Users/miles/.gemini/antigravity/scratch/windfox/public/models/windfox.glb"
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+OUT_PATH = os.path.normpath(os.path.join(SCRIPT_DIR, "..", "public", "models", "windfox.glb"))
 
 BAKE_MAT_SIZES = {
     "MAT_Airwolf_Hull_TwoTone": 1024,

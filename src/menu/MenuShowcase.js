@@ -1,20 +1,17 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ALT_CEILING_FEET, ASSETS } from '../core/constants.js';
+import { loadGltfCached } from '../core/assets.js';
 
-const AUTO_ROTATE_SPEED = 0.11; // rad/s (~57s per full 360° orbit — unhurried, readable showcase)
-const DEFAULT_PITCH = 0.22; // Slight heroic top-down 3/4 angle
+const AUTO_ROTATE_SPEED = 0.11;
+const DEFAULT_PITCH = 0.22;
 const MIN_PITCH = -0.35;
 const MAX_PITCH = 0.85;
 const DRAG_CLICK_THRESHOLD_PX = 6;
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const CALLOUT_CHAR_INTERVAL_SEC = 0.042; // ~24 chars/sec — crisp, readable terminal cadence
-const CALLOUT_HOLD_AFTER_TYPE_SEC = 3.0; // Extra reading pause after typing finishes before next call-out
+const CALLOUT_CHAR_INTERVAL_SEC = 0.042;
+const CALLOUT_HOLD_AFTER_TYPE_SEC = 3.0;
+const CEILING_LABEL = `${ALT_CEILING_FEET.toLocaleString('en-US')} FT`;
 
-/**
- * Curated Airwolf / Bell 222A technical call-outs anchored to actual named
- * meshes inside windfox.glb, dynamically surfaced as each subsystem rotates
- * toward the viewer.
- */
 const AIRWOLF_CALLOUTS = [
   {
     id: 'flir-nose',
@@ -29,8 +26,8 @@ const AIRWOLF_CALLOUTS = [
     meshName: 'Airwolf_Canopy_Glazing',
     fallbackLocal: [0, 0.55, 2.8],
     title: 'PRESSURIZED COCKPIT',
-    tag: '89,000 FT',
-    detail: 'Bulletproof canopy · 89,000 ft pressurized ceiling · voice avionics',
+    tag: CEILING_LABEL,
+    detail: `Bulletproof canopy · ${CEILING_LABEL.toLowerCase()} pressurized ceiling · voice avionics`,
   },
   {
     id: 'guns-stbd',
@@ -110,24 +107,16 @@ const AIRWOLF_CALLOUTS = [
 ];
 
 /**
- * Interactive 3D turntable showcase of the WindFox / Bell 222A helicopter
- * rendered on a transparent WebGL layer over the animated menu CRT grid.
+ * Interactive 3D vector-CRT turntable showcase of Airwolf (Bell 222A).
+ * Uses the shared cached GLB (`loadGltfCached`) and supports `releaseRenderer()`
+ * when entering gameplay so zero extra WebGL context or VRAM stays allocated during flight.
  */
 export class MenuShowcase {
-  /**
-   * @param {HTMLCanvasElement|null} canvas
-   * @param {{
-   *   modelUrl?: string,
-   *   onRequestClose?: () => void,
-   *   onTypeChar?: (ch: string) => void,
-   *   calloutsSvg?: SVGSVGElement|null,
-   *   calloutsCards?: HTMLElement|null
-   * }} [options]
-   */
   constructor(canvas, options = {}) {
     this.canvas = canvas;
-    this.modelUrl = options.modelUrl || './models/windfox.glb';
-    this.onRequestClose = typeof options.onRequestClose === 'function' ? options.onRequestClose : null;
+    this.modelUrl = options.modelUrl || ASSETS.AIRWOLF_MODEL;
+    this.onRequestClose =
+      typeof options.onRequestClose === 'function' ? options.onRequestClose : null;
     this.onTypeChar = typeof options.onTypeChar === 'function' ? options.onTypeChar : null;
     this.calloutsSvg = options.calloutsSvg || null;
     this.calloutsCards = options.calloutsCards || null;
@@ -138,7 +127,7 @@ export class MenuShowcase {
     this.height = typeof window !== 'undefined' ? window.innerHeight : 720;
     this.time = 0;
 
-    this.yaw = -0.68; // Sleek front-quarter initial angle
+    this.yaw = -0.68;
     this.pitch = DEFAULT_PITCH;
     this.baseDistance = 15.5;
 
@@ -146,6 +135,7 @@ export class MenuShowcase {
     this._loading = false;
     this._loaded = false;
     this._disposed = false;
+    this._sessionToken = 0;
 
     this.renderer = null;
     this.scene = null;
@@ -170,7 +160,6 @@ export class MenuShowcase {
     this._tmpCenterCamPos = new THREE.Vector3();
     this._tmpProj = new THREE.Vector3();
 
-    // Pointer drag-to-orbit vs click-to-close tracking
     this._pointerDown = false;
     this._pointerId = null;
     this._dragMoved = false;
@@ -194,6 +183,7 @@ export class MenuShowcase {
   _initWebGL() {
     if (this._initialized || !this.canvas || this._disposed) return;
     this._initialized = true;
+    const token = ++this._sessionToken;
 
     const renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
@@ -206,20 +196,22 @@ export class MenuShowcase {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer = renderer;
 
-    const scene = new THREE.Scene();
-    this.scene = scene;
-
-    const camera = new THREE.PerspectiveCamera(36, Math.max(1, this.width) / Math.max(1, this.height), 0.1, 120);
-    this.camera = camera;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(
+      36,
+      Math.max(1, this.width) / Math.max(1, this.height),
+      0.1,
+      120
+    );
 
     this.turntable = new THREE.Group();
-    scene.add(this.turntable);
+    this.scene.add(this.turntable);
 
     this.modelPivot = new THREE.Group();
     this.turntable.add(this.modelPivot);
 
     this.resize(this.width, this.height);
-    this._loadModel();
+    this._loadModel(token);
   }
 
   _createVectorCoreMaterial(rimHex, rimStrength = 0.55, opacity = 0.94) {
@@ -267,7 +259,6 @@ export class MenuShowcase {
           float ndotv = abs(dot(N, V));
           float fresnel = pow(1.0 - ndotv, 2.35);
 
-          // Authentic CRT raster scanlines, subtle phosphor flicker & vertical radar sweep
           float scan = 0.78 + 0.22 * sin(gl_FragCoord.y * 2.15);
           float flicker = 0.965 + 0.035 * sin(uTime * 42.0);
           float sweepY = mod(uTime * 1.15, 8.0) - 4.0;
@@ -297,7 +288,6 @@ export class MenuShowcase {
   }
 
   _applyVectorStyle(model, size) {
-    // High-contrast 1980s P3 Amber-Gold CRT phosphor palette against the cyan-teal grid
     const coreMats = {
       hull: this._createVectorCoreMaterial(0xff9e2c, 0.62, 0.94),
       canopy: this._createVectorCoreMaterial(0xffdf8c, 0.82, 0.7),
@@ -334,9 +324,9 @@ export class MenuShowcase {
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i];
       const kind = this._classifyPart(mesh);
+      // Note: mesh was cloned without cloning cached PBR materials, so reassigning does not leak
       mesh.material = coreMats[kind];
 
-      // Crisp structural vector edge lines
       const threshold = kind === 'rotor' ? 18 : 13;
       const edgesGeo = new THREE.EdgesGeometry(mesh.geometry, threshold);
       this._vectorGeometries.push(edgesGeo);
@@ -344,7 +334,6 @@ export class MenuShowcase {
       edgesLines.renderOrder = 2;
       mesh.add(edgesLines);
 
-      // Faint CAD wireframe grid on main fuselage/cowlings for 1980s vector feel
       if (kind === 'hull' || kind === 'canopy') {
         const wireGeo = new THREE.WireframeGeometry(mesh.geometry);
         this._vectorGeometries.push(wireGeo);
@@ -354,7 +343,6 @@ export class MenuShowcase {
       }
     }
 
-    // Add a subtle tactical vector compass ring beneath the helicopter
     this._buildHoloRing(Math.max(size.x, size.z) * 0.52, -size.y * 0.56);
   }
 
@@ -377,7 +365,6 @@ export class MenuShowcase {
     pushCircle(radius);
     pushCircle(radius * 0.72);
 
-    // 24 radial degree ticks around the outer perimeter
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
       const isMajor = i % 6 === 0;
@@ -398,24 +385,21 @@ export class MenuShowcase {
     this._vectorGeometries.push(ringGeo);
     this._vectorMaterials.push(ringMat);
 
-    const ringLines = new THREE.LineSegments(ringGeo, ringMat);
-    ringGroup.add(ringLines);
+    ringGroup.add(new THREE.LineSegments(ringGeo, ringMat));
     this.turntable.add(ringGroup);
     this._holoRing = ringGroup;
   }
 
-  _loadModel() {
+  _loadModel(token) {
     if (this._loading || this._loaded || this._disposed) return;
     this._loading = true;
 
-    const loader = new GLTFLoader();
-    loader.load(
-      this.modelUrl,
-      (gltf) => {
-        if (this._disposed || !this.modelPivot) return;
-        const model = gltf.scene;
+    loadGltfCached(this.modelUrl)
+      .then((gltf) => {
+        if (this._disposed || token !== this._sessionToken || !this.modelPivot) return;
+        // Clone scene graph (geometries shared with cached GLB; materials replaced below)
+        const model = gltf.scene.clone(true);
 
-        // Retract landing gear if animation clip is present, or leave sleek flight stance
         if (gltf.animations && gltf.animations.length > 0) {
           const mixer = new THREE.AnimationMixer(model);
           const gearClip = THREE.AnimationClip.findByName(gltf.animations, 'GearDeploy');
@@ -425,12 +409,12 @@ export class MenuShowcase {
             action.clampWhenFinished = true;
             action.play();
             action.paused = true;
-            action.time = 0; // Retracted sleek silhouette
+            action.time = 0;
             mixer.update(0);
           }
+          mixer.stopAllAction();
         }
 
-        // Center model around its visual bounding box
         const box = new THREE.Box3().setFromObject(model);
         const center = new THREE.Vector3();
         const size = new THREE.Vector3();
@@ -443,7 +427,6 @@ export class MenuShowcase {
         this.mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
         this.tailRotor = model.getObjectByName('Airwolf_Tail_Rotor_Blades') || null;
 
-        // Compute comfortable framing distance based on bounding sphere
         const maxDim = Math.max(size.x, size.y, size.z, 10);
         this.baseDistance = maxDim * 1.32;
         this._initCallouts(model);
@@ -451,19 +434,18 @@ export class MenuShowcase {
         this._loaded = true;
         this._loading = false;
         this._updateCamera();
-      },
-      undefined,
-      (err) => {
-        this._loading = false;
-        console.error('Failed to load showcase helicopter model:', err);
-      }
-    );
+      })
+      .catch((err) => {
+        if (token === this._sessionToken) {
+          this._loading = false;
+        }
+        console.error('Failed to load showcase Airwolf model:', err);
+      });
   }
 
   _updateCamera() {
     if (!this.camera) return;
     const aspect = Math.max(0.45, this.width / Math.max(1, this.height));
-    // Pull back slightly on narrow portrait screens so rotor tips stay in frame
     const aspectBoost = aspect < 1.15 ? 1.15 / aspect : 1;
     const dist = this.baseDistance * Math.min(2.1, aspectBoost);
 
@@ -488,7 +470,7 @@ export class MenuShowcase {
       try {
         this.canvas.setPointerCapture(event.pointerId);
       } catch {
-        // Ignore capture failures
+        // Ignore
       }
     }
   }
@@ -564,14 +546,11 @@ export class MenuShowcase {
 
       const glowPath = document.createElementNS(SVG_NS, 'path');
       glowPath.setAttribute('class', 'callout-line-glow');
-
       const linePath = document.createElementNS(SVG_NS, 'path');
       linePath.setAttribute('class', 'callout-line');
-
       const ring = document.createElementNS(SVG_NS, 'circle');
       ring.setAttribute('class', 'callout-anchor-ring');
       ring.setAttribute('r', '5.5');
-
       const dot = document.createElementNS(SVG_NS, 'circle');
       dot.setAttribute('class', 'callout-anchor-dot');
       dot.setAttribute('r', '2.2');
@@ -629,13 +608,12 @@ export class MenuShowcase {
   }
 
   _clearCallouts() {
-    if (this.calloutsSvg) {
-      this.calloutsSvg.innerHTML = '';
-    }
-    if (this.calloutsCards) {
-      this.calloutsCards.innerHTML = '';
-    }
+    if (this.calloutsSvg) this.calloutsSvg.innerHTML = '';
+    if (this.calloutsCards) this.calloutsCards.innerHTML = '';
     this._callouts.length = 0;
+    this._activeCallout = null;
+    this._typingCallout = null;
+    this._recentCalloutIds.length = 0;
   }
 
   _resetCalloutTyping(c) {
@@ -645,9 +623,7 @@ export class MenuShowcase {
     c.tagEl.style.opacity = '0';
     c.titleEl.classList.remove('is-typing');
     c.detailEl.classList.remove('is-typing');
-    if (this._typingCallout === c) {
-      this._typingCallout = null;
-    }
+    if (this._typingCallout === c) this._typingCallout = null;
   }
 
   _hideCalloutsImmediate() {
@@ -669,29 +645,26 @@ export class MenuShowcase {
   }
 
   _stepCalloutTypewriter(dt) {
-    // Release active typer if it finished or was deselected
     if (
       this._typingCallout &&
-      (!this._typingCallout.selected || this._typingCallout.typedCount >= this._typingCallout.totalChars)
+      (!this._typingCallout.selected ||
+        this._typingCallout.typedCount >= this._typingCallout.totalChars)
     ) {
       this._typingCallout.titleEl.classList.remove('is-typing');
       this._typingCallout.detailEl.classList.remove('is-typing');
       this._typingCallout = null;
     }
 
-    // Pick next visible call-out that still has characters to type
     if (!this._typingCallout) {
       let best = null;
       for (let i = 0; i < this._callouts.length; i++) {
         const c = this._callouts[i];
         if (!c.selected || c.alpha < 0.25 || c.typedCount >= c.totalChars) continue;
-        if (!best || c.holdTime > best.holdTime) {
-          best = c;
-        }
+        if (!best || c.holdTime > best.holdTime) best = c;
       }
       if (best) {
         this._typingCallout = best;
-        this._typeAccum = CALLOUT_CHAR_INTERVAL_SEC; // Type first character right away
+        this._typeAccum = CALLOUT_CHAR_INTERVAL_SEC;
       }
     }
 
@@ -709,9 +682,7 @@ export class MenuShowcase {
         active.titleEl.textContent = active.spec.title.slice(0, idx + 1);
         active.titleEl.classList.add('is-typing');
         active.detailEl.classList.remove('is-typing');
-        if (idx + 1 === titleLen) {
-          active.tagEl.style.opacity = '1';
-        }
+        if (idx + 1 === titleLen) active.tagEl.style.opacity = '1';
       } else {
         const detailIdx = idx - titleLen;
         ch = active.spec.detail[detailIdx];
@@ -719,9 +690,7 @@ export class MenuShowcase {
         active.detailEl.textContent = active.spec.detail.slice(0, detailIdx + 1);
         active.detailEl.classList.add('is-typing');
       }
-      if (this.onTypeChar && ch) {
-        this.onTypeChar(ch);
-      }
+      if (this.onTypeChar && ch) this.onTypeChar(ch);
     }
 
     if (active.typedCount >= active.totalChars) {
@@ -749,7 +718,6 @@ export class MenuShowcase {
       ? Math.max(topBound + 40, h - (isCompact ? 168 : 186))
       : Math.max(topBound + 40, h - (isCompact ? 78 : 88));
 
-    // Helicopter center in camera space (negative Z is in front of camera)
     this._tmpCenterCamPos.set(0, 0, 0).applyMatrix4(this.modelPivot.matrixWorld);
     this._tmpCenterCamPos.applyMatrix4(this.camera.matrixWorldInverse);
     const centerCamZ = this._tmpCenterCamPos.z;
@@ -760,7 +728,6 @@ export class MenuShowcase {
     for (let i = 0; i < this._callouts.length; i++) {
       const c = this._callouts[i];
       this._tmpWorldPos.copy(c.anchorLocal).applyMatrix4(this.modelPivot.matrixWorld);
-
       this._tmpCamPos.copy(this._tmpWorldPos).applyMatrix4(this.camera.matrixWorldInverse);
       const facing = (this._tmpCamPos.z - centerCamZ) / depthScale;
 
@@ -780,28 +747,19 @@ export class MenuShowcase {
 
       const bonus = c.spec.alwaysBonus || 0;
       const edgeSpread = Math.min(0.25, Math.abs(this._tmpProj.x) * 0.35);
-      // Penalize recently shown call-outs so we cycle cleanly through all Airwolf systems
       const recentIdx = this._recentCalloutIds.indexOf(c.spec.title);
       const recentPenalty = recentIdx >= 0 ? 1.8 - recentIdx * 0.2 : 0;
       c.score = inBounds ? facing + bonus + edgeSpread - recentPenalty : -999;
 
-      if (c.alpha < 0.08) {
-        c.side = ax < cx ? 'left' : 'right';
-      }
-
-      if (inBounds) {
-        candidates.push(c);
-      }
+      if (c.alpha < 0.08) c.side = ax < cx ? 'left' : 'right';
+      if (inBounds) candidates.push(c);
     }
 
-    // Strict single-callout spotlight: hold active callout until typing + reading pause complete
     if (this._activeCallout) {
       const cur = this._activeCallout;
       cur.holdTime += dt;
       const finishedTyping = cur.typedCount >= cur.totalChars;
-      if (finishedTyping) {
-        cur.doneTime += dt;
-      }
+      if (finishedTyping) cur.doneTime += dt;
       const offscreen = cur.score <= -900;
       if (offscreen || (finishedTyping && cur.doneTime >= CALLOUT_HOLD_AFTER_TYPE_SEC)) {
         cur.selected = false;
@@ -809,7 +767,6 @@ export class MenuShowcase {
       }
     }
 
-    // Wait until any previous call-out has faded out before activating the next one
     const anyStillVisible = this._callouts.some((c) => c.alpha > 0.08);
     if (!this._activeCallout && !anyStillVisible && candidates.length > 0) {
       candidates.sort((a, b) => b.score - a.score);
@@ -820,13 +777,10 @@ export class MenuShowcase {
         next.holdTime = 0;
         next.doneTime = 0;
         next.side = next.ax < cx ? 'left' : 'right';
-        // Record in recent ring buffer so all subsystems get a turn
         const prevIdx = this._recentCalloutIds.indexOf(next.spec.title);
         if (prevIdx >= 0) this._recentCalloutIds.splice(prevIdx, 1);
         this._recentCalloutIds.unshift(next.spec.title);
-        if (this._recentCalloutIds.length > 6) {
-          this._recentCalloutIds.pop();
-        }
+        if (this._recentCalloutIds.length > 6) this._recentCalloutIds.pop();
       }
     }
 
@@ -850,11 +804,7 @@ export class MenuShowcase {
 
       const isLeft = c.side === 'left';
       const targetY = Math.max(topBound, Math.min(bottomBound, c.ay));
-      if (c.cardY === null) {
-        c.cardY = targetY;
-      } else {
-        c.cardY += (targetY - c.cardY) * smoothY;
-      }
+      c.cardY = c.cardY === null ? targetY : c.cardY + (targetY - c.cardY) * smoothY;
 
       const cardLeft = isLeft ? marginX : w - marginX - cardW;
       const edgeX = isLeft ? cardLeft + cardW : cardLeft;
@@ -875,7 +825,6 @@ export class MenuShowcase {
 
       const alphaStr = c.alpha.toFixed(3);
       c.g.style.opacity = alphaStr;
-
       c.card.classList.toggle('is-left', isLeft);
       c.card.classList.toggle('is-right', !isLeft);
       c.card.style.opacity = alphaStr;
@@ -916,6 +865,7 @@ export class MenuShowcase {
     this.width = Math.max(1, width || 1);
     this.height = Math.max(1, height || 1);
     if (!this.renderer || !this.camera) return;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(this.width, this.height, false);
@@ -933,42 +883,39 @@ export class MenuShowcase {
 
     if (this.turntable) {
       this.turntable.rotation.y = this.yaw;
-      // Subtle airborne hover float & gentle bank breath
       this.turntable.position.y = Math.sin(this.time * 1.25) * 0.14;
       this.turntable.rotation.z = Math.sin(this.time * 0.85) * 0.025;
       this.turntable.rotation.x = Math.cos(this.time * 0.7) * 0.018;
     }
 
-    // Advance CRT scanline / radar sweep shader uniform
     for (let i = 0; i < this._vectorUniforms.length; i++) {
       this._vectorUniforms[i].uTime.value = this.time;
     }
 
-    // Smooth steady display rotation for main & tail rotors
-    if (this.mainRotor) {
-      this.mainRotor.rotation.y -= clampedDt * 2.6;
-    }
-    if (this.tailRotor) {
-      this.tailRotor.rotation.x += clampedDt * 9.5;
-    }
-    if (this._holoRing) {
-      this._holoRing.rotation.y = -this.time * 0.06;
-    }
+    if (this.mainRotor) this.mainRotor.rotation.y -= clampedDt * 2.6;
+    if (this.tailRotor) this.tailRotor.rotation.x += clampedDt * 9.5;
+    if (this._holoRing) this._holoRing.rotation.y = -this.time * 0.06;
 
     this.renderer.render(this.scene, this.camera);
     this._updateCallouts(clampedDt);
   }
 
-  dispose() {
-    this._disposed = true;
+  /**
+   * Releases the second WebGL context and all showcase GPU buffers when entering
+   * gameplay. Re-activating the showcase later rebuilds instantaneously from the
+   * in-memory cached GLTF without re-fetching over the network.
+   */
+  releaseRenderer() {
     this.active = false;
+    this._sessionToken++;
+    this._initialized = false;
+    this._loading = false;
+    this._loaded = false;
+    this._pointerDown = false;
+    this._pointerId = null;
+    this._dragMoved = false;
     this._clearCallouts();
-    if (this.canvas) {
-      this.canvas.removeEventListener('pointerdown', this._onPointerDown);
-      this.canvas.removeEventListener('pointermove', this._onPointerMove);
-      this.canvas.removeEventListener('pointerup', this._onPointerUp);
-      this.canvas.removeEventListener('pointercancel', this._onPointerUp);
-    }
+
     for (let i = 0; i < this._vectorGeometries.length; i++) {
       this._vectorGeometries[i].dispose();
     }
@@ -978,9 +925,29 @@ export class MenuShowcase {
     }
     this._vectorMaterials.length = 0;
     this._vectorUniforms.length = 0;
+
+    this.mainRotor = null;
+    this.tailRotor = null;
+    this._holoRing = null;
+    this.turntable = null;
+    this.modelPivot = null;
+    this.scene = null;
+    this.camera = null;
+
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer = null;
+    }
+  }
+
+  dispose() {
+    this._disposed = true;
+    this.releaseRenderer();
+    if (this.canvas) {
+      this.canvas.removeEventListener('pointerdown', this._onPointerDown);
+      this.canvas.removeEventListener('pointermove', this._onPointerMove);
+      this.canvas.removeEventListener('pointerup', this._onPointerUp);
+      this.canvas.removeEventListener('pointercancel', this._onPointerUp);
     }
   }
 }

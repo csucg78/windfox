@@ -1,7 +1,4 @@
-/**
- * 1980s Airwolf CRT Tactical Heading Compass Tape & Heading-Up Circular Radar.
- * Pure Canvas 2D with HiDPI scaling and zero external assets.
- */
+import { clamp } from '../world/worldUtils.js';
 
 const COMPASS_WIDTH = 240;
 const COMPASS_HEIGHT = 34;
@@ -28,6 +25,12 @@ const COMPASS_LABELS = new Map([
   [315, 'NW'],
 ]);
 
+// Precomputed 15-degree compass labels (zero per-frame string allocations)
+const COMPASS_TICK_LABELS = new Map();
+for (let d = 0; d < 360; d += 15) {
+  COMPASS_TICK_LABELS.set(d, COMPASS_LABELS.get(d) ?? String(d).padStart(3, '0'));
+}
+
 function normalizeDeg(deg) {
   return ((deg % 360) + 360) % 360;
 }
@@ -39,33 +42,41 @@ function shortestAngleDiffDeg(targetDeg, originDeg) {
   return diff;
 }
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
-
+/**
+ * 1980s Airwolf CRT Tactical Heading Compass Tape & Heading-Up Circular Radar.
+ */
 export class TacticalRadar {
   constructor(compassCanvas, radarCanvas, options = {}) {
     this.compassCanvas = compassCanvas;
     this.radarCanvas = radarCanvas;
     this.rangeMeters = options.rangeMeters ?? 1400;
     this.sweepAngle = 0;
-    this.dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    this.dpr = 1;
+    this._proj = { px: 0, py: 0 };
+    this._fadeLeft = null;
+    this._fadeRight = null;
 
+    this.resize();
+  }
+
+  resize() {
+    this.dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
     this.compassCtx = this._setupCanvas(this.compassCanvas, COMPASS_WIDTH, COMPASS_HEIGHT);
     this.radarCtx = this._setupCanvas(this.radarCanvas, RADAR_SIZE, RADAR_SIZE);
-    this._proj = { px: 0, py: 0 };
 
     if (this.compassCtx) {
       this._fadeLeft = this.compassCtx.createLinearGradient(0, 0, 22, 0);
       this._fadeLeft.addColorStop(0, 'rgba(2, 8, 5, 0.92)');
       this._fadeLeft.addColorStop(1, 'rgba(2, 8, 5, 0)');
 
-      this._fadeRight = this.compassCtx.createLinearGradient(COMPASS_WIDTH - 22, 0, COMPASS_WIDTH, 0);
+      this._fadeRight = this.compassCtx.createLinearGradient(
+        COMPASS_WIDTH - 22,
+        0,
+        COMPASS_WIDTH,
+        0
+      );
       this._fadeRight.addColorStop(0, 'rgba(2, 8, 5, 0)');
       this._fadeRight.addColorStop(1, 'rgba(2, 8, 5, 0.92)');
-    } else {
-      this._fadeLeft = null;
-      this._fadeRight = null;
     }
   }
 
@@ -82,7 +93,13 @@ export class TacticalRadar {
     return ctx;
   }
 
-  update(dt, heliState, contacts = EMPTY_RADAR_CONTACTS, helipadPos = DEFAULT_HELIPAD, showRadar = true) {
+  update(
+    dt,
+    heliState,
+    contacts = EMPTY_RADAR_CONTACTS,
+    helipadPos = DEFAULT_HELIPAD,
+    showRadar = true
+  ) {
     if (!heliState) return;
     const clampedDt = clamp(dt || 0, 0, 0.05);
     this.sweepAngle = (this.sweepAngle + 1.85 * clampedDt) % (Math.PI * 2);
@@ -133,13 +150,11 @@ export class TacticalRadar {
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
 
-    // Baseline
     ctx.beginPath();
     ctx.moveTo(0, h - 1);
     ctx.lineTo(w, h - 1);
     ctx.stroke();
 
-    // Degree ticks across +-75 deg around current heading (batched into 2 strokes)
     const startTick = Math.floor((headingDeg - COMPASS_HALF_SPAN_DEG) / 5) * 5;
     const endTick = Math.ceil((headingDeg + COMPASS_HALF_SPAN_DEG) / 5) * 5;
 
@@ -167,13 +182,12 @@ export class TacticalRadar {
       if (x < -8 || x > w + 8) continue;
       ctx.moveTo(x, h - 10);
       ctx.lineTo(x, h);
-      const label = COMPASS_LABELS.get(normDeg) ?? String(normDeg).padStart(3, '0');
+      const label = COMPASS_TICK_LABELS.get(normDeg) ?? '000';
       ctx.fillStyle = COMPASS_LABELS.has(normDeg) ? '#ffe09e' : primary;
       ctx.fillText(label, x, 9);
     }
     ctx.stroke();
 
-    // Lair Helipad bearing diamond along upper rim
     if (helipadPos) {
       const hdx = helipadPos.x - heliState.position.x;
       const hdz = helipadPos.z - heliState.position.z;
@@ -196,8 +210,8 @@ export class TacticalRadar {
       }
     }
 
-    // Alive convoy truck bearing carets along top edge
-    for (const c of contacts) {
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i];
       if (c.destroyed) continue;
       const dx = c.x - heliState.position.x;
       const dz = c.z - heliState.position.z;
@@ -217,7 +231,6 @@ export class TacticalRadar {
       ctx.fill();
     }
 
-    // Fixed top-center lubber pointer (downward triangle)
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(cx, 8);
@@ -226,7 +239,6 @@ export class TacticalRadar {
     ctx.closePath();
     ctx.fill();
 
-    // Cached side edge fade masks
     if (this._fadeLeft) {
       ctx.fillStyle = this._fadeLeft;
       ctx.fillRect(1, 1, 22, h - 2);
@@ -236,7 +248,6 @@ export class TacticalRadar {
       ctx.fillRect(w - 22, 1, 21, h - 2);
     }
 
-    // Crisp inverted flight warning badge on top-left corner of compass tape
     if (heliState.inverted) {
       const bx = 5;
       const by = 3;
@@ -279,7 +290,6 @@ export class TacticalRadar {
 
     ctx.clearRect(0, 0, size, size);
 
-    // Circular CRT background
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -287,7 +297,6 @@ export class TacticalRadar {
     ctx.fill();
     ctx.clip();
 
-    // Phosphor rotating sweep trail (~36 deg wedge)
     const sweepStart = this.sweepAngle - Math.PI / 2;
     const wedgeSpan = (36 * Math.PI) / 180;
     for (let step = 0; step < 6; step++) {
@@ -304,7 +313,6 @@ export class TacticalRadar {
     }
     ctx.globalAlpha = 1;
 
-    // Bright leading sweep ray
     ctx.strokeStyle = primary;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
@@ -312,7 +320,7 @@ export class TacticalRadar {
     ctx.lineTo(cx + Math.cos(sweepStart) * radius, cy + Math.sin(sweepStart) * radius);
     ctx.stroke();
 
-    // Range rings (300m, 600m) + crosshairs
+    // Range rings at 1/3 and 2/3 of rangeMeters + crosshairs
     ctx.strokeStyle = primaryDim;
     ctx.lineWidth = 1;
     for (let i = 0; i < RADAR_RING_FRACS.length; i++) {
@@ -331,7 +339,6 @@ export class TacticalRadar {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
 
-    // Lair Helipad ("H")
     if (helipadPos) {
       this._projectLocal(heliState, cosY, sinY, radius, cx, cy, helipadPos.x, helipadPos.z);
       const { px, py } = this._proj;
@@ -347,7 +354,6 @@ export class TacticalRadar {
       ctx.fillText('H', px, py + 0.5);
     }
 
-    // Contacts: batch destroyed X wrecks in one path, then draw active haulers & AA gun-trucks
     ctx.strokeStyle = 'rgba(180, 130, 110, 0.45)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -363,9 +369,7 @@ export class TacticalRadar {
       ctx.moveTo(px + 2.5, py - 2.5);
       ctx.lineTo(px - 2.5, py + 2.5);
     }
-    if (hasDestroyed) {
-      ctx.stroke();
-    }
+    if (hasDestroyed) ctx.stroke();
 
     for (let i = 0; i < contacts.length; i++) {
       const c = contacts[i];
@@ -397,7 +401,7 @@ export class TacticalRadar {
       }
     }
 
-    // Center WindFox heading chevron
+    // Center Airwolf heading chevron
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(cx, cy - 5.5);
@@ -409,14 +413,12 @@ export class TacticalRadar {
 
     ctx.restore();
 
-    // Outer perimeter ring
     ctx.strokeStyle = primary;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Rotating N / E / S / W markers around perimeter (heading-up aligned)
     const headingDeg = (-yaw * 180) / Math.PI;
     ctx.font = 'bold 9px monospace';
     ctx.textAlign = 'center';

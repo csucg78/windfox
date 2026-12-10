@@ -1,3 +1,6 @@
+import { ASSETS } from '../core/constants.js';
+import { smoothstep } from '../world/worldUtils.js';
+
 const ZOOM_DURATION = 1.3;
 const HOLD_DURATION = 0.55;
 const DOCK_DURATION = 0.55;
@@ -9,20 +12,11 @@ function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function smoothstep(edge0, edge1, x) {
-  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
 /**
- * Subtly animated 1980s Airwolf tilted cyan-teal phosphor CRT vector grid
+ * Animated 1980s Airwolf tilted cyan-teal phosphor CRT vector grid
  * with the opening sequence optical pull-back and counter-roll logo reveal.
  */
 export class MenuGrid {
-  /**
-   * @param {HTMLCanvasElement|null} canvas
-   * @param {{ logoSrc?: string, dockTargetEl?: HTMLElement|null, onPhaseChange?: (phase: string) => void }} [options]
-   */
   constructor(canvas, options = {}) {
     this.canvas = canvas;
     this.ctx = canvas ? canvas.getContext('2d') : null;
@@ -34,9 +28,10 @@ export class MenuGrid {
     this.tiltAngle = 0.132;
     this._bgGradient = null;
 
-    this.logoSrc = options.logoSrc || './images/airwolf_logo.png';
+    this.logoSrc = options.logoSrc || ASSETS.AIRWOLF_LOGO;
     this.dockTargetEl = options.dockTargetEl || null;
-    this.onPhaseChange = typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
+    this.onPhaseChange =
+      typeof options.onPhaseChange === 'function' ? options.onPhaseChange : null;
 
     this.phase = 'settled';
     this.introTime = 0;
@@ -99,14 +94,9 @@ export class MenuGrid {
   _setPhase(nextPhase) {
     if (this.phase === nextPhase) return;
     this.phase = nextPhase;
-    if (this.onPhaseChange) {
-      this.onPhaseChange(nextPhase);
-    }
+    if (this.onPhaseChange) this.onPhaseChange(nextPhase);
   }
 
-  /**
-   * Starts or replays the 1984 opening sequence optical pull-back.
-   */
   playIntro() {
     this.introTime = 0;
     this.waitTime = 0;
@@ -114,46 +104,27 @@ export class MenuGrid {
     this.driftY = 0;
     this.sweepTime = 0;
     this.phase = 'zoom';
-    if (this.onPhaseChange) {
-      this.onPhaseChange('zoom');
-    }
+    if (this.onPhaseChange) this.onPhaseChange('zoom');
   }
 
-  /**
-   * Immediately settles the intro into the docked mission console state.
-   */
   skipIntro() {
     this.introTime = ZOOM_DURATION + HOLD_DURATION + DOCK_DURATION + DRIFT_RAMP_DURATION;
     this.waitTime = LOGO_WAIT_CAP;
     this._setPhase('settled');
   }
 
-  /**
-   * True while the full-screen zoom/hold sequence hides the mission console.
-   */
   isIntroActive() {
     return this.phase === 'zoom' || this.phase === 'hold';
   }
 
-  /**
-   * True until the logo has finished docking and the console is settled.
-   */
   isAnimatingIntro() {
     return this.phase !== 'settled';
   }
 
-  /**
-   * @returns {'zoom'|'hold'|'dock'|'settled'}
-   */
   getPhase() {
     return this.phase;
   }
 
-  /**
-   * Updates HiDPI backing buffer and caches radial CRT vignette gradient.
-   * @param {number} width
-   * @param {number} height
-   */
   resize(width, height) {
     if (!this.canvas || !this.ctx) return;
     this.width = Math.max(1, width);
@@ -174,10 +145,6 @@ export class MenuGrid {
     this._bgGradient = grad;
   }
 
-  /**
-   * Advances intro choreography, grid drift, & phosphor pulse and redraws.
-   * @param {number} dt Frame delta in seconds.
-   */
   update(dt = 0) {
     if (!this.ctx || this.width <= 0 || this.height <= 0) return;
     const clampedDt = Math.min(Math.max(dt || 0, 0), 0.05);
@@ -238,7 +205,6 @@ export class MenuGrid {
       this.sweepTime += clampedDt;
     }
 
-    // Matte dark charcoal CRT backdrop with radial edge falloff
     ctx.fillStyle = this._bgGradient || '#080b0e';
     ctx.fillRect(0, 0, w, h);
 
@@ -258,7 +224,6 @@ export class MenuGrid {
     ctx.rotate(gridAngle);
     ctx.globalCompositeOperation = 'lighter';
 
-    // Build all grid lines once into a path for 4-pass additive phosphor bloom
     ctx.beginPath();
     for (let x = startX; x <= endX; x += effectiveCell) {
       ctx.moveTo(x, -halfSpanY);
@@ -269,27 +234,22 @@ export class MenuGrid {
       ctx.lineTo(halfSpanX, y);
     }
 
-    // Pass 1: wide faint phosphor halation
     ctx.strokeStyle = 'rgba(42, 156, 188, 0.08)';
     ctx.lineWidth = 11.5 * lineScale;
     ctx.stroke();
 
-    // Pass 2: soft outer phosphor glow
     ctx.strokeStyle = 'rgba(58, 178, 210, 0.15)';
     ctx.lineWidth = 6.2 * lineScale;
     ctx.stroke();
 
-    // Pass 3: inner phosphor bloom
     ctx.strokeStyle = 'rgba(82, 198, 224, 0.28)';
     ctx.lineWidth = 2.8 * lineScale;
     ctx.stroke();
 
-    // Pass 4: soft luminous CRT beam core
     ctx.strokeStyle = 'rgba(128, 224, 242, 0.54)';
     ctx.lineWidth = 1.4 * lineScale;
     ctx.stroke();
 
-    // Pass 5: subtle traveling phosphor pulse during hold or ambient drift
     let sweepPos = null;
     if (this.phase === 'hold') {
       const holdU = Math.min(1, Math.max(0, (this.introTime - ZOOM_DURATION) / HOLD_DURATION));
@@ -344,7 +304,6 @@ export class MenuGrid {
 
     ctx.restore();
 
-    // Render hero / docking AIRWOLF logo sprite cleanly synchronized with camera plane
     if (this.phase !== 'settled' && this._logoSprite) {
       const heroW = Math.min(w * 0.56, 720);
       let drawX = cx;
@@ -380,9 +339,7 @@ export class MenuGrid {
 
       ctx.save();
       ctx.translate(drawX, drawY);
-      if (drawRoll !== 0) {
-        ctx.rotate(drawRoll);
-      }
+      if (drawRoll !== 0) ctx.rotate(drawRoll);
       ctx.drawImage(
         this._logoSprite,
         -spriteDrawW * 0.5,
@@ -392,5 +349,11 @@ export class MenuGrid {
       );
       ctx.restore();
     }
+  }
+
+  dispose() {
+    this._logoSprite = null;
+    this._logoImg = null;
+    this._bgGradient = null;
   }
 }

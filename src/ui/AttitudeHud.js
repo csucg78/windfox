@@ -1,12 +1,8 @@
-/**
- * 1980s CRT Phosphor Artificial Horizon / Pitch Ladder & 3D Flight Path Marker.
- * HiDPI Canvas 2D renderer with zero per-frame heap allocations or closures.
- */
+import { clamp } from '../world/worldUtils.js';
 
 const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
 
-// Pre-allocated pitch ladder rung table (no per-frame array allocations)
 const PITCH_RUNGS = [
   { deg: 90, label: '+90' },
   { deg: 60, label: '+60' },
@@ -24,15 +20,11 @@ const BANK_TICKS_DEG = [-60, -45, -30, -15, 0, 15, 30, 45, 60];
 const DASH_NEG = [5, 4];
 const DASH_NONE = [];
 
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
-
+/**
+ * 1980s CRT Phosphor Artificial Horizon / Pitch Ladder & 3D Flight Path Marker.
+ */
 export class AttitudeHud {
-  /**
-   * @param {HTMLCanvasElement|null} canvas
-   */
-  constructor(canvas) {
+  constructor(canvas, width = 0, height = 0) {
     this.canvas = canvas || null;
     this.ctx = this.canvas ? this.canvas.getContext('2d') : null;
     this.width = 0;
@@ -40,19 +32,15 @@ export class AttitudeHud {
     this.dpr = 1;
     this.smoothedAlpha = 0.22;
     this.lastHorizonAngle = 0;
-    this.lastTimestamp = 0;
     this.hasCleared = false;
 
-    if (typeof window !== 'undefined') {
+    if (width > 0 && height > 0) {
+      this.resize(width, height);
+    } else if (typeof window !== 'undefined') {
       this.resize(window.innerWidth || 1280, window.innerHeight || 720);
     }
   }
 
-  /**
-   * Resize backing buffer for crisp HiDPI rendering (DPR capped at 2).
-   * @param {number} width
-   * @param {number} height
-   */
   resize(width, height) {
     const w = Math.max(1, Math.round(width || 1));
     const h = Math.max(1, Math.round(height || 1));
@@ -74,11 +62,10 @@ export class AttitudeHud {
   }
 
   /**
-   * Render artificial horizon, roll bank arc, pitch ladder, and 3D FPM.
-   * @param {Object} heliState
-   * @param {string} [viewMode='external']
+   * Renders artificial horizon, roll bank arc, pitch ladder, and 3D FPM.
+   * Accepts `dt` explicitly so smoothing respects game pause & timestep.
    */
-  update(heliState, viewMode = 'external') {
+  update(dt, heliState, viewMode = 'external') {
     const ctx = this.ctx;
     if (!ctx) return;
 
@@ -86,12 +73,7 @@ export class AttitudeHud {
     const h = this.height;
     if (w <= 0 || h <= 0) return;
 
-    const now = typeof performance !== 'undefined' ? performance.now() : 0;
-    const dt =
-      this.lastTimestamp > 0 && now > this.lastTimestamp
-        ? Math.min(0.05, (now - this.lastTimestamp) * 0.001)
-        : 1 / 60;
-    this.lastTimestamp = now;
+    const stepDt = clamp(dt || 1 / 60, 0, 0.05);
 
     if (!heliState || heliState.crashed || (heliState.inLair && heliState.landed)) {
       if (!this.hasCleared) {
@@ -106,7 +88,6 @@ export class AttitudeHud {
     this.hasCleared = false;
     ctx.clearRect(0, 0, w, h);
 
-    // Extract aircraft basis vectors from quaternion orientation (or pitch/roll fallback)
     let fx = 0;
     let fy = 0;
     let fz = -1;
@@ -132,17 +113,14 @@ export class AttitudeHud {
       const qz = q.z * invQ;
       const qw = q.w * invQ;
 
-      // localRight = (1, 0, 0) rotated by q
       rx = 1 - 2 * (qy * qy + qz * qz);
       ry = 2 * (qx * qy + qw * qz);
       rz = 2 * (qx * qz - qw * qy);
 
-      // localUp = (0, 1, 0) rotated by q
       ux = 2 * (qx * qy - qw * qz);
       uy = 1 - 2 * (qx * qx + qz * qz);
       uz = 2 * (qy * qz + qw * qx);
 
-      // localFwd = (0, 0, -1) rotated by q
       fx = -2 * (qx * qz + qw * qy);
       fy = 2 * (qw * qx - qy * qz);
       fz = 2 * (qx * qx + qy * qy) - 1;
@@ -182,7 +160,6 @@ export class AttitudeHud {
     const fallbackPitch = Number.isFinite(heliState.pitch) ? heliState.pitch : pitchRad;
     const fallbackRoll = Number.isFinite(heliState.roll) ? heliState.roll : horizonAngle;
 
-    // Smart clutter fade: subtle at calm hover, full clarity during maneuvers/cockpit/acro/turbo
     const activeClutter =
       Math.abs(pitchRad) > 0.21 ||
       Math.abs(fallbackPitch) > 0.21 ||
@@ -195,9 +172,8 @@ export class AttitudeHud {
       Boolean(heliState.acroActive);
 
     const targetAlpha = activeClutter ? 0.84 : 0.22;
-    this.smoothedAlpha += (targetAlpha - this.smoothedAlpha) * (1 - Math.exp(-8.5 * dt));
+    this.smoothedAlpha += (targetAlpha - this.smoothedAlpha) * (1 - Math.exp(-8.5 * stepDt));
 
-    // 1980s CRT phosphor palette
     let strokeColor = '#4dff91';
     let dimColor = 'rgba(77, 255, 145, 0.52)';
     if (extremeG) {
@@ -226,10 +202,8 @@ export class AttitudeHud {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // 1. Roll Bank Arc near top
     this._drawBankArc(ctx, cx, cy, bankR, horizonAngle, strokeColor, dimColor);
 
-    // 2. Clipped Rotating Pitch Ladder + Horizon
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, ladderR, 0, Math.PI * 2);
@@ -238,20 +212,18 @@ export class AttitudeHud {
     ctx.translate(cx, cy);
     ctx.rotate(horizonAngle);
 
-    // Horizon line (0 deg) with center reticle gap
     const horizonHalfW = ladderR * 0.84;
     const centerGap = 32;
     ctx.lineWidth = 1.6;
     ctx.setLineDash(DASH_NONE);
     ctx.strokeStyle = strokeColor;
     ctx.beginPath();
-    const hy = pitchDeg * pxPerDeg; // -(0 - pitchDeg) * pxPerDeg
+    const hy = pitchDeg * pxPerDeg;
     if (Math.abs(hy) <= ladderR + 12) {
       ctx.moveTo(-horizonHalfW, hy);
       ctx.lineTo(-centerGap, hy);
       ctx.moveTo(centerGap, hy);
       ctx.lineTo(horizonHalfW, hy);
-      // Small downward horizon end ticks
       ctx.moveTo(-horizonHalfW, hy);
       ctx.lineTo(-horizonHalfW, hy + 6);
       ctx.moveTo(horizonHalfW, hy);
@@ -259,10 +231,9 @@ export class AttitudeHud {
     }
     ctx.stroke();
 
-    // Pitch rungs (+15..+90 solid, -15..-90 dashed)
     const rungOuter = clamp(ladderR * 0.44, 48, 76);
     const rungInner = 25;
-    ctx.font = 'bold 10px "SF Mono", Menlo, Monaco, Consolas, monospace';
+    ctx.font = 'bold 10px monospace';
     ctx.textBaseline = 'middle';
 
     for (let i = 0; i < PITCH_RUNGS.length; i++) {
@@ -283,7 +254,6 @@ export class AttitudeHud {
       ctx.lineTo(rungOuter, ryPos);
       ctx.stroke();
 
-      // Solid inward ticks pointing toward horizon
       ctx.setLineDash(DASH_NONE);
       ctx.beginPath();
       ctx.moveTo(-rungOuter, ryPos);
@@ -300,7 +270,6 @@ export class AttitudeHud {
 
     ctx.restore();
 
-    // 3. 3D Velocity Vector / Flight Path Marker (when speed > 6 m/s)
     const vel = heliState.velocity;
     const speed = Number.isFinite(heliState.speed) ? heliState.speed : 0;
     if (vel && speed > 6) {
@@ -330,13 +299,8 @@ export class AttitudeHud {
       ctx.rotate(horizonAngle);
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = strokeColor;
-      if (vFwd <= 0.6) {
-        ctx.setLineDash(DASH_NEG);
-      } else {
-        ctx.setLineDash(DASH_NONE);
-      }
+      ctx.setLineDash(vFwd <= 0.6 ? DASH_NEG : DASH_NONE);
 
-      // Circle + wings + vertical tail fin
       ctx.beginPath();
       ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
       ctx.moveTo(-14, 0);
@@ -349,7 +313,6 @@ export class AttitudeHud {
       ctx.restore();
     }
 
-    // 4. Inverted flight warning badge
     if (inverted) {
       ctx.save();
       const tagY = cy + 44;
@@ -361,7 +324,7 @@ export class AttitudeHud {
       ctx.strokeRect(cx - 21, tagY - 9, 42, 18);
 
       ctx.fillStyle = strokeColor;
-      ctx.font = 'bold 11px "SF Mono", Menlo, Monaco, Consolas, monospace';
+      ctx.font = 'bold 11px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('INV', cx, tagY + 0.5);
@@ -380,12 +343,10 @@ export class AttitudeHud {
     ctx.strokeStyle = dimColor;
     ctx.setLineDash(DASH_NONE);
 
-    // Arc span (-60 deg to +60 deg around top)
     ctx.beginPath();
     ctx.arc(cx, cy, radius, baseAngle - halfSpan, baseAngle + halfSpan);
     ctx.stroke();
 
-    // Tick marks at 0, ±15, ±30, ±45, ±60
     ctx.strokeStyle = strokeColor;
     ctx.beginPath();
     for (let i = 0; i < BANK_TICKS_DEG.length; i++) {
@@ -399,7 +360,6 @@ export class AttitudeHud {
     }
     ctx.stroke();
 
-    // Bank roll pointer triangle inside the arc
     const rawBankAngle = -horizonAngle;
     const maxPointer = 64 * DEG_TO_RAD;
     const clampedBank = clamp(rawBankAngle, -maxPointer, maxPointer);

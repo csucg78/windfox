@@ -1,6 +1,5 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// 7-segment beveled polygon geometry (viewBox 0 0 32 48, right margin for dp/deg)
 const SEG7_POLYS = {
   a: '6,4 22,4 24,6 21,8 7,8 4,6',
   b: '25,7 25,22 23,23.5 21,21.5 21,9 23.5,6.5',
@@ -26,7 +25,6 @@ const SEG7_MAP = {
   ' ': [],
 };
 
-// 14-segment starburst beveled polygon geometry (viewBox 0 0 32 48)
 const SEG14_POLYS = {
   a: '6,4 26,4 27.5,5.5 24.5,8 7.5,8 4.5,5.5',
   b: '28.5,6.5 28.5,22 26.5,23.5 24.5,21.5 24.5,9 27,6.5',
@@ -105,17 +103,8 @@ function createSvgElement(tag, attrs) {
 
 /**
  * 1980s beveled SVG 7-segment & 14-segment LED/VFD display renderer.
- * Renders unlit ghost segments at low opacity and updates DOM only when text changes.
  */
 export class SegmentDisplay {
-  /**
-   * @param {HTMLElement} container
-   * @param {Object} [options]
-   * @param {'7seg'|'14seg'} [options.mode='7seg']
-   * @param {number} [options.length=4] Fixed character cell count.
-   * @param {string} [options.initialText='']
-   * @param {boolean} [options.showDegreeDot=false] Include a degree dot indicator on 7-seg cells.
-   */
   constructor(container, options = {}) {
     const {
       mode = '7seg',
@@ -124,12 +113,14 @@ export class SegmentDisplay {
       showDegreeDot = false,
     } = options;
 
-    this.container = container;
+    this.container = container || null;
     this.mode = mode;
     this.length = length;
     this._lastText = null;
     this._cells = [];
     this._slots = Array.from({ length }, () => ({ ch: ' ', dp: false, deg: false }));
+
+    if (!this.container) return;
 
     this.container.classList.add('seg-display', `seg-${mode}`);
     this.container.innerHTML = '';
@@ -145,10 +136,7 @@ export class SegmentDisplay {
 
       const segList = [];
       for (const [segId, points] of Object.entries(polys)) {
-        const poly = createSvgElement('polygon', {
-          points,
-          class: 'seg-poly',
-        });
+        const poly = createSvgElement('polygon', { points, class: 'seg-poly' });
         svg.appendChild(poly);
         segList.push({ id: segId, el: poly, on: false });
       }
@@ -188,16 +176,10 @@ export class SegmentDisplay {
     }
   }
 
-  /**
-   * Updates the displayed characters & inline decimal/degree indicators.
-   * Short-circuits unchanged strings and unchanged individual cells.
-   * @param {string} rawText
-   */
   setText(rawText) {
+    if (!this.container) return;
     const text = String(rawText ?? '');
-    if (text === this._lastText) {
-      return;
-    }
+    if (text === this._lastText) return;
     this._lastText = text;
     this.container.setAttribute('aria-label', text.trim());
 
@@ -253,5 +235,13 @@ export class SegmentDisplay {
         cell.deg.classList.toggle('on', slot.deg);
       }
     }
+  }
+
+  dispose() {
+    if (this.container) {
+      this.container.innerHTML = '';
+    }
+    this._cells.length = 0;
+    this._lastText = null;
   }
 }

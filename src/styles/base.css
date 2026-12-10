@@ -1,0 +1,75 @@
+@font-face {
+  font-family: "Airwolf";
+  src: url("../assets/fonts/Airwolf.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font-display: "Airwolf", "SF Mono", "Menlo", "Monaco", "Consolas", monospace;
+  --font-display-color: #ffffff;
+  --font-display-shadow: 2px 2px 0 #000000;
+  --hud-green: #4dff91;
+  --hud-green-dim: rgba(77, 255, 145, 0.28);
+  --hud-amber: #ffb84d;
+  --hud-amber-dim: rgba(255, 184, 77, 0.35);
+  --hud-bg: rgba(6, 16, 12, 0.58);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #0b0810;
+  font-family: "SF Mono", "Menlo", "Monaco", "Consolas", monospace;
+  color: var(--hud-green);
+  user-select: none;
+}
+
+.airwolf-type {
+  font-family: var(--font-display);
+  font-weight: normal;
+  color: var(--font-display-color);
+  text-shadow: var(--font-display-shadow);
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 16px;
+  text-shadow: 0 0 8px rgba(77, 255, 145, 0.45);
+  transition: opacity 650ms ease;
+}
+
+.hud.is-intro-cinematic {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hud-panel {
+  background: rgba(4, 12, 9, 0.66);
+  border: 1px solid rgba(77, 255, 145, 0.22);
+  border-radius: 3px;
+  padding: 7px 10px;
+  box-shadow: inset 0 0 12px rgba(77, 255, 145, 0.06);
+  contain: layout style paint;
+}

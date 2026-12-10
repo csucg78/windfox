@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
     <title>AIRWOLF // Supersonic Tactical Rotorcraft</title>
-    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/styles/index.css" />
   </head>
   <body>
     <canvas id="game-canvas"></canvas>
@@ -15,6 +15,13 @@
       <div id="mission-intro-code" class="mission-intro-code">MISSION 01</div>
       <div id="mission-intro-title" class="mission-intro-title">JENSEN'S MISTAKE</div>
     </div>
+
+    <div
+      id="gamepad-status-banner"
+      class="hud-panel gamepad-status-banner is-hidden"
+      role="status"
+      aria-live="polite"
+    ></div>
 
     <div id="hud" class="hud">
       <div class="hud-top">
@@ -126,7 +133,7 @@
               <span id="hud-mission-status" class="telem-seg boost-status"></span>
             </div>
             <div class="mission-row">
-              <span class="telem-label">TRUCKS</span>
+              <span id="hud-mission-target-label" class="telem-label">TRUCKS</span>
               <div class="seg-bay seg-bay-mini">
                 <span id="hud-trucks-rem" class="telem-seg"></span>
                 <span id="hud-trucks-total" class="telem-unit">/ 6</span>
@@ -170,10 +177,13 @@
 
       <div id="hud-complete" class="hud-complete is-hidden">
         <div class="complete-kicker">MISSION COMPLETE</div>
-        <div class="complete-title">JENSEN'S MISTAKE</div>
-        <div class="complete-sub">CONVOY DESTROYED</div>
+        <div id="hud-complete-title" class="complete-title">JENSEN'S MISTAKE</div>
+        <div id="hud-complete-sub" class="complete-sub">CONVOY DESTROYED</div>
         <div id="hud-complete-stats" class="complete-stats">ILLEGAL GPUS VAPORIZED: 32,000 · TIME: 00:00</div>
-        <button id="hud-replay-btn" class="hud-replay-btn" type="button">PLAY AGAIN (P)</button>
+        <div class="complete-actions">
+          <button id="hud-next-mission-btn" class="hud-replay-btn hud-next-btn is-hidden" type="button">NEXT MISSION (N)</button>
+          <button id="hud-replay-btn" class="hud-replay-btn" type="button">MISSION CONSOLE (P)</button>
+        </div>
       </div>
 
       <div id="hud-crash" class="hud-panel hud-crash is-hidden">
@@ -210,29 +220,56 @@
             title="Show controls (~)"
           ><kbd>~</kbd> KEYS</button>
           <div id="hud-controls" class="hud-panel hud-controls">
-            <button
-              id="hud-controls-close"
-              class="hud-controls-close"
-              type="button"
-              aria-label="Close controls panel"
-              title="Hide controls (~)"
-            >×</button>
-            <span><kbd>W/S</kbd> FLY/PITCH</span>
-            <span><kbd>Q/E</kbd> ROLL</span>
-            <span><kbd>A/D</kbd> YAW</span>
-            <span><kbd>SPACE/SHIFT</kbd> ALT</span>
-            <span><kbd>HOLD F</kbd> TURBO</span>
-            <span><kbd>F+S</kbd> LOOP</span>
-            <span><kbd>F+Q/E</kbd> BARREL</span>
-            <span><kbd>CLIMB+Q/E</kbd> HAMMERHEAD</span>
-            <span><kbd>H</kbd> SAS/ACRO</span>
-            <span><kbd>B</kbd> MOUSE FLY</span>
-            <span><kbd>G</kbd> GEAR</span>
-            <span><kbd>LMB/J</kbd> GUNS</span>
-            <span><kbd>RMB/K</kbd> MISSILE</span>
-            <span><kbd>TAB</kbd> VIEW</span>
-            <span><kbd>M</kbd> AUDIO</span>
-            <span><kbd>ESC</kbd> MENU</span>
+            <div class="hud-controls-actions">
+              <button
+                id="hud-controls-mode"
+                class="hud-controls-mode"
+                type="button"
+                title="Switch to DualSense controls"
+              >PS5</button>
+              <button
+                id="hud-controls-close"
+                class="hud-controls-close"
+                type="button"
+                aria-label="Close controls panel"
+                title="Hide controls (~)"
+              >×</button>
+            </div>
+            <div id="hud-controls-kb" class="hud-controls-group">
+              <span><kbd>W/S</kbd> FLY/PITCH</span>
+              <span><kbd>Q/E</kbd> ROLL</span>
+              <span><kbd>A/D</kbd> YAW</span>
+              <span><kbd>SPACE/SHIFT</kbd> ALT</span>
+              <span><kbd>HOLD F</kbd> TURBO</span>
+              <span><kbd>F+S</kbd> LOOP</span>
+              <span><kbd>F+Q/E</kbd> BARREL</span>
+              <span><kbd>CLIMB+Q/E</kbd> HAMMERHEAD</span>
+              <span><kbd>H</kbd> SAS/ACRO</span>
+              <span><kbd>B</kbd> MOUSE FLY</span>
+              <span><kbd>G</kbd> GEAR</span>
+              <span><kbd>LMB/J</kbd> GUNS</span>
+              <span><kbd>RMB/K</kbd> MISSILE</span>
+              <span><kbd>TAB</kbd> VIEW</span>
+              <span><kbd>M</kbd> AUDIO</span>
+              <span><kbd>ESC</kbd> MENU</span>
+            </div>
+            <div id="hud-controls-ps" class="hud-controls-group is-hidden">
+              <span><kbd>L-STICK</kbd> PITCH/ROLL</span>
+              <span><kbd>R-STICK</kbd> YAW/LOOK</span>
+              <span><kbd>R2/L2</kbd> CLIMB/DESC</span>
+              <span><kbd>HOLD ✕</kbd> TURBO</span>
+              <span><kbd>○</kbd> GEAR</span>
+              <span><kbd>□</kbd> SAS/ACRO</span>
+              <span><kbd>△</kbd> VIEW</span>
+              <span><kbd>R1</kbd> GUNS</span>
+              <span><kbd>L1</kbd> MISSILE</span>
+              <span><kbd>L3</kbd> ACRO HOLD</span>
+              <span><kbd>R3</kbd> RESET CAM</span>
+              <span><kbd>D↑</kbd> WEAP BAY</span>
+              <span><kbd>D↓</kbd> ROTOR</span>
+              <span><kbd>D←</kbd> AUDIO</span>
+              <span><kbd>OPTIONS</kbd> PAUSE</span>
+            </div>
           </div>
         </div>
       </div>

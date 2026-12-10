@@ -1,227 +1,20 @@
 import * as THREE from 'three';
-import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
+import { disposeObject3D } from '../core/assets.js';
+import {
+  MV_PALETTE,
+  applyMonumentAtmosphericShader,
+  hash1D,
+  hash2D,
+  smoothstep,
+} from './worldUtils.js';
 
-function hash1D(n) {
-  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
-  return s - Math.floor(s);
-}
+const C_TALUS_BASE = MV_PALETTE.TALUS_BASE;
+const C_TALUS_DARK = MV_PALETTE.TALUS_DARK;
+const C_CLIFF_RED = MV_PALETTE.CLIFF_RED;
+const C_CLIFF_BUFF = MV_PALETTE.CLIFF_BUFF;
+const C_CLIFF_DARK = MV_PALETTE.CLIFF_DARK;
+const C_CAPROCK = MV_PALETTE.CAPROCK;
 
-function hash2D(ix, iz) {
-  const n = Math.sin(ix * 127.1 + iz * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-function smoothstep(edge0, edge1, x) {
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-  return t * t * (3 - 2 * t);
-}
-
-const C_TALUS_BASE = new THREE.Color(0xb0613e);
-const C_TALUS_DARK = new THREE.Color(0x843b2a);
-const C_CLIFF_RED = new THREE.Color(0xc7532d);
-const C_CLIFF_BUFF = new THREE.Color(0xdc824e);
-const C_CLIFF_DARK = new THREE.Color(0x6d2622);
-const C_CAPROCK = new THREE.Color(0xd69058);
-
-function tileNoise(u, v, freqU, freqV, seed = 0) {
-  const x = u * freqU;
-  const y = v * freqV;
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const x0 = ((ix % freqU) + freqU) % freqU;
-  const x1 = (x0 + 1) % freqU;
-  const y0 = ((iy % freqV) + freqV) % freqV;
-  const y1 = (y0 + 1) % freqV;
-  const a = hash2D(x0 + seed * 17, y0 + seed * 31);
-  const b = hash2D(x1 + seed * 17, y0 + seed * 31);
-  const c = hash2D(x0 + seed * 17, y1 + seed * 31);
-  const d = hash2D(x1 + seed * 17, y1 + seed * 31);
-  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-}
-
-/**
- * Converts a tileable [0..1] Float32 heightfield into a tangent-space RGB normal map
- * using a seamless 3x3 Sobel gradient filter (run once at load time).
- */
-function buildNormalMapFromHeightfield(heights, size, strength = 2.6) {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  const data = img.data;
-
-  const sample = (x, y) => {
-    const wx = ((x % size) + size) % size;
-    const wy = ((y % size) + size) % size;
-    return heights[wy * size + wx];
-  };
-
-  for (let py = 0; py < size; py++) {
-    for (let px = 0; px < size; px++) {
-      const tl = sample(px - 1, py - 1);
-      const t = sample(px, py - 1);
-      const tr = sample(px + 1, py - 1);
-      const l = sample(px - 1, py);
-      const r = sample(px + 1, py);
-      const bl = sample(px - 1, py + 1);
-      const b = sample(px, py + 1);
-      const br = sample(px + 1, py + 1);
-
-      const dX = (tr + 2 * r + br) - (tl + 2 * l + bl);
-      const dY = (bl + 2 * b + br) - (tl + 2 * t + tr);
-
-      let nx = -dX * strength;
-      let ny = -dY * strength;
-      let nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
-      nx *= invLen;
-      ny *= invLen;
-      nz *= invLen;
-
-      const idx = (py * size + px) * 4;
-      data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-      data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      data[idx + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-  const normalMap = new THREE.CanvasTexture(canvas);
-  normalMap.wrapS = THREE.RepeatWrapping;
-  normalMap.wrapT = THREE.RepeatWrapping;
-  normalMap.anisotropy = 4;
-  return normalMap;
-}
-
-/**
- * Shared Monument Valley shader hook: injects height-based valley haze and
- * directional Mie sunset inscattering vs cool twilight aerial perspective
- * via `patchAerialFogShader` (preserving dense cavern fog inside the Lair).
- * Also optionally applies dual-frequency (1x + 0.17x) anti-tiling detail blending.
- */
-export function applyMonumentAtmosphericShader(material, fogOrSunDir, { dualFreqDetail = true } = {}) {
-  const sharedUniforms =
-    fogOrSunDir && fogOrSunDir.uSunDir && fogOrSunDir.uAerialMix
-      ? fogOrSunDir
-      : createAerialFogUniforms(fogOrSunDir);
-  const cacheTag = dualFreqDetail ? 'mv-atmos-dual-v2' : 'mv-atmos-v2';
-  material.customProgramCacheKey = () => cacheTag;
-  material.onBeforeCompile = (shader) => {
-    patchAerialFogShader(shader, sharedUniforms);
-
-    if (dualFreqDetail) {
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <map_fragment>',
-          `#ifdef USE_MAP
-  vec4 mvMicroDiff = texture2D( map, vMapUv );
-  vec4 mvMacroDiff = texture2D( map, vMapUv * 0.17 + vec2(0.37, 0.21) );
-  vec4 sampledDiffuseColor = mix( mvMicroDiff, mvMacroDiff, 0.42 );
-  diffuseColor *= sampledDiffuseColor;
-#endif`
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#if defined( USE_NORMALMAP_TANGENTSPACE )
-  vec3 mvNMicro = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
-  vec3 mvNMacro = texture2D( normalMap, vNormalMapUv * 0.17 + vec2(0.37, 0.21) ).xyz * 2.0 - 1.0;
-  vec3 mapN = normalize( vec3( (mvNMicro.xy * 0.68 + mvNMacro.xy * 0.32) * normalScale, mvNMicro.z ) );
-  normal = normalize( tbn * mapN );
-#endif`
-        );
-    }
-  };
-}
-
-/**
- * Generates shared tileable procedural detail albedo + Sobel tangent-space RGB
- * normal maps for realistic Navajo sandstone cliffs and wind-rippled desert sand.
- */
-export function createDesertSurfaceTextures() {
-  const makePair = (mode) => {
-    const size = 512;
-    const albedoCanvas = document.createElement('canvas');
-    albedoCanvas.width = size;
-    albedoCanvas.height = size;
-    const aCtx = albedoCanvas.getContext('2d');
-    const aImg = aCtx.createImageData(size, size);
-    const aData = aImg.data;
-    const heights = new Float32Array(size * size);
-
-    const isCliff = mode === 'cliff';
-    for (let py = 0; py < size; py++) {
-      const v = py / size;
-      const strataB = Math.sin(v * Math.PI * 2 * 23 + 1.3) * 0.5 + 0.5;
-      for (let px = 0; px < size; px++) {
-        const u = px / size;
-        const idx = (py * size + px) * 4;
-
-        let heightVal;
-        let shade;
-        if (isCliff) {
-          const warp = (tileNoise(u, v, 6, 6, 1) - 0.5) * 0.08;
-          const vW = ((v + warp) % 1 + 1) % 1;
-          const ledge =
-            (Math.sin(vW * Math.PI * 2 * 11) * 0.5 + 0.5) * 0.5 +
-            (Math.sin(vW * Math.PI * 2 * 29 + 0.8) * 0.5 + 0.5) * 0.3 +
-            strataB * 0.2;
-          // Vertical erosion cracks & desert varnish streaks
-          const crack = tileNoise(u, v, 24, 5, 3);
-          const grit = tileNoise(u, v, 48, 48, 7) * 0.6 + tileNoise(u, v, 96, 96, 11) * 0.4;
-          heightVal = ledge * 0.56 + crack * 0.24 + grit * 0.2;
-          shade = 0.78 + ledge * 0.24 + (grit - 0.5) * 0.16 - (crack < 0.22 ? 0.14 : 0);
-        } else {
-          // Wind-rippled desert sand + fine alkali gravel & pebble speckles
-          const ripplePhase = (u * 14 + v * 5 + (tileNoise(u, v, 4, 4, 2) - 0.5) * 1.4) * Math.PI * 2;
-          const ripple = Math.sin(ripplePhase) * 0.5 + 0.5;
-          const coarse = tileNoise(u, v, 10, 10, 5);
-          const fine = tileNoise(u, v, 44, 44, 9);
-          const pebble = tileNoise(u, v, 96, 96, 13);
-          heightVal = ripple * 0.34 + coarse * 0.28 + fine * 0.24 + pebble * 0.14;
-          shade = 0.84 + (coarse - 0.5) * 0.18 + (ripple - 0.5) * 0.1 + (pebble - 0.5) * 0.14;
-        }
-
-        const r = Math.min(255, Math.max(0, Math.round(shade * 250)));
-        const g = Math.min(255, Math.max(0, Math.round(shade * (isCliff ? 242 : 246))));
-        const b = Math.min(255, Math.max(0, Math.round(shade * (isCliff ? 236 : 240))));
-        aData[idx] = r;
-        aData[idx + 1] = g;
-        aData[idx + 2] = b;
-        aData[idx + 3] = 255;
-
-        heights[py * size + px] = heightVal;
-      }
-    }
-
-    aCtx.putImageData(aImg, 0, 0);
-
-    const map = new THREE.CanvasTexture(albedoCanvas);
-    map.wrapS = THREE.RepeatWrapping;
-    map.wrapT = THREE.RepeatWrapping;
-    map.colorSpace = THREE.SRGBColorSpace;
-    map.anisotropy = 4;
-
-    const normalMap = buildNormalMapFromHeightfield(heights, size, isCliff ? 3.4 : 2.3);
-
-    return { map, normalMap };
-  };
-
-  return {
-    sand: makePair('sand'),
-    cliff: makePair('cliff'),
-  };
-}
-
-/**
- * Builds a single fluted, stratified Monument Valley sandstone pillar/butte
- * with a sweeping concave talus scree apron, sheer ribbed cliff face, and flat caprock.
- */
 function buildFlutedButteGeometry({
   topRadiusX,
   topRadiusZ,
@@ -237,7 +30,6 @@ function buildFlutedButteGeometry({
 }) {
   const rings = heightSegments + 1;
   const cols = radialSegments;
-  // Side vertices + top cap center + top cap ring
   const sideVertCount = rings * cols;
   const topCenterIdx = sideVertCount;
   const topRingStart = sideVertCount + 1;
@@ -250,7 +42,6 @@ function buildFlutedButteGeometry({
 
   const scratch = new THREE.Color();
 
-  // Precompute angular fluting & organic faceted silhouette per radial column
   const colAngle = new Float32Array(cols);
   const colFlute = new Float32Array(cols);
   const colCliffJitter = new Float32Array(cols);
@@ -265,22 +56,16 @@ function buildFlutedButteGeometry({
       Math.sin(theta * 3 + seed * 1.7) * 0.15;
     colFlute[c] = 1 + harmonic * fluteDepth;
     colCliffJitter[c] = (hash1D(c * 13.7 + seed * 41.3) - 0.5) * 0.1;
-    // Vertical desert varnish dark streaks on selected cliff ribs
     colVarnish[c] = hash1D(c * 29.1 + seed * 17.9) > 0.62 ? 0.14 : 0.0;
   }
 
   for (let r = 0; r < rings; r++) {
-    const t = r / heightSegments; // 0 = base, 1 = flat caprock top
+    const t = r / heightSegments;
     const y = t * height;
 
-    // Monument Valley signature profile:
-    // 0..talusRatio: sweeping concave scree apron flaring wide at base
-    // talusRatio..0.94: near-vertical sheer sandstone cliff with subtle horizontal ledges
-    // 0.94..1.0: crisp beveled caprock rim
-    let blend; // 0 = baseRadius, 1 = topRadius
+    let blend;
     if (t < talusRatio) {
       const u = t / talusRatio;
-      // Concave exponential-like talus flare
       blend = Math.pow(u, 0.58) * 0.84;
     } else if (t < 0.94) {
       const u = (t - talusRatio) / (0.94 - talusRatio);
@@ -293,11 +78,8 @@ function buildFlutedButteGeometry({
 
     const rx = baseRadiusX + (topRadiusX - baseRadiusX) * blend;
     const rz = baseRadiusZ + (topRadiusZ - baseRadiusZ) * blend;
-
-    // Stronger vertical fluting on cliff walls, softer gully ridges on talus apron
     const fluteWeight = t < talusRatio ? 0.55 + 0.45 * (t / talusRatio) : 1.0;
 
-    // Horizontal Navajo sandstone sedimentary strata band
     const strataA = Math.sin(y * 0.28 + seed * 4.0) * 0.5 + 0.5;
     const strataB = Math.sin(y * 0.72 - seed * 2.3) * 0.5 + 0.5;
     const strata = strataA * 0.65 + strataB * 0.35;
@@ -307,22 +89,21 @@ function buildFlutedButteGeometry({
       const theta = colAngle[c];
       const radMult =
         1 + (colFlute[c] - 1) * fluteWeight + colCliffJitter[c] * (t < talusRatio ? 0.4 : 0.9);
-      // Slight gully grooves in the talus skirt
       const talusGully =
-        t < talusRatio ? 1 + Math.sin(theta * (fluteFreq + 4) + seed) * 0.06 * (1 - t / talusRatio) : 1;
+        t < talusRatio
+          ? 1 + Math.sin(theta * (fluteFreq + 4) + seed) * 0.06 * (1 - t / talusRatio)
+          : 1;
 
       const x = Math.cos(theta) * rx * radMult * talusGully;
       const z = Math.sin(theta) * rz * radMult * talusGully;
-      // Slight natural unevenness on the caprock rim
       const yOffset = r === rings - 1 ? Math.sin(theta * 3 + seed) * (height * 0.012) : 0;
 
       positions[idx * 3] = x;
       positions[idx * 3 + 1] = y + yOffset;
       positions[idx * 3 + 2] = z;
       uvs[idx * 2] = (c / cols) * Math.max(2, Math.round((baseRadiusX + baseRadiusZ) * 0.045));
-      uvs[idx * 2 + 1] = (y / 38);
+      uvs[idx * 2 + 1] = y / 38;
 
-      // Color by elevation zone + sedimentary strata + vertical desert varnish
       if (t < talusRatio) {
         const u = t / talusRatio;
         scratch.copy(C_TALUS_BASE).lerp(C_TALUS_DARK, u * 0.45 + strata * 0.25);
@@ -333,7 +114,6 @@ function buildFlutedButteGeometry({
         } else if (strata < 0.32) {
           scratch.lerp(C_CLIFF_DARK, (0.32 - strata) * 1.7);
         }
-        // Subtle vertical dark desert-varnish streaks on cliff face
         if (colVarnish[c] > 0) {
           scratch.lerp(C_CLIFF_DARK, colVarnish[c] * smoothstep(talusRatio, 0.75, t));
         }
@@ -342,7 +122,6 @@ function buildFlutedButteGeometry({
         scratch.copy(C_CLIFF_BUFF).lerp(C_CAPROCK, u);
       }
 
-      // Baked base-seam, talus-gully & recessed cliff-flute ambient occlusion (~20% darkening in crevices)
       const baseAo = 0.78 + 0.22 * smoothstep(0.0, 0.18, t);
       const gullyAo = 1.0 - Math.max(0, 1.0 - colFlute[c]) * 0.72;
       const talusGrooveAo = t < talusRatio ? 1.0 - Math.max(0, 1.0 - talusGully) * 2.2 : 1.0;
@@ -355,7 +134,6 @@ function buildFlutedButteGeometry({
     }
   }
 
-  // Side faces
   for (let r = 0; r < heightSegments; r++) {
     for (let c = 0; c < cols; c++) {
       const nextC = (c + 1) % cols;
@@ -368,7 +146,6 @@ function buildFlutedButteGeometry({
     }
   }
 
-  // Flat caprock top (duplicated ring so flatShading gives a crisp rim edge)
   positions[topCenterIdx * 3] = 0;
   positions[topCenterIdx * 3 + 1] = height;
   positions[topCenterIdx * 3 + 2] = 0;
@@ -406,10 +183,6 @@ function buildFlutedButteGeometry({
   return geo;
 }
 
-/**
- * Computes the analytical elevation of a single fluted pillar at local (lx, lz)
- * so helicopter terrain collision and radar altitude match the 3D monuments.
- */
 function samplePillarHeight(lx, lz, pillar) {
   const nx = lx / pillar.baseRadiusX;
   const nz = lz / pillar.baseRadiusZ;
@@ -424,7 +197,6 @@ function samplePillarHeight(lx, lz, pillar) {
   if (rBase <= topRatio) {
     return pillar.height;
   }
-  // Steep cliff drop from topRatio -> talusEdge, then sweeping concave talus apron to 1.0
   const talusEdge = topRatio + (1 - topRatio) * 0.22;
   if (rBase <= talusEdge) {
     const u = (rBase - topRatio) / Math.max(0.001, talusEdge - topRatio);
@@ -446,7 +218,7 @@ export function createMonumentValleyScenery(
   sampleEastCanyonZ,
   sampleWestCanyonZ,
   surfaceTextures = null,
-  sunDir = null
+  aerialFogUniforms = null
 ) {
   const monumentsGroup = new THREE.Group();
   scene.add(monumentsGroup);
@@ -461,11 +233,10 @@ export function createMonumentValleyScenery(
     metalness: 0.02,
     flatShading: false,
   });
-  if (sunDir) {
-    applyMonumentAtmosphericShader(monumentMat, sunDir, { dualFreqDetail: true });
+  if (aerialFogUniforms) {
+    applyMonumentAtmosphericShader(monumentMat, aerialFogUniforms, { dualFreqDetail: true });
   }
 
-  // Safety check: keep monuments strictly clear of the Lair and all three convoy roads
   function isClearOfCorridors(x, z, padRadius) {
     const distOrigin = Math.hypot(x, z);
     if (distOrigin < 125 + padRadius) return false;
@@ -482,12 +253,11 @@ export function createMonumentValleyScenery(
     return true;
   }
 
-  // Collision/elevation records for fast sampleHeight(x, z)
   const formationRecords = [];
 
   function addFormation(spec) {
     const { x, z, type, scale = 1.0, yaw = 0, seed = 1.0 } = spec;
-    const baseY = sampleDesertHeight(x, z) - 3.5; // Embed slightly so talus meets terrain seamlessly
+    const baseY = sampleDesertHeight(x, z) - 3.5;
 
     const group = new THREE.Group();
     group.position.set(x, baseY, z);
@@ -496,7 +266,6 @@ export function createMonumentValleyScenery(
     const pillars = [];
 
     if (type === 'mitten') {
-      // Iconic Monument Valley Mitten Butte: tall fluted main block + flanking "thumb" spire
       const mainSpec = {
         topRadiusX: 30 * scale,
         topRadiusZ: 18 * scale,
@@ -540,7 +309,6 @@ export function createMonumentValleyScenery(
       pillars.push({ ox: 0, oz: 0, ...mainSpec });
       pillars.push({ ox: thumbOffsetX, oz: thumbOffsetZ, ...thumbSpec });
     } else if (type === 'spires') {
-      // Three Sisters / Totem Pole cluster of slender vertical sandstone needles on a talus pedestal
       const spireConfigs = [
         { ox: -16 * scale, oz: -4 * scale, rx: 7.5 * scale, rz: 6.5 * scale, br: 32 * scale, h: 108 * scale, s: seed },
         { ox: 4 * scale, oz: 6 * scale, rx: 6.2 * scale, rz: 5.8 * scale, br: 28 * scale, h: 94 * scale, s: seed + 7.1 },
@@ -568,7 +336,6 @@ export function createMonumentValleyScenery(
         pillars.push({ ox: sc.ox, oz: sc.oz, ...pSpec });
       }
     } else if (type === 'mesa') {
-      // Broad flat-topped Monument Valley table mesa (like Sentinel / Mitchell Mesa)
       const mesaSpec = {
         topRadiusX: 66 * scale,
         topRadiusZ: 42 * scale,
@@ -588,7 +355,6 @@ export function createMonumentValleyScenery(
       group.add(mesh);
       pillars.push({ ox: 0, oz: 0, ...mesaSpec });
     } else {
-      // Classic Merrick / Castle Butte monolith
       const butteSpec = {
         topRadiusX: 28 * scale,
         topRadiusZ: 24 * scale,
@@ -613,7 +379,6 @@ export function createMonumentValleyScenery(
     group.updateMatrix();
     monumentsGroup.add(group);
 
-    // Compute bounding radius for fast rejection in sampleHeight
     let maxR = 0;
     for (const p of pillars) {
       const r = Math.hypot(p.ox, p.oz) + Math.max(p.baseRadiusX, p.baseRadiusZ);
@@ -631,24 +396,17 @@ export function createMonumentValleyScenery(
     });
   }
 
-  // 1. Curated signature Monument Valley vista framing the Airwolf Lair & North/East/West valleys
   const heroSpecs = [
-    // Iconic West & East Mitten Buttes framing the northern approach right out of the Lair!
     { x: -255, z: -430, type: 'mitten', scale: 1.15, yaw: 0.32, seed: 1.4 },
     { x: 265, z: -520, type: 'mitten', scale: 1.22, yaw: -0.45, seed: 2.9 },
-    // Merrick-style grand monolith further up the north valley
     { x: -340, z: -920, type: 'butte', scale: 1.28, yaw: 0.85, seed: 4.2 },
-    // Three Sisters spire cluster silhouetted on the northeastern ridge
     { x: 380, z: -840, type: 'spires', scale: 1.12, yaw: -0.25, seed: 5.8 },
-    // Broad Sentinel-style flat-topped mesas anchoring the left and right valley horizons
     { x: -560, z: -310, type: 'mesa', scale: 1.18, yaw: 0.22, seed: 7.3 },
     { x: 540, z: -460, type: 'mesa', scale: 1.12, yaw: -0.58, seed: 8.6 },
-    // Southern & Western flanks visible when orbiting or flying West/East canyons
     { x: -330, z: 320, type: 'mitten', scale: 1.05, yaw: 1.95, seed: 10.1 },
     { x: 310, z: 270, type: 'butte', scale: 1.1, yaw: -1.1, seed: 11.4 },
     { x: 520, z: 95, type: 'spires', scale: 1.05, yaw: 0.72, seed: 12.8 },
     { x: -520, z: -680, type: 'spires', scale: 1.08, yaw: 1.15, seed: 14.3 },
-    // Distant dramatic deep-valley monuments along the north/east/west routes
     { x: 290, z: -1320, type: 'mitten', scale: 1.32, yaw: -0.65, seed: 16.5 },
     { x: -320, z: -1460, type: 'mesa', scale: 1.25, yaw: 0.48, seed: 18.2 },
     { x: 760, z: -480, type: 'butte', scale: 1.22, yaw: -0.3, seed: 20.7 },
@@ -668,7 +426,6 @@ export function createMonumentValleyScenery(
     }
   }
 
-  // 2. Outer Monument Valley horizon ring (1200m - 2200m) for rich panoramic silhouettes
   const ringTypes = ['butte', 'mitten', 'mesa', 'spires'];
   for (let i = 0; i < 20; i++) {
     const angle = (i / 20) * Math.PI * 2 + (hash1D(i * 19.7 + 3.1) - 0.5) * 0.22;
@@ -700,7 +457,7 @@ export function createMonumentValleyScenery(
     placedCenters.push({ x, z, r: pad + 50 });
   }
 
-  // 3. Instanced Monument Valley sagebrush/creosote desert scrub tufts across the valley floor
+  // Instanced desert sagebrush scrub
   const scrubGeo = new THREE.IcosahedronGeometry(0.95, 1);
   const scrubPos = scrubGeo.attributes.position;
   for (let i = 0; i < scrubPos.count; i++) {
@@ -717,8 +474,8 @@ export function createMonumentValleyScenery(
     metalness: 0.0,
     flatShading: false,
   });
-  if (sunDir) {
-    applyMonumentAtmosphericShader(scrubMat, sunDir, { dualFreqDetail: false });
+  if (aerialFogUniforms) {
+    applyMonumentAtmosphericShader(scrubMat, aerialFogUniforms, { dualFreqDetail: false });
   }
 
   const SCRUB_MAX = 720;
@@ -740,13 +497,12 @@ export function createMonumentValleyScenery(
     const x = Math.cos(a) * r;
     const z = Math.sin(a) * r;
 
-    // Keep off the immediate dirt tire tracks
     if (z < 60 && Math.abs(x - sampleCanyonCenterX(z)) < 16) continue;
     if (x > 80 && Math.abs(z - sampleEastCanyonZ(x)) < 16) continue;
     if (x < -80 && Math.abs(z - sampleWestCanyonZ(x)) < 16) continue;
 
     const y = sampleDesertHeight(x, z);
-    if (y > 9.5) continue; // Only on the flat valley floor & lower skirts
+    if (y > 9.5) continue;
 
     const s = 0.65 + hash2D(Math.floor(x), Math.floor(z)) * 1.35;
     tmpPos.set(x, y + 0.18 * s, z);
@@ -774,9 +530,12 @@ export function createMonumentValleyScenery(
     scrubMesh.matrixAutoUpdate = false;
     scrubMesh.updateMatrix();
     monumentsGroup.add(scrubMesh);
+  } else {
+    scrubGeo.dispose();
+    scrubMat.dispose();
   }
 
-  // 4. Instanced red sandstone boulders & talus outcrops around valley margins (with baked base AO)
+  // Instanced sandstone boulders
   const rockGeo = new THREE.IcosahedronGeometry(1.6, 2);
   const rockPos = rockGeo.attributes.position;
   const rockVertColors = new Float32Array(rockPos.count * 3);
@@ -805,8 +564,8 @@ export function createMonumentValleyScenery(
     metalness: 0.02,
     flatShading: false,
   });
-  if (sunDir) {
-    applyMonumentAtmosphericShader(rockMat, sunDir, { dualFreqDetail: false });
+  if (aerialFogUniforms) {
+    applyMonumentAtmosphericShader(rockMat, aerialFogUniforms, { dualFreqDetail: false });
   }
 
   const ROCK_MAX = 190;
@@ -853,12 +612,11 @@ export function createMonumentValleyScenery(
     rockMesh.matrixAutoUpdate = false;
     rockMesh.updateMatrix();
     monumentsGroup.add(rockMesh);
+  } else {
+    rockGeo.dispose();
+    rockMat.dispose();
   }
 
-  /**
-   * Returns the highest Monument Valley formation elevation at world (x, z),
-   * or -Infinity if (x, z) is outside all formations.
-   */
   function sampleHeight(x, z) {
     let maxY = -Infinity;
     for (let i = 0; i < formationRecords.length; i++) {
@@ -867,7 +625,6 @@ export function createMonumentValleyScenery(
       const dz = z - f.z;
       if (dx * dx + dz * dz >= f.boundRSq) continue;
 
-      // Rotate into formation local space
       const lx = dx * f.cosY - dz * f.sinY;
       const lz = dx * f.sinY + dz * f.cosY;
 
@@ -886,5 +643,13 @@ export function createMonumentValleyScenery(
   return {
     group: monumentsGroup,
     sampleHeight,
+    dispose() {
+      scene.remove(monumentsGroup);
+      disposeObject3D(monumentsGroup, {
+        disposeGeometries: true,
+        disposeMaterials: true,
+        disposeTextures: false,
+      });
+    },
   };
 }

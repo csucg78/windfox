@@ -1,17 +1,17 @@
+import { ASSETS } from '../core/constants.js';
+
 /**
  * Streaming HTMLAudio player for the Airwolf opening menu theme.
- * Decoupled from the in-flight Web Audio graph so helicopter sound suspension
- * on the menu never interrupts menu music, while honoring shared mute state
- * and browser autoplay restrictions.
+ * Decoupled from DOM IDs and keybindings via an optional `ignoreGesture` predicate.
  */
 export class MenuMusic {
-  /**
-   * @param {{ src?: string, volume?: number, onStateChange?: () => void }} [options]
-   */
   constructor(options = {}) {
-    this.src = options.src || './audio/airwolf_theme.m4a';
+    this.src = options.src || ASSETS.AIRWOLF_THEME;
     this.baseVolume = typeof options.volume === 'number' ? options.volume : 0.52;
-    this.onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null;
+    this.onStateChange =
+      typeof options.onStateChange === 'function' ? options.onStateChange : null;
+    this.ignoreGesture =
+      typeof options.ignoreGesture === 'function' ? options.ignoreGesture : null;
 
     this.active = false;
     this.muted = false;
@@ -36,9 +36,7 @@ export class MenuMusic {
   }
 
   _notify() {
-    if (this.onStateChange) {
-      this.onStateChange();
-    }
+    if (this.onStateChange) this.onStateChange();
   }
 
   _cancelFade() {
@@ -110,41 +108,23 @@ export class MenuMusic {
       return;
     }
     if (this._playPending) return;
-    if (event && (event.type === 'pointerdown' || event.type === 'touchstart' || event.type === 'click')) {
-      const target = event.target;
-      if (target && typeof target.closest === 'function' && target.closest('#opt-audio-btn')) {
-        return;
-      }
-    }
-    if (event && event.type === 'keydown' && event.code === 'KeyM') {
+    if (this.ignoreGesture && this.ignoreGesture(event)) {
       return;
     }
     this.start();
   }
 
-  /**
-   * Synchronously unlocks the HTMLAudio element inside a user gesture (e.g.
-   * before an async password check) so subsequent start() isn't blocked by
-   * browser autoplay policy.
-   */
   prime() {
     if (this.muted || !this.audio || !this.audio.paused) return;
     this.audio.volume = 0;
     try {
       const p = this.audio.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {});
-      }
+      if (p && typeof p.catch === 'function') p.catch(() => {});
     } catch {
       // Ignore if blocked
     }
   }
 
-  /**
-   * Starts or resumes looping playback while on the opening menu.
-   * Handles browser autoplay blocks by waiting silently for the next user gesture.
-   * @param {{ reset?: boolean }} [options]
-   */
   start({ reset = false } = {}) {
     this.active = true;
     if (!this.audio) return;
@@ -195,9 +175,7 @@ export class MenuMusic {
     if (playResult && typeof playResult.then === 'function') {
       playResult
         .then(() => {
-          if (token === this._playToken) {
-            this._playPending = false;
-          }
+          if (token === this._playToken) this._playPending = false;
           if (!this.active || this.muted) {
             this.audio.pause();
             this.audio.volume = 0;
@@ -230,10 +208,6 @@ export class MenuMusic {
     }
   }
 
-  /**
-   * Fades out cleanly when leaving the opening menu and rewinds to start.
-   * @param {number} [fadeOutMs]
-   */
   stop(fadeOutMs = 320) {
     this.active = false;
     this.awaitingGesture = false;
@@ -275,10 +249,19 @@ export class MenuMusic {
     });
   }
 
-  /**
-   * Synchronizes shared game mute state with the menu theme player.
-   * @param {boolean} muted
-   */
+  pauseForVisibility() {
+    if (this.audio && !this.audio.paused) {
+      this._cancelFade();
+      this.audio.pause();
+    }
+  }
+
+  resumeFromVisibility() {
+    if (this.active && !this.muted) {
+      this.start();
+    }
+  }
+
   setMuted(muted) {
     const nextMuted = Boolean(muted);
     this.muted = nextMuted;
@@ -302,6 +285,14 @@ export class MenuMusic {
       this.start();
     } else {
       this._notify();
+    }
+  }
+
+  dispose() {
+    this.stop(0);
+    if (this.audio) {
+      this.audio.src = '';
+      this.audio = null;
     }
   }
 }
