@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CHUNK_SIZE } from '../core/constants.js';
 import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
 import { createChunkStreamer } from './chunkStreamer.js';
+import { buildHawkeCabinAndDock } from './hawkeCabin.js';
 import { SUN_DIRECTION, createSunsetSkyDome } from './sky.js';
 import { clamp, fbm, hash2D, smoothstep } from './worldUtils.js';
 
@@ -315,215 +316,6 @@ function createAlpineWaterMaterial(sunDir, fogColor) {
     depthWrite: true,
     fog: false,
   });
-}
-
-function buildHawkeCabinAndDock(scene, aerialFogUniforms) {
-  const cabinRoot = new THREE.Group();
-  cabinRoot.name = 'Hawke_Lakeside_Cabin';
-  scene.add(cabinRoot);
-
-  const disposables = [];
-  const track = (item) => {
-    disposables.push(item);
-    return item;
-  };
-
-  const logMat = applyFog(
-    track(new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.88, metalness: 0.04 }))
-  );
-  const darkTimberMat = applyFog(
-    track(new THREE.MeshStandardMaterial({ color: 0x3b2a1d, roughness: 0.9, metalness: 0.05 }))
-  );
-  const roofMat = applyFog(
-    track(new THREE.MeshStandardMaterial({ color: 0x2c2e31, roughness: 0.86, metalness: 0.08 }))
-  );
-  const stoneMat = applyFog(
-    track(new THREE.MeshStandardMaterial({ color: 0x6f6e6a, roughness: 0.94, metalness: 0.02 }))
-  );
-  const glowWindowMat = applyFog(
-    track(
-      new THREE.MeshStandardMaterial({
-        color: 0xffd088,
-        emissive: 0xffa842,
-        emissiveIntensity: 0.85,
-        roughness: 0.35,
-      })
-    )
-  );
-  const boatMat = applyFog(
-    track(new THREE.MeshStandardMaterial({ color: 0x7c4f31, roughness: 0.8, metalness: 0.05 }))
-  );
-
-  function applyFog(mat) {
-    patchMaterialFog(mat);
-    return mat;
-  }
-
-  function patchMaterialFog(mat) {
-    mat.customProgramCacheKey = () => 'lake-cabin-fog-v1';
-    mat.onBeforeCompile = (shader) => {
-      patchAerialFogShader(shader, aerialFogUniforms);
-    };
-    return mat;
-  }
-
-  // Place Hawke's cabin near northwest edge of grassy clearing facing Lake Hemet
-  const cabinX = -26;
-  const cabinZ = -18;
-  const cabinBaseY = Math.max(1.8, sampleLakeHeight(cabinX, cabinZ));
-  const cabinYaw = Math.atan2(-(LAKE_CX - cabinX), -(LAKE_CZ - cabinZ));
-
-  const cabinGroup = new THREE.Group();
-  cabinGroup.position.set(cabinX, cabinBaseY, cabinZ);
-  cabinGroup.rotation.y = cabinYaw;
-  cabinRoot.add(cabinGroup);
-
-  // Foundation stone plinth
-  const baseGeo = track(new THREE.BoxGeometry(10.6, 1.4, 7.6));
-  const baseMesh = new THREE.Mesh(baseGeo, stoneMat);
-  baseMesh.position.y = 0.2;
-  cabinGroup.add(baseMesh);
-
-  // Main cedar log body (-Z faces lake)
-  const wallGeo = track(new THREE.BoxGeometry(9.6, 3.8, 6.6));
-  const wallMesh = new THREE.Mesh(wallGeo, logMat);
-  wallMesh.position.y = 2.6;
-  wallMesh.castShadow = true;
-  wallMesh.receiveShadow = true;
-  cabinGroup.add(wallMesh);
-
-  // Pitched A-frame timber roof
-  const roofPanelGeo = track(new THREE.BoxGeometry(11.0, 0.28, 4.7));
-  const roofFront = new THREE.Mesh(roofPanelGeo, roofMat);
-  roofFront.position.set(0, 5.55, -2.05);
-  roofFront.rotation.x = -0.44;
-  roofFront.castShadow = true;
-  const roofBack = new THREE.Mesh(roofPanelGeo, roofMat);
-  roofBack.position.set(0, 5.55, 2.05);
-  roofBack.rotation.x = 0.44;
-  roofBack.castShadow = true;
-  cabinGroup.add(roofFront, roofBack);
-
-  // Front lakeside covered porch & timber support posts
-  const porchDeckGeo = track(new THREE.BoxGeometry(9.6, 0.32, 2.6));
-  const porchDeck = new THREE.Mesh(porchDeckGeo, darkTimberMat);
-  porchDeck.position.set(0, 0.9, -4.4);
-  cabinGroup.add(porchDeck);
-
-  const postGeo = track(new THREE.CylinderGeometry(0.14, 0.16, 3.2, 6));
-  for (const px of [-4.2, -1.5, 1.5, 4.2]) {
-    const post = new THREE.Mesh(postGeo, darkTimberMat);
-    post.position.set(px, 2.5, -5.3);
-    cabinGroup.add(post);
-  }
-
-  // Glowing cabin windows overlooking the lake
-  const winGeo = track(new THREE.BoxGeometry(1.5, 1.25, 0.14));
-  for (const wx of [-2.8, 2.8]) {
-    const win = new THREE.Mesh(winGeo, glowWindowMat);
-    win.position.set(wx, 2.75, -3.32);
-    cabinGroup.add(win);
-  }
-  const doorGeo = track(new THREE.BoxGeometry(1.25, 2.35, 0.15));
-  const door = new THREE.Mesh(doorGeo, darkTimberMat);
-  door.position.set(0, 2.2, -3.32);
-  cabinGroup.add(door);
-
-  // River-stone chimney on east gable
-  const chimneyGeo = track(new THREE.BoxGeometry(1.4, 7.6, 1.4));
-  const chimney = new THREE.Mesh(chimneyGeo, stoneMat);
-  chimney.position.set(4.8, 3.8, 0.6);
-  cabinGroup.add(chimney);
-
-  // Timber boat pier extending out onto Lake Hemet
-  const dirToLakeX = Math.sin(-cabinYaw);
-  const dirToLakeZ = Math.cos(-cabinYaw);
-  const pierGroup = new THREE.Group();
-  // Cabin local -Z points toward lake, so world forward is (-sin(yaw), -cos(yaw))
-  const fwdX = -Math.sin(cabinYaw);
-  const fwdZ = -Math.cos(cabinYaw);
-  const pierStartX = cabinX + fwdX * 14;
-  const pierStartZ = cabinZ + fwdZ * 14;
-  pierGroup.position.set(pierStartX, 0.72, pierStartZ);
-  pierGroup.rotation.y = cabinYaw;
-  cabinRoot.add(pierGroup);
-
-  const deckGeo = track(new THREE.BoxGeometry(3.2, 0.24, 24));
-  const pierDeck = new THREE.Mesh(deckGeo, darkTimberMat);
-  pierDeck.position.set(0, 0, -10);
-  pierGroup.add(pierDeck);
-
-  const pilingGeo = track(new THREE.CylinderGeometry(0.16, 0.18, 5.0, 6));
-  for (let pz = -1; pz >= -21; pz -= 4.0) {
-    for (const px of [-1.35, 1.35]) {
-      const piling = new THREE.Mesh(pilingGeo, logMat);
-      piling.position.set(px, -2.1, pz);
-      pierGroup.add(piling);
-    }
-  }
-
-  // Hawke's wooden bench at the end of the dock (cello spot)
-  const benchGeo = track(new THREE.BoxGeometry(1.8, 0.42, 0.65));
-  const bench = new THREE.Mesh(benchGeo, logMat);
-  bench.position.set(0.5, 0.32, -20.5);
-  pierGroup.add(bench);
-
-  // Moored wooden rowboat bobbing gently beside the pier
-  const boatPivot = new THREE.Group();
-  boatPivot.position.set(2.9, 0.12, -16.5);
-  boatPivot.rotation.y = 0.18;
-  pierGroup.add(boatPivot);
-
-  const hullGeo = track(new THREE.BoxGeometry(1.45, 0.55, 3.8));
-  const boatHull = new THREE.Mesh(hullGeo, boatMat);
-  boatPivot.add(boatHull);
-  const seatGeo = track(new THREE.BoxGeometry(1.3, 0.1, 0.45));
-  const boatSeat = new THREE.Mesh(seatGeo, darkTimberMat);
-  boatSeat.position.y = 0.22;
-  boatPivot.add(boatSeat);
-
-  // Chimney woodsmoke puffs rising gently above the cabin
-  const smokeMat = track(
-    new THREE.MeshBasicMaterial({
-      color: 0xd8dce2,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    })
-  );
-  const smokeGeo = track(new THREE.IcosahedronGeometry(0.75, 1));
-  const smokePuffs = Array.from({ length: 6 }, (_, idx) => {
-    const m = new THREE.Mesh(smokeGeo, smokeMat);
-    m.position.set(4.8, 8.0 + idx * 1.4, 0.6);
-    cabinGroup.add(m);
-    return { mesh: m, phase: idx / 6 };
-  });
-
-  // Unused locals kept quiet
-  void dirToLakeX;
-  void dirToLakeZ;
-
-  return {
-    update(dt, clock) {
-      boatPivot.position.y = 0.12 + Math.sin(clock * 1.7) * 0.055;
-      boatPivot.rotation.z = Math.cos(clock * 1.35) * 0.035;
-      boatPivot.rotation.x = Math.sin(clock * 1.1) * 0.02;
-
-      for (let i = 0; i < smokePuffs.length; i++) {
-        const p = smokePuffs[i];
-        p.phase = (p.phase + dt * 0.16) % 1;
-        const u = p.phase;
-        p.mesh.position.set(4.8 + u * 2.2, 7.9 + u * 8.5, 0.6 - u * 1.4);
-        p.mesh.scale.setScalar(0.55 + u * 1.65);
-      }
-    },
-    dispose() {
-      scene.remove(cabinRoot);
-      for (let i = 0; i < disposables.length; i++) {
-        disposables[i].dispose();
-      }
-    },
-  };
 }
 
 function buildScenicLakeRoad(scene, aerialFogUniforms) {
@@ -884,7 +676,11 @@ export function createLakeWorld(scene) {
   waterMesh.updateMatrix();
   scene.add(waterMesh);
 
-  const cabin = buildHawkeCabinAndDock(scene, aerialFogUniforms);
+  const cabin = buildHawkeCabinAndDock(scene, aerialFogUniforms, {
+    sampleLakeHeight,
+    lakeCenterX: LAKE_CX,
+    lakeCenterZ: LAKE_CZ,
+  });
   const road = buildScenicLakeRoad(scene, aerialFogUniforms);
   const forest = buildAlpinePineForest(scene, aerialFogUniforms);
 

@@ -140,7 +140,7 @@ export function sampleMonumentRockColor(wx, wy, wz, outColor, { darkenInnerRim =
 
 // --- Shared Procedural Desert Surface Textures & Atmospheric Shader ---
 
-function buildNormalMapFromHeightfield(heights, size, strength = 2.6) {
+export function buildNormalMapFromHeightfield(heights, size, strength = 2.6) {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
