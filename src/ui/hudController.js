@@ -515,6 +515,7 @@ export class HudController {
       rotorRpm,
       discrete24fps,
       crashed,
+      crashReason = '',
       hull,
       maxHull,
       damageFlashTimer,
@@ -742,18 +743,22 @@ export class HudController {
     }
 
     if (this.hudToastEl) {
+      const showGearSpinToast =
+        !crashed && !missionFailed && Boolean(gearSpinOut) && !hudMission.complete;
       const showKillToast =
         !crashed && !missionFailed && hudMission.killMessageTimer > 0 && !hudMission.complete;
       const showHammerheadToast =
         !crashed && !missionFailed && Boolean(hammerhead) && !hudMission.complete;
-      const showToast = showKillToast || showHammerheadToast;
-      const toastText = showKillToast
-        ? hudMission.killMessage
-        : showHammerheadToast
-          ? hammerheadDir > 0
-            ? 'HAMMERHEAD LEFT'
-            : 'HAMMERHEAD RIGHT'
-          : '';
+      const showToast = showGearSpinToast || showKillToast || showHammerheadToast;
+      const toastText = showGearSpinToast
+        ? 'WARNING: AFTERBURNERS WITH LANDING GEAR DOWN — SPIN-OUT!'
+        : showKillToast
+          ? hudMission.killMessage
+          : showHammerheadToast
+            ? hammerheadDir > 0
+              ? 'HAMMERHEAD LEFT'
+              : 'HAMMERHEAD RIGHT'
+            : '';
       if (showToast !== this._lastToastVisible) {
         this._lastToastVisible = showToast;
         this.hudToastEl.classList.toggle('is-hidden', !showToast);
@@ -814,10 +819,14 @@ export class HudController {
           }
         }
         if (this.hudCrashSubEl) {
-          if (showFailReason) {
-            const reasonStr = hudMission.failReason || 'MISSION OBJECTIVE FAILED';
-            if (this.hudCrashSubEl.textContent !== reasonStr) {
-              this.hudCrashSubEl.textContent = reasonStr;
+          const subReasonStr = showFailReason
+            ? hudMission.failReason || 'MISSION OBJECTIVE FAILED'
+            : crashReason === 'GEAR-DOWN TURBO SPIN-OUT'
+              ? 'AFTERBURNERS ENGAGED WITH LANDING GEAR DOWN — RETRACT GEAR (G) BEFORE TURBO'
+              : crashReason || '';
+          if (subReasonStr) {
+            if (this.hudCrashSubEl.textContent !== subReasonStr) {
+              this.hudCrashSubEl.textContent = subReasonStr;
             }
             this.hudCrashSubEl.classList.remove('is-hidden');
           } else {
