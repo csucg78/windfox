@@ -56,6 +56,7 @@ export class HudController {
     this.hudCrashRetryBtnEl = document.getElementById('hud-crash-retry-btn');
     this.hudPauseEl = document.getElementById('hud-pause');
     this.hudPauseResumeBtnEl = document.getElementById('hud-pause-resume-btn');
+    this.hudPausePadBtnEl = document.getElementById('hud-pause-pad-btn');
     this.hudPauseFullscreenBtnEl = document.getElementById('hud-pause-fullscreen-btn');
     this.hudPauseMenuBtnEl = document.getElementById('hud-pause-menu-btn');
     this.controlsPanelEl = document.getElementById('hud-controls');
@@ -64,6 +65,9 @@ export class HudController {
     this.controlsModeBtnEl = document.getElementById('hud-controls-mode');
     this.controlsKbGroupEl = document.getElementById('hud-controls-kb');
     this.controlsPsGroupEl = document.getElementById('hud-controls-ps');
+    this.psCtrlLStickEl = document.getElementById('ps-ctrl-lstick');
+    this.psCtrlRStickEl = document.getElementById('ps-ctrl-rstick');
+    this.psCtrlLayoutEl = document.getElementById('ps-ctrl-layout');
     this.gamepadBannerEl = document.getElementById('gamepad-status-banner');
     this.altPointerEl = document.getElementById('hud-alt-pointer');
 
@@ -245,6 +249,7 @@ export class HudController {
     };
 
     on(this.hudPauseResumeBtnEl, 'click', () => this._cb.onResume?.());
+    on(this.hudPausePadBtnEl, 'click', () => this._cb.onToggleGamepadLayout?.());
     on(this.hudPauseFullscreenBtnEl, 'click', () => this._cb.onToggleFullscreen?.());
     on(this.hudPauseMenuBtnEl, 'click', () => this._cb.onOpenMenu?.());
     on(this.hudNextMissionBtnEl, 'click', (e) => {
@@ -282,6 +287,30 @@ export class HudController {
     if (!this.hudPauseFullscreenBtnEl) return;
     this.hudPauseFullscreenBtnEl.style.display = supported ? '' : 'none';
     this.hudPauseFullscreenBtnEl.textContent = active ? 'FULLSCREEN: ON' : 'FULLSCREEN: OFF';
+  }
+
+  syncGamepadLayout(layout) {
+    const isArcade = layout === 'arcade';
+    if (this.hudPausePadBtnEl) {
+      this.hudPausePadBtnEl.textContent = isArcade
+        ? 'GAMEPAD: ARCADE (EASY) (△)'
+        : 'GAMEPAD: PILOT (MODE 2) (△)';
+    }
+    if (this.psCtrlLStickEl) {
+      this.psCtrlLStickEl.innerHTML = isArcade
+        ? '<kbd>L-STICK</kbd> FLY/TURN'
+        : '<kbd>L-STICK</kbd> ALT/YAW';
+    }
+    if (this.psCtrlRStickEl) {
+      this.psCtrlRStickEl.innerHTML = isArcade
+        ? '<kbd>R-STICK</kbd> ALT/ROLL'
+        : '<kbd>R-STICK</kbd> FLY/ROLL';
+    }
+    if (this.psCtrlLayoutEl) {
+      this.psCtrlLayoutEl.innerHTML = isArcade
+        ? '<kbd>D↑</kbd> PAD: ARCADE'
+        : '<kbd>D↑</kbd> PAD: PILOT';
+    }
   }
 
   setControlsVisible(visible) {

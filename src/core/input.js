@@ -90,6 +90,11 @@ export class InputManager {
           this._cb.onGamepadConnectionChange(info);
         }
       },
+      onLayoutChange: (layout) => {
+        if (this._cb.onGamepadLayoutChange) {
+          this._cb.onGamepadLayoutChange(layout);
+        }
+      },
     });
 
     this._bindEvents();
@@ -238,6 +243,9 @@ export class InputManager {
       }
       if (gp.toggleControls) {
         this._cb.onToggleControls?.();
+      }
+      if (gp.toggleLayout) {
+        this.gamepad.toggleLayout();
       }
       if (gp.resetCamera) {
         this.resetStick();

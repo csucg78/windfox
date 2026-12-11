@@ -80,6 +80,8 @@ export class MenuController {
     onLoadStage = null,
     onLaunchMission = null,
     onSyncFullscreen = null,
+    onToggleGamepadLayout = null,
+    getGamepadLayout = null,
   }) {
     this._sm = stateMachine;
     this._audio = airwolfAudio;
@@ -89,6 +91,8 @@ export class MenuController {
     this._onLoadStage = onLoadStage;
     this._onLaunchMission = onLaunchMission;
     this._onSyncFullscreen = onSyncFullscreen;
+    this._onToggleGamepadLayout = onToggleGamepadLayout;
+    this._getGamepadLayout = getGamepadLayout;
 
     // DOM references
     this.levelScreenEl = document.getElementById('level-screen');
@@ -103,6 +107,7 @@ export class MenuController {
     this.levelLaunchBtnEl = document.getElementById('level-launch-btn');
     this.optViewBtnEl = document.getElementById('opt-view-btn');
     this.optAudioBtnEl = document.getElementById('opt-audio-btn');
+    this.optPadBtnEl = document.getElementById('opt-pad-btn');
     this.optFullscreenBtnEl = document.getElementById('opt-fullscreen-btn');
     this.menuLogoBtnEl = document.getElementById('menu-logo-btn');
     this.menuLogoImgEl = document.getElementById('menu-airwolf-logo');
@@ -220,6 +225,14 @@ export class MenuController {
     }
     if (this.optAudioBtnEl) {
       this.optAudioBtnEl.textContent = this._audio.muted ? 'AUDIO: MUTED' : 'AUDIO: ON';
+    }
+    if (this.optPadBtnEl) {
+      const padLayout = this._getGamepadLayout ? this._getGamepadLayout() : 'pilot';
+      this.optPadBtnEl.textContent = padLayout === 'arcade' ? 'PAD: ARCADE' : 'PAD: PILOT';
+      this.optPadBtnEl.title =
+        padLayout === 'arcade'
+          ? 'Arcade: L-Stick Fly/Turn, R-Stick Alt/Roll, R2 Guns, L2 Turbo'
+          : 'Pilot (Mode 2): L-Stick Alt/Yaw, R-Stick Fly/Roll, R2 Guns, L2 Turbo';
     }
     const fsSupported = isFullscreenSupported();
     const fsActive = isFullscreenActive();
@@ -749,6 +762,10 @@ export class MenuController {
       this.syncOptionButtons();
     });
 
+    on(this.optPadBtnEl, 'click', () => {
+      this._onToggleGamepadLayout?.();
+      this.syncOptionButtons();
+    });
     on(this.optFullscreenBtnEl, 'click', () => toggleFullscreen());
     on(this.levelLaunchBtnEl, 'click', () => this.requestLaunchSelectedMission());
 

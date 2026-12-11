@@ -10,10 +10,44 @@
 
 const STICK_DEADZONE = 0.13;
 const STICK_CURVE_EXP = 1.45;
+const AXIAL_SNAP = 0.06; // Light axial deadband so straight climbs don't accidentally yaw
 const TRIGGER_DEADZONE = 0.04;
 const TRIGGER_CURVE_EXP = 1.15;
+const FIRE_TRIGGER_THRESHOLD = 0.12;
+const TURBO_TRIGGER_THRESHOLD = 0.15;
 const BUTTON_PRESS_THRESHOLD = 0.35;
 const MAX_TRACKED_BUTTONS = 20;
+const GAMEPAD_LAYOUT_STORAGE_KEY = 'airwolf_gamepad_layout';
+
+export const GAMEPAD_LAYOUT = Object.freeze({
+  PILOT: 'pilot',   // Mode 2 heli/drone: L-Stick = Climb/Yaw, R-Stick = Pitch/Roll
+  ARCADE: 'arcade', // Easy vehicle: L-Stick = Fly Fwd-Back/Turn, R-Stick = Climb/Strafe
+});
+
+function loadSavedLayout() {
+  if (typeof window === 'undefined' || !window.localStorage) return GAMEPAD_LAYOUT.PILOT;
+  try {
+    const saved = window.localStorage.getItem(GAMEPAD_LAYOUT_STORAGE_KEY);
+    return saved === GAMEPAD_LAYOUT.ARCADE ? GAMEPAD_LAYOUT.ARCADE : GAMEPAD_LAYOUT.PILOT;
+  } catch {
+    return GAMEPAD_LAYOUT.PILOT;
+  }
+}
+
+function saveLayout(layout) {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(GAMEPAD_LAYOUT_STORAGE_KEY, layout);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+function applyAxialSnap(value, threshold = AXIAL_SNAP) {
+  const abs = Math.abs(value);
+  if (abs <= threshold) return 0;
+  return Math.sign(value) * ((abs - threshold) / (1 - threshold));
+}
 
 // W3C "standard" Gamepad button indices (PlayStation DualSense layout)
 export const PS_BUTTON = Object.freeze({
@@ -141,8 +175,10 @@ function readAxesAndTriggers(gp) {
 }
 
 export class GamepadInput {
-  constructor({ onConnectionChange = null } = {}) {
+  constructor({ onConnectionChange = null, onLayoutChange = null } = {}) {
     this._onConnectionChange = typeof onConnectionChange === 'function' ? onConnectionChange : null;
+    this._onLayoutChange = typeof onLayoutChange === 'function' ? onLayoutChange : null;
+    this._layout = loadSavedLayout();
     this._activeIndex = -1;
     this._connected = false;
     this._controllerName = '';
@@ -167,11 +203,12 @@ export class GamepadInput {
       controllerName: '',
       mapping: '',
       // Flight axes (-1..1)
-      thrust: 0,       // Left Stick Y (push up = +1 pitch forward)
-      strafe: 0,       // Left Stick X (push right = +1 roll/bank right)
-      yaw: 0,          // Right Stick X (push left = +1 yaw left, matches kbYaw)
-      vertical: 0,     // Analog R2 - L2 (+1 climb, -1 descend)
-      cameraPitch: 0,  // Right Stick Y (for optional orbit/cockpit vertical look)
+      layout: this._layout,
+      thrust: 0,       // Pitch forward/back (+1 forward/nose-down, -1 back/nose-up)
+      strafe: 0,       // Roll/bank/strafe (+1 right, -1 left)
+      yaw: 0,          // Yaw left/right (+1 yaw left, -1 yaw right; matches kbYaw)
+      vertical: 0,     // Collective climb/descend (+1 climb, -1 descend)
+      cameraPitch: 0,  // Reserved for optional manual camera tilt (0 in normal flight)
       l2: 0,
       r2: 0,
       analogCyclic: false,
@@ -189,6 +226,7 @@ export class GamepadInput {
       toggleRotorSpool: false,
       toggleMute: false,
       toggleControls: false,
+      toggleLayout: false,
       resetCamera: false,
       pausePressed: false,
       // Menu / UI navigation (edge-triggered)
@@ -197,6 +235,7 @@ export class GamepadInput {
       menuConfirm: false,
       menuBack: false,
       menuSecondary: false,
+      menuTertiary: false,
       anyFaceOrStartPressed: false,
     };
 
@@ -241,6 +280,29 @@ export class GamepadInput {
 
   get controllerName() {
     return this._controllerName;
+  }
+
+  get layout() {
+    return this._layout;
+  }
+
+  setLayout(nextLayout) {
+    const normalized =
+      nextLayout === GAMEPAD_LAYOUT.ARCADE ? GAMEPAD_LAYOUT.ARCADE : GAMEPAD_LAYOUT.PILOT;
+    if (this._layout === normalized) return this._layout;
+    this._layout = normalized;
+    this.state.layout = normalized;
+    saveLayout(normalized);
+    if (this._onLayoutChange) {
+      this._onLayoutChange(normalized);
+    }
+    return this._layout;
+  }
+
+  toggleLayout() {
+    return this.setLayout(
+      this._layout === GAMEPAD_LAYOUT.PILOT ? GAMEPAD_LAYOUT.ARCADE : GAMEPAD_LAYOUT.PILOT
+    );
   }
 
   _getGamepadsSafe() {
@@ -348,6 +410,7 @@ export class GamepadInput {
     s.toggleRotorSpool = false;
     s.toggleMute = false;
     s.toggleControls = false;
+    s.toggleLayout = false;
     s.resetCamera = false;
     s.pausePressed = false;
     s.menuUp = false;
@@ -355,6 +418,7 @@ export class GamepadInput {
     s.menuConfirm = false;
     s.menuBack = false;
     s.menuSecondary = false;
+    s.menuTertiary = false;
     s.anyFaceOrStartPressed = false;
   }
 
@@ -396,13 +460,18 @@ export class GamepadInput {
     const isDown = (idx) => this._currButtons[idx] === 1;
     const wasPressed = (idx) => this._justPressed[idx] === 1;
 
-    // Flight axes (avoid -0 when centered)
-    const thrust = leftStick.y === 0 ? 0 : -leftStick.y; // Push Left Stick forward/up -> pitch forward (+1)
-    const strafe = leftStick.x;                          // Push Left Stick right -> roll/bank right (+1)
-    const yaw = rightStick.x === 0 ? 0 : -rightStick.x;  // Push Right Stick left -> yaw left (+1, matches kbYaw)
-    const vertical = clamp(r2 - l2, -1, 1); // Analog R2 climb, L2 descend
-    // Apply a slightly wider vertical deadzone on right stick Y so pure yaw doesn't drift camera
-    const cameraPitch = Math.abs(rightStick.y) > 0.12 ? rightStick.y : 0;
+    // Dual-stick flight mapping (both presets keep triggers for Guns & Turbo so thumbs never leave sticks):
+    // - PILOT (Mode 2 heli/drone default): L-Stick = Climb/Descend + Yaw, R-Stick = Pitch + Roll/Strafe
+    // - ARCADE (Easy vehicle):             L-Stick = Pitch + Yaw,         R-Stick = Climb/Descend + Roll/Strafe
+    const leftUp = leftStick.y === 0 ? 0 : -leftStick.y;
+    const rightUp = rightStick.y === 0 ? 0 : -rightStick.y;
+    const isArcade = this._layout === GAMEPAD_LAYOUT.ARCADE;
+
+    const vertical = isArcade ? applyAxialSnap(rightUp) : applyAxialSnap(leftUp);
+    const yaw = applyAxialSnap(leftStick.x === 0 ? 0 : -leftStick.x); // Push Left Stick left -> yaw left (+1)
+    const thrust = isArcade ? leftUp : rightUp;                        // Push cyclic stick up -> fly forward (+1)
+    const strafe = rightStick.x;                                       // Push Right Stick right -> roll/strafe right (+1)
+    const cameraPitch = 0; // Dedicated flight sticks prevent accidental camera drift while aiming
 
     // Stick-based menu up/down edge detection
     const stickMenuDir = leftStick.y < -0.55 ? -1 : leftStick.y > 0.55 ? 1 : 0;
@@ -410,7 +479,12 @@ export class GamepadInput {
     const stickMenuDown = stickMenuDir === 1 && this._prevStickMenuDir !== 1;
     this._prevStickMenuDir = stickMenuDir;
 
+    const fireCannon = r2 > FIRE_TRIGGER_THRESHOLD || isDown(PS_BUTTON.R2);
+    const turboHeld = l2 > TURBO_TRIGGER_THRESHOLD || isDown(PS_BUTTON.L2);
+    const acroHold = isDown(PS_BUTTON.L1);
+
     const s = this.state;
+    s.layout = this._layout;
     s.thrust = thrust;
     s.strafe = strafe;
     s.yaw = yaw;
@@ -423,21 +497,22 @@ export class GamepadInput {
       s.analogCyclic ||
       Math.abs(yaw) > 0 ||
       Math.abs(vertical) > 0 ||
-      isDown(PS_BUTTON.CROSS) ||
-      isDown(PS_BUTTON.R1) ||
-      isDown(PS_BUTTON.L3);
+      turboHeld ||
+      fireCannon ||
+      acroHold;
 
-    // Held actions
-    s.turboHeld = isDown(PS_BUTTON.CROSS);
-    s.acroHold = isDown(PS_BUTTON.L3);
-    s.fireCannon = isDown(PS_BUTTON.R1);
+    // Held actions (triggers & left bumper — zero right-thumb conflict)
+    s.fireCannon = fireCannon;
+    s.turboHeld = turboHeld;
+    s.acroHold = acroHold;
 
     // One-shot actions
-    s.fireMissile = wasPressed(PS_BUTTON.L1);
+    s.fireMissile = wasPressed(PS_BUTTON.R1);
     s.toggleGear = wasPressed(PS_BUTTON.CIRCLE);
     s.toggleFlightMode = wasPressed(PS_BUTTON.SQUARE);
     s.toggleViewMode = wasPressed(PS_BUTTON.TRIANGLE);
-    s.toggleWeapons = wasPressed(PS_BUTTON.DPAD_UP);
+    s.toggleWeapons = wasPressed(PS_BUTTON.CROSS);
+    s.toggleLayout = wasPressed(PS_BUTTON.DPAD_UP);
     s.toggleRotorSpool = wasPressed(PS_BUTTON.DPAD_DOWN);
     s.toggleMute = wasPressed(PS_BUTTON.DPAD_LEFT);
     s.toggleControls = wasPressed(PS_BUTTON.DPAD_RIGHT) || wasPressed(PS_BUTTON.TOUCHPAD);
@@ -450,6 +525,7 @@ export class GamepadInput {
     s.menuConfirm = wasPressed(PS_BUTTON.CROSS);
     s.menuBack = wasPressed(PS_BUTTON.CIRCLE);
     s.menuSecondary = wasPressed(PS_BUTTON.SQUARE);
+    s.menuTertiary = wasPressed(PS_BUTTON.TRIANGLE);
     s.anyFaceOrStartPressed =
       wasPressed(PS_BUTTON.CROSS) ||
       wasPressed(PS_BUTTON.CIRCLE) ||

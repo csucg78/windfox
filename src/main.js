@@ -196,6 +196,7 @@ const hud = new HudController({
   onTypeChar: (ch, vol) => airwolfAudio.playTypingChar(ch, vol),
   callbacks: {
     onResume: () => setGamePaused(false),
+    onToggleGamepadLayout: () => inputManager.gamepad.toggleLayout(),
     onToggleFullscreen: () => toggleFullscreen(),
     onOpenMenu: () => openMissionMenu(),
     onLaunchNextMission: () => launchNextMission(),
@@ -286,6 +287,8 @@ async function handleLoadStage(stage) {
   return false;
 }
 
+let inputManager = null;
+
 // Menu & Pre-Flight Controller
 const menuController = new MenuController({
   stateMachine,
@@ -298,6 +301,8 @@ const menuController = new MenuController({
   onLoadStage: handleLoadStage,
   onLaunchMission: (missionMeta) => startMissionSortie(missionMeta),
   onSyncFullscreen: (supported, active) => hud.syncFullscreenButton(supported, active),
+  onToggleGamepadLayout: () => inputManager?.gamepad.toggleLayout(),
+  getGamepadLayout: () => (inputManager ? inputManager.gamepad.layout : 'pilot'),
 });
 
 // Session transitions
@@ -421,7 +426,7 @@ function openMissionMenu() {
 }
 
 // Input Manager (Keyboard, Mouse-Cyclic, Orbit, PS5 DualSense)
-const inputManager = new InputManager({
+inputManager = new InputManager({
   canvas,
   stateMachine,
   uiIgnoreElements: hud.getInteractiveIgnoreElements(),
@@ -462,14 +467,31 @@ const inputManager = new InputManager({
     },
     onGamepadConnectionChange: ({ connected, name }) => {
       const label = name || 'CONTROLLER';
+      const layoutLabel =
+        inputManager.gamepad.layout === 'arcade' ? 'ARCADE' : 'PILOT (MODE 2)';
       hud.showGamepadBanner(
-        connected ? `${label} CONNECTED` : `${label} DISCONNECTED`,
+        connected ? `${label} CONNECTED · ${layoutLabel}` : `${label} DISCONNECTED`,
         connected
       );
+      hud.syncGamepadLayout(inputManager.gamepad.layout);
       hud.setControlsLegendMode(connected ? 'ps' : 'kb');
+    },
+    onGamepadLayoutChange: (layout) => {
+      hud.syncGamepadLayout(layout);
+      menuController.syncOptionButtons();
+      hud.showGamepadBanner(
+        layout === 'arcade'
+          ? 'GAMEPAD: ARCADE · L-STICK FLY/TURN · R-STICK ALT/ROLL'
+          : 'GAMEPAD: PILOT (MODE 2) · L-STICK ALT/YAW · R-STICK FLY/ROLL',
+        true
+      );
     },
   },
 });
+
+// Sync initial saved gamepad layout across HUD and Mission Console
+hud.syncGamepadLayout(inputManager.gamepad.layout);
+menuController.syncOptionButtons();
 
 // Main requestAnimationFrame loop
 let lastTime = performance.now();
@@ -513,10 +535,12 @@ function animate(now) {
 
   if (stateMachine.isPaused) {
     if (gpState.connected) {
-      if (gpState.menuBack) {
+      if (gpState.menuBack || gpState.menuConfirm) {
         setGamePaused(false);
       } else if (gpState.menuSecondary) {
         openMissionMenu();
+      } else if (gpState.menuTertiary) {
+        inputManager.gamepad.toggleLayout();
       }
     }
     return;

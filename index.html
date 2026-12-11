@@ -195,9 +195,10 @@
         <div id="hud-pause-title" class="pause-title">RETURN TO MAIN MENU?</div>
         <div class="pause-sub">CURRENT SORTIE PROGRESS WILL BE LOST</div>
         <div class="pause-actions">
-          <button id="hud-pause-resume-btn" class="hud-pause-btn is-primary" type="button">RESUME FLIGHT (ESC)</button>
+          <button id="hud-pause-resume-btn" class="hud-pause-btn is-primary" type="button">RESUME FLIGHT (ESC / ○)</button>
+          <button id="hud-pause-pad-btn" class="hud-pause-btn" type="button">GAMEPAD: PILOT (MODE 2)</button>
           <button id="hud-pause-fullscreen-btn" class="hud-pause-btn" type="button">FULLSCREEN: OFF</button>
-          <button id="hud-pause-menu-btn" class="hud-pause-btn is-danger" type="button">MAIN MENU (ENTER)</button>
+          <button id="hud-pause-menu-btn" class="hud-pause-btn is-danger" type="button">MAIN MENU (ENTER / □)</button>
         </div>
       </div>
 
@@ -254,18 +255,18 @@
               <span><kbd>ESC</kbd> MENU</span>
             </div>
             <div id="hud-controls-ps" class="hud-controls-group is-hidden">
-              <span><kbd>L-STICK</kbd> PITCH/ROLL</span>
-              <span><kbd>R-STICK</kbd> YAW/LOOK</span>
-              <span><kbd>R2/L2</kbd> CLIMB/DESC</span>
-              <span><kbd>HOLD ✕</kbd> TURBO</span>
+              <span id="ps-ctrl-lstick"><kbd>L-STICK</kbd> ALT/YAW</span>
+              <span id="ps-ctrl-rstick"><kbd>R-STICK</kbd> FLY/ROLL</span>
+              <span><kbd>R2</kbd> GUNS</span>
+              <span><kbd>R1</kbd> MISSILE</span>
+              <span><kbd>HOLD L2</kbd> TURBO</span>
+              <span><kbd>HOLD L1</kbd> ACRO</span>
               <span><kbd>○</kbd> GEAR</span>
-              <span><kbd>□</kbd> SAS/ACRO</span>
               <span><kbd>△</kbd> VIEW</span>
-              <span><kbd>R1</kbd> GUNS</span>
-              <span><kbd>L1</kbd> MISSILE</span>
-              <span><kbd>L3</kbd> ACRO HOLD</span>
+              <span><kbd>□</kbd> SAS/ACRO</span>
+              <span><kbd>✕</kbd> WEAP BAY</span>
               <span><kbd>R3</kbd> RESET CAM</span>
-              <span><kbd>D↑</kbd> WEAP BAY</span>
+              <span id="ps-ctrl-layout"><kbd>D↑</kbd> PAD: PILOT</span>
               <span><kbd>D↓</kbd> ROTOR</span>
               <span><kbd>D←</kbd> AUDIO</span>
               <span><kbd>OPTIONS</kbd> PAUSE</span>
@@ -338,6 +339,7 @@
               <div class="menu-options">
                 <button id="opt-view-btn" class="menu-opt-btn" type="button">START VIEW: EXTERNAL</button>
                 <button id="opt-audio-btn" class="menu-opt-btn" type="button">AUDIO: ON</button>
+                <button id="opt-pad-btn" class="menu-opt-btn" type="button">PAD: PILOT</button>
                 <button id="opt-fullscreen-btn" class="menu-opt-btn" type="button">FULLSCREEN: OFF</button>
               </div>
 
