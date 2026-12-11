@@ -3,6 +3,7 @@ import { CHUNK_SIZE } from '../core/constants.js';
 import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
 import { createChunkStreamer } from './chunkStreamer.js';
 import { buildHawkeCabinAndDock } from './hawkeCabin.js';
+import { buildAlpinePineForest } from './pineForest.js';
 import { SUN_DIRECTION, createSunsetSkyDome } from './sky.js';
 import { clamp, fbm, hash2D, smoothstep } from './worldUtils.js';
 
@@ -417,171 +418,6 @@ function buildScenicLakeRoad(scene, aerialFogUniforms) {
   };
 }
 
-function buildAlpinePineForest(scene, aerialFogUniforms) {
-  const forestRoot = new THREE.Group();
-  forestRoot.name = 'SanJacinto_Pine_Forest';
-  scene.add(forestRoot);
-
-  const patchMatFog = (mat) => {
-    mat.customProgramCacheKey = () => 'lake-pine-fog-v1';
-    mat.onBeforeCompile = (shader) => {
-      patchAerialFogShader(shader, aerialFogUniforms);
-    };
-    return mat;
-  };
-
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.42, 6.2, 6);
-  trunkGeo.translate(0, 3.1, 0);
-  const trunkMat = patchMatFog(
-    new THREE.MeshStandardMaterial({ color: 0x4f3926, roughness: 0.94, metalness: 0.02 })
-  );
-
-  const coneLowGeo = new THREE.ConeGeometry(3.4, 7.2, 7);
-  coneLowGeo.translate(0, 6.8, 0);
-  const coneMidGeo = new THREE.ConeGeometry(2.6, 6.2, 7);
-  coneMidGeo.translate(0, 10.6, 0);
-  const coneTopGeo = new THREE.ConeGeometry(1.75, 5.4, 7);
-  coneTopGeo.translate(0, 14.0, 0);
-
-  const foliageMat = patchMatFog(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.9,
-      metalness: 0.02,
-      flatShading: true,
-    })
-  );
-
-  const boulderGeo = new THREE.DodecahedronGeometry(1.4, 0);
-  const boulderMat = patchMatFog(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.04,
-      flatShading: true,
-    })
-  );
-
-  const treeTransforms = [];
-  const treeColors = [];
-  const targetTrees = 860;
-  const maxAttempts = 5200;
-
-  for (let i = 0; i < maxAttempts && treeTransforms.length < targetTrees; i++) {
-    const rAngle = hash2D(i * 1.13, 19.7) * Math.PI * 2;
-    const rDist = 115 + Math.pow(hash2D(i * 2.31, 41.3), 0.72) * 760;
-    const x = LAKE_CX + Math.cos(rAngle) * rDist;
-    const z = LAKE_CZ + Math.sin(rAngle) * rDist * 1.1;
-
-    const h = sampleLakeMeshHeight(x, z);
-    if (h < 1.8 || h > 95) continue;
-    if (Math.hypot(x - CLEARING_X, z - CLEARING_Z) < 38) continue;
-    if (Math.hypot(x - (-26), z - (-18)) < 16) continue;
-    if (distToLakeRoad(x, z) < 11.8) continue;
-
-    const scaleXZ = 0.75 + hash2D(i * 3.17, 5.3) * 0.78;
-    const scaleY = 0.8 + hash2D(i * 4.71, 9.1) * 0.95;
-    const yaw = hash2D(i * 5.9, 1.7) * Math.PI * 2;
-
-    const shade = 0.78 + hash2D(i * 6.3, 27.1) * 0.44;
-    const col = new THREE.Color(0x274729).multiplyScalar(shade);
-    col.r = Math.min(1, col.r + hash2D(i, 3) * 0.04);
-    col.g = Math.min(1, col.g + hash2D(i, 7) * 0.06);
-
-    treeTransforms.push({ x, y: h - 0.35, z, scaleXZ, scaleY, yaw });
-    treeColors.push(col);
-  }
-
-  const treeCount = treeTransforms.length;
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-  const coneLowInst = new THREE.InstancedMesh(coneLowGeo, foliageMat, treeCount);
-  const coneMidInst = new THREE.InstancedMesh(coneMidGeo, foliageMat, treeCount);
-  const coneTopInst = new THREE.InstancedMesh(coneTopGeo, foliageMat, treeCount);
-
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < treeCount; i++) {
-    const tr = treeTransforms[i];
-    dummy.position.set(tr.x, tr.y, tr.z);
-    dummy.rotation.set(0, tr.yaw, 0);
-    dummy.scale.set(tr.scaleXZ, tr.scaleY, tr.scaleXZ);
-    dummy.updateMatrix();
-    trunkInst.setMatrixAt(i, dummy.matrix);
-    coneLowInst.setMatrixAt(i, dummy.matrix);
-    coneMidInst.setMatrixAt(i, dummy.matrix);
-    coneTopInst.setMatrixAt(i, dummy.matrix);
-    coneLowInst.setColorAt(i, treeColors[i]);
-    coneMidInst.setColorAt(i, treeColors[i]);
-    coneTopInst.setColorAt(i, treeColors[i]);
-  }
-
-  for (const inst of [trunkInst, coneLowInst, coneMidInst, coneTopInst]) {
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    inst.matrixAutoUpdate = false;
-    inst.updateMatrix();
-    forestRoot.add(inst);
-  }
-
-  // Granite shoreline boulders & ridge outcrops
-  const boulderMatrices = [];
-  const boulderColors = [];
-  const targetBoulders = 160;
-  for (let i = 0; i < 900 && boulderMatrices.length < targetBoulders; i++) {
-    const rAngle = hash2D(i * 1.9, 83.2) * Math.PI * 2;
-    const rDist = 175 + hash2D(i * 3.7, 61.1) * 480;
-    const x = LAKE_CX + Math.cos(rAngle) * rDist;
-    const z = LAKE_CZ + Math.sin(rAngle) * rDist * 1.1;
-    const h = sampleLakeMeshHeight(x, z);
-    if (h < -0.5 || h > 85) continue;
-    if (Math.hypot(x - CLEARING_X, z - CLEARING_Z) < 28) continue;
-    if (distToLakeRoad(x, z) < 9.5) continue;
-
-    dummy.position.set(x, h + 0.1, z);
-    dummy.rotation.set(
-      hash2D(i, 12) * Math.PI,
-      hash2D(i, 24) * Math.PI,
-      hash2D(i, 36) * Math.PI
-    );
-    const sx = 0.9 + hash2D(i, 48) * 2.2;
-    const sy = 0.65 + hash2D(i, 60) * 1.45;
-    const sz = 0.9 + hash2D(i, 72) * 2.0;
-    dummy.scale.set(sx, sy, sz);
-    dummy.updateMatrix();
-    boulderMatrices.push(dummy.matrix.clone());
-
-    const gShade = 0.52 + hash2D(i, 84) * 0.3;
-    boulderColors.push(new THREE.Color(gShade, gShade * 0.99, gShade * 0.95));
-  }
-
-  const boulderInst = new THREE.InstancedMesh(boulderGeo, boulderMat, boulderMatrices.length);
-  for (let i = 0; i < boulderMatrices.length; i++) {
-    boulderInst.setMatrixAt(i, boulderMatrices[i]);
-    boulderInst.setColorAt(i, boulderColors[i]);
-  }
-  boulderInst.instanceMatrix.needsUpdate = true;
-  if (boulderInst.instanceColor) boulderInst.instanceColor.needsUpdate = true;
-  boulderInst.receiveShadow = true;
-  boulderInst.matrixAutoUpdate = false;
-  boulderInst.updateMatrix();
-  forestRoot.add(boulderInst);
-
-  return {
-    dispose() {
-      scene.remove(forestRoot);
-      trunkGeo.dispose();
-      trunkMat.dispose();
-      coneLowGeo.dispose();
-      coneMidGeo.dispose();
-      coneTopGeo.dispose();
-      foliageMat.dispose();
-      boulderGeo.dispose();
-      boulderMat.dispose();
-    },
-  };
-}
-
 const LAKE_PALETTE = {
   LAKEBED: new THREE.Color(0x283e3e),
   SHORE: new THREE.Color(0x887f66),
@@ -682,7 +518,16 @@ export function createLakeWorld(scene) {
     lakeCenterZ: LAKE_CZ,
   });
   const road = buildScenicLakeRoad(scene, aerialFogUniforms);
-  const forest = buildAlpinePineForest(scene, aerialFogUniforms);
+  const forest = buildAlpinePineForest(scene, aerialFogUniforms, {
+    sampleLakeMeshHeight,
+    distToLakeRoad,
+    lakeCenterX: LAKE_CX,
+    lakeCenterZ: LAKE_CZ,
+    clearingX: CLEARING_X,
+    clearingZ: CLEARING_Z,
+    cabinX: -26,
+    cabinZ: -18,
+  });
 
   const spawnGroundY = sampleLakeHeight(CLEARING_X, CLEARING_Z);
   let worldClock = 0;
