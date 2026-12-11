@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createRadialShadowTexture } from '../core/assets.js';
 import { patchAerialFogShader } from './aerialFog.js';
 import { buildNormalMapFromHeightfield, hash2D, smoothstep, tileNoise } from './worldUtils.js';
 
@@ -555,7 +556,38 @@ export function buildHawkeCabinAndDock(
   const gableRise = 2.85;
   const ridgeY = wallTopY + gableRise; // 7.25
 
-  // 1. Heavy Stepped River-Stone Foundation & Water-Table Cap
+  // 1. Heavy Stepped River-Stone Foundation & Grounded Contact Shadow Apron
+  const cabinShadowGeo = track(new THREE.PlaneGeometry(16.0, 14.5));
+  cabinShadowGeo.rotateX(-Math.PI / 2);
+  const cabinShadowTex = track(
+    createRadialShadowTexture({
+      size: 128,
+      innerRadius: 18,
+      outerRadius: 62,
+      stops: [
+        [0, 'rgba(8, 12, 8, 0.56)'],
+        [0.6, 'rgba(8, 12, 8, 0.28)'],
+        [1, 'rgba(8, 12, 8, 0.0)'],
+      ],
+    })
+  );
+  const cabinShadowMat = patchMat(
+    track(
+      new THREE.MeshBasicMaterial({
+        map: cabinShadowTex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    ),
+    'lake-cabin-shadow-v1'
+  );
+  const cabinShadow = new THREE.Mesh(cabinShadowGeo, cabinShadowMat);
+  cabinShadow.position.set(0, 0.14, -1.25);
+  cabinGroup.add(cabinShadow);
+
   const foundMesh = new THREE.Mesh(makeBox(10.8, 1.8, 7.6, 2.2), stoneWallMat);
   foundMesh.position.y = 0.0;
   foundMesh.castShadow = true;

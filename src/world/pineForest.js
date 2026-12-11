@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createRadialShadowTexture } from '../core/assets.js';
 import { patchAerialFogShader } from './aerialFog.js';
 import { buildNormalMapFromHeightfield, fbm, hash2D, smoothstep, tileNoise } from './worldUtils.js';
 
@@ -573,7 +574,11 @@ export function buildAlpinePineForest(
   const ponderosaColors = [];
   const spruceMatrices = [];
   const spruceColors = [];
+  const treeShadowMatrices = [];
   const dummy = new THREE.Object3D();
+  const shadowObj = new THREE.Object3D();
+  const _upVec = new THREE.Vector3(0, 1, 0);
+  const _slopeNormal = new THREE.Vector3();
 
   // Pass 1: Dense inner shoreline & foothill groves (~2,150 pines)
   const targetInner = 2150;
@@ -611,6 +616,18 @@ export function buildAlpinePineForest(
     dummy.rotation.set(leanX, yaw, leanZ);
     dummy.scale.set(scaleXZ, scaleY, scaleXZ);
     dummy.updateMatrix();
+
+    // Record slope-aligned soft radial ground shadow under shoreline & foothill pines
+    const hR = sampleLakeMeshHeight(x + 1.5, z);
+    const hL = sampleLakeMeshHeight(x - 1.5, z);
+    const hF = sampleLakeMeshHeight(x, z + 1.5);
+    const hB = sampleLakeMeshHeight(x, z - 1.5);
+    _slopeNormal.set(hL - hR, 3.0, hB - hF).normalize();
+    shadowObj.position.set(x, h + 0.14, z);
+    shadowObj.quaternion.setFromUnitVectors(_upVec, _slopeNormal);
+    shadowObj.scale.set(scaleXZ * 1.15, 1, scaleXZ * 1.15);
+    shadowObj.updateMatrix();
+    treeShadowMatrices.push(shadowObj.matrix.clone());
 
     const col = pickPineColor(i * 3.1, i * 7.3);
     if (hash2D(i * 2.7, 33.1) < 0.54) {
@@ -720,6 +737,47 @@ export function buildAlpinePineForest(
   addTreeInstancedPair(ponderosaTrunkGeo, ponderosaCanopyGeo, ponderosaMatrices, ponderosaColors);
   addTreeInstancedPair(spruceTrunkGeo, spruceCanopyGeo, spruceMatrices, spruceColors);
   addTreeInstancedPair(saplingTrunkGeo, saplingCanopyGeo, saplingMatrices, saplingColors);
+
+  // Grounded radial contact shadows for inner shoreline & foothill pines (1 draw call)
+  if (treeShadowMatrices.length > 0) {
+    const treeShadowGeo = track(new THREE.PlaneGeometry(7.2, 7.2));
+    treeShadowGeo.rotateX(-Math.PI / 2);
+    const treeShadowTex = track(
+      createRadialShadowTexture({
+        size: 128,
+        innerRadius: 12,
+        outerRadius: 62,
+        stops: [
+          [0, 'rgba(6, 12, 7, 0.54)'],
+          [0.55, 'rgba(8, 14, 9, 0.28)'],
+          [1, 'rgba(8, 14, 9, 0.0)'],
+        ],
+      })
+    );
+    const treeShadowMat = patchMatFog(
+      track(
+        new THREE.MeshBasicMaterial({
+          map: treeShadowTex,
+          transparent: true,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+      ),
+      'lake-pine-shadow-v1'
+    );
+    const treeShadowInst = track(
+      new THREE.InstancedMesh(treeShadowGeo, treeShadowMat, treeShadowMatrices.length)
+    );
+    for (let i = 0; i < treeShadowMatrices.length; i++) {
+      treeShadowInst.setMatrixAt(i, treeShadowMatrices[i]);
+    }
+    treeShadowInst.instanceMatrix.needsUpdate = true;
+    treeShadowInst.matrixAutoUpdate = false;
+    treeShadowInst.updateMatrix();
+    forestRoot.add(treeShadowInst);
+  }
 
   // Pass 4: Mossy Sierra granite shoreline boulders & ridge outcrops (~220)
   const boulderMatrices = [];

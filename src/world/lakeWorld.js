@@ -3,9 +3,18 @@ import { CHUNK_SIZE } from '../core/constants.js';
 import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
 import { createChunkStreamer } from './chunkStreamer.js';
 import { buildHawkeCabinAndDock } from './hawkeCabin.js';
+import { buildLakeDetails } from './lakeDetails.js';
 import { buildAlpinePineForest } from './pineForest.js';
 import { SUN_DIRECTION, createSunsetSkyDome } from './sky.js';
-import { clamp, fbm, hash2D, smoothstep } from './worldUtils.js';
+import {
+  buildNormalMapFromHeightfield,
+  clamp,
+  fbm,
+  hash2D,
+  smoothstep,
+  tileNoise,
+  valueNoise,
+} from './worldUtils.js';
 
 export const WATER_LEVEL = 0.0;
 const LAKE_CX = -150;
@@ -13,6 +22,26 @@ const LAKE_CZ = -210;
 const LAKE_Z_STRETCH = 1.18;
 const CLEARING_X = 0;
 const CLEARING_Z = 0;
+
+function ridgedFbm(x, z, octaves = 4) {
+  let value = 0;
+  let amplitude = 0.54;
+  let frequency = 1;
+  let weight = 1;
+  let norm = 0;
+
+  for (let i = 0; i < octaves; i++) {
+    let signal = 1 - Math.abs(valueNoise(x * frequency, z * frequency) * 2 - 1);
+    signal *= signal * weight;
+    weight = clamp(signal * 1.85, 0.25, 1.0);
+    value += signal * amplitude;
+    norm += amplitude;
+    frequency *= 2.12;
+    amplitude *= 0.48;
+  }
+
+  return norm > 0 ? value / norm : 0;
+}
 
 function sampleShoreRadius(ang) {
   return (
@@ -39,15 +68,19 @@ function sampleRawTerrainHeight(x, z) {
   const distInland = r - shoreR;
   const beachRise = smoothstep(0, 26, distInland) * 3.4;
 
-  // Gently rolling pine foothills transitioning into steep San Jacinto granite peaks
+  // Rolling forested foothills rising into sharp ridged San Jacinto granite peaks
   const hillMask = smoothstep(24, 155, distInland);
-  const peakMask = smoothstep(140, 380, distInland);
+  const peakMask = smoothstep(118, 350, distInland);
   const hillNoise = fbm(x * 0.0042 + 12.7, z * 0.0042 - 8.3, 3);
-  const peakNoise = fbm(x * 0.0031 - 5.9, z * 0.0031 + 14.2, 4);
+  const ridgeA = ridgedFbm(x * 0.0026 - 5.9, z * 0.0026 + 14.2, 4);
+  const ridgeB = fbm(x * 0.0018 + 21.4, z * 0.0018 - 11.7, 3);
   const fineNoise = (fbm(x * 0.019 + 3.4, z * 0.019 + 6.8, 2) - 0.5) * 2.6;
 
   const hills = hillMask * (6 + hillNoise * 38);
-  const peaks = peakMask * Math.pow(Math.max(0, peakNoise - 0.22) / 0.78, 1.35) * 155;
+  const peaks =
+    peakMask *
+    (Math.pow(ridgeA, 1.35) * 185 +
+      Math.pow(Math.max(0, ridgeB - 0.25) / 0.75, 1.4) * 75);
 
   let h = beachRise + hills + peaks + hillMask * fineNoise;
 
@@ -258,13 +291,105 @@ function createRoadAsphaltTextures() {
   return map;
 }
 
+function createAlpineTerrainTextures() {
+  const size = 256;
+
+  // 1. Forest floor: alpine grass blades, pine-needle duff, and dark loam
+  const floorCanvas = document.createElement('canvas');
+  floorCanvas.width = size;
+  floorCanvas.height = size;
+  const fCtx = floorCanvas.getContext('2d');
+  const fImg = fCtx.createImageData(size, size);
+  const fData = fImg.data;
+  const fHeights = new Float32Array(size * size);
+
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const macro = tileNoise(u, v, 6, 6, 3);
+      const duff = tileNoise(u, v, 18, 18, 19);
+      const bladeA = tileNoise(u + v * 0.2, v, 48, 36, 31);
+      const bladeB = tileNoise(u - v * 0.25, v, 42, 48, 47);
+      const micro = tileNoise(u, v, 72, 72, 61);
+      const h = macro * 0.35 + duff * 0.28 + Math.max(bladeA, bladeB) * 0.25 + micro * 0.12;
+      fHeights[py * size + px] = h;
+
+      // Neutral-tinted light-catching albedo so vertex biome colors control overall hue
+      const shade = 152 + h * 92 + (micro - 0.5) * 26;
+      const idx = (py * size + px) * 4;
+      fData[idx] = Math.min(255, Math.max(0, Math.round(shade * 1.02)));
+      fData[idx + 1] = Math.min(255, Math.max(0, Math.round(shade * 1.04)));
+      fData[idx + 2] = Math.min(255, Math.max(0, Math.round(shade * 0.94)));
+      fData[idx + 3] = 255;
+    }
+  }
+  fCtx.putImageData(fImg, 0, 0);
+  const floorMap = new THREE.CanvasTexture(floorCanvas);
+  floorMap.wrapS = THREE.RepeatWrapping;
+  floorMap.wrapT = THREE.RepeatWrapping;
+  floorMap.colorSpace = THREE.SRGBColorSpace;
+  floorMap.anisotropy = 4;
+  const floorNormalMap = buildNormalMapFromHeightfield(fHeights, size, 2.6);
+
+  // 2. Sierra granite rock: fractured crags, mineral speckle, and quartz seams
+  const rockCanvas = document.createElement('canvas');
+  rockCanvas.width = size;
+  rockCanvas.height = size;
+  const rCtx = rockCanvas.getContext('2d');
+  const rImg = rCtx.createImageData(size, size);
+  const rData = rImg.data;
+  const rHeights = new Float32Array(size * size);
+
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const warp = (tileNoise(u, v, 6, 6, 11) - 0.5) * 0.18;
+      const fracture = Math.abs(tileNoise(u + warp, v * 1.4, 12, 8, 23) * 2 - 1);
+      const ledge = smoothstep(0.12, 0.55, fracture);
+      const grain = tileNoise(u, v, 40, 40, 37);
+      const speckle = tileNoise(u, v, 84, 84, 53);
+      const h = ledge * 0.62 + grain * 0.24 + speckle * 0.14;
+      rHeights[py * size + px] = h;
+
+      const shade = 128 + ledge * 74 + (speckle - 0.5) * 48;
+      const idx = (py * size + px) * 4;
+      rData[idx] = Math.min(255, Math.max(0, Math.round(shade * 1.01)));
+      rData[idx + 1] = Math.min(255, Math.max(0, Math.round(shade * 0.99)));
+      rData[idx + 2] = Math.min(255, Math.max(0, Math.round(shade * 0.96)));
+      rData[idx + 3] = 255;
+    }
+  }
+  rCtx.putImageData(rImg, 0, 0);
+  const rockMap = new THREE.CanvasTexture(rockCanvas);
+  rockMap.wrapS = THREE.RepeatWrapping;
+  rockMap.wrapT = THREE.RepeatWrapping;
+  rockMap.colorSpace = THREE.SRGBColorSpace;
+  rockMap.anisotropy = 4;
+  const rockNormalMap = buildNormalMapFromHeightfield(rHeights, size, 3.4);
+
+  return {
+    floor: { map: floorMap, normalMap: floorNormalMap },
+    rock: { map: rockMap, normalMap: rockNormalMap },
+    dispose() {
+      floorMap.dispose();
+      floorNormalMap.dispose();
+      rockMap.dispose();
+      rockNormalMap.dispose();
+    },
+  };
+}
+
 function createAlpineWaterMaterial(sunDir, fogColor) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uSunDir: { value: sunDir.clone().normalize() },
       uFogColor: { value: fogColor.clone() },
-      uFogDensity: { value: 0.00092 },
+      uFogDensity: { value: 0.00084 },
+      uLakeCenter: { value: new THREE.Vector2(LAKE_CX, LAKE_CZ) },
+      uLakeZStretch: { value: LAKE_Z_STRETCH },
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
@@ -279,39 +404,92 @@ function createAlpineWaterMaterial(sunDir, fogColor) {
       uniform vec3 uSunDir;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
+      uniform vec2 uLakeCenter;
+      uniform float uLakeZStretch;
       varying vec3 vWorldPos;
 
       void main() {
-        vec2 p = vWorldPos.xz * 0.085;
+        vec2 wp = vWorldPos.xz;
         float t = uTime;
-        float w1 = sin(p.x * 1.7 + p.y * 1.1 + t * 1.45) * cos(p.y * 1.4 - t * 1.1);
-        float w2 = sin(p.x * 3.1 - p.y * 2.5 - t * 1.85);
-        float w3 = sin(p.x * 6.3 + p.y * 4.9 + t * 2.6);
+
+        // Analytical distance from winding Lake Hemet shoreline
+        vec2 lRel = vec2(wp.x - uLakeCenter.x, (wp.y - uLakeCenter.y) / uLakeZStretch);
+        float lR = length(lRel);
+        float lAng = atan(lRel.y, lRel.x);
+        float shoreR =
+          194.0 +
+          sin(lAng * 2.0 + 0.7) * 24.0 +
+          cos(lAng * 3.0 - 0.5) * 16.0 +
+          sin(lAng * 5.0 + 1.1) * 8.0;
+        float shoreDist = max(0.0, shoreR - lR);
+        float depthT = smoothstep(0.0, 26.0, shoreDist);
+
+        // 6 rotated non-aligned wind-ripple waves (eliminates banded sine stripes)
+        float ph1 = dot(wp, vec2(0.11, 0.04)) + t * 1.15;
+        float ph2 = dot(wp, vec2(-0.07, 0.16)) - t * 1.48;
+        float ph3 = dot(wp, vec2(0.19, -0.24)) + t * 1.82;
+        float ph4 = dot(wp, vec2(-0.31, -0.17)) - t * 2.15;
+        float ph5 = dot(wp, vec2(0.12, 0.44)) + t * 2.55;
+        float ph6 = dot(wp, vec2(-0.42, 0.39)) - t * 2.95;
+
+        float waveH =
+          sin(ph1) * 0.28 +
+          sin(ph2) * 0.22 +
+          sin(ph3) * 0.18 +
+          sin(ph4) * 0.14 +
+          sin(ph5) * 0.10 +
+          sin(ph6) * 0.08;
+
         float nx = (
-          cos(p.x * 1.7 + p.y * 1.1 + t * 1.45) * 1.7 +
-          cos(p.x * 3.1 - p.y * 2.5 - t * 1.85) * 1.5 +
-          cos(p.x * 6.3 + p.y * 4.9 + t * 2.6) * 0.9
-        ) * 0.065;
+          cos(ph1) * 0.11 +
+          cos(ph2) * -0.07 +
+          cos(ph3) * 0.19 +
+          cos(ph4) * -0.31 +
+          cos(ph5) * 0.12 +
+          cos(ph6) * -0.42
+        ) * 0.085;
         float nz = (
-          sin(p.y * 1.4 - t * 1.1) * -1.4 +
-          sin(p.x * 3.1 - p.y * 2.5 - t * 1.85) * 1.2 +
-          cos(p.x * 6.3 + p.y * 4.9 + t * 2.6) * 0.8
-        ) * 0.065;
+          cos(ph1) * 0.04 +
+          cos(ph2) * 0.16 +
+          cos(ph3) * -0.24 +
+          cos(ph4) * -0.17 +
+          cos(ph5) * 0.44 +
+          cos(ph6) * 0.39
+        ) * 0.085;
         vec3 N = normalize(vec3(nx, 1.0, nz));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.8);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
 
-        vec3 deepWater = vec3(0.008, 0.028, 0.075);
-        vec3 midBlue = vec3(0.016, 0.055, 0.125);
-        vec3 skyReflect = vec3(0.065, 0.125, 0.24);
-        vec3 col = mix(deepWater, midBlue, clamp(0.38 + w1 * 0.22 + w2 * 0.14 + w3 * 0.07, 0.0, 1.0));
-        col = mix(col, skyReflect, fresnel * 0.52);
+        // Depth-graded alpine dark blue water with shallow emerald-teal shoreline shelf
+        vec3 shallowCol = vec3(0.022, 0.088, 0.115);
+        vec3 deepWater = vec3(0.006, 0.024, 0.068);
+        vec3 midBlue = vec3(0.015, 0.052, 0.122);
+        vec3 deepBody = mix(deepWater, midBlue, clamp(0.45 + waveH * 0.45, 0.0, 1.0));
+        vec3 col = mix(shallowCol, deepBody, depthT);
 
+        // Sky-gradient & mountain rim Fresnel reflection
         vec3 R = reflect(-V, N);
+        float reflElev = clamp(R.y, 0.0, 1.0);
+        vec2 reflXZ = length(R.xz) > 0.0001 ? normalize(R.xz) : vec2(0.0, -1.0);
+        vec2 sunXZ = length(uSunDir.xz) > 0.0001 ? normalize(uSunDir.xz) : vec2(0.0, -1.0);
+        float sunHoriz = pow(max(dot(reflXZ, sunXZ), 0.0), 2.5);
+        vec3 mtnSilhouetteCol = vec3(0.028, 0.055, 0.085);
+        vec3 horizonRefl = mix(vec3(0.10, 0.16, 0.25), vec3(0.42, 0.26, 0.14), sunHoriz);
+        vec3 zenithRefl = vec3(0.04, 0.09, 0.21);
+        vec3 skyReflect = mix(mtnSilhouetteCol, horizonRefl, smoothstep(0.02, 0.14, reflElev));
+        skyReflect = mix(skyReflect, zenithRefl, smoothstep(0.14, 0.58, reflElev));
+        col = mix(col, skyReflect, fresnel * 0.58);
+
+        // Subtle animated white lapping shoreline foam
+        float foamWave = 0.5 + 0.5 * sin(shoreDist * 2.4 - t * 2.3 + waveH * 2.8);
+        float foamMask = (1.0 - smoothstep(0.0, 3.2, shoreDist)) * (0.35 + 0.65 * foamWave);
+        col = mix(col, vec3(0.55, 0.64, 0.72), clamp(foamMask * 0.42, 0.0, 0.48));
+
+        // Crisp golden-hour solar reflection & sparkle
         float sunSpec = pow(max(dot(R, uSunDir), 0.0), 140.0);
         float sunSparkle = pow(max(dot(R, uSunDir), 0.0), 28.0);
-        col += vec3(1.8, 1.18, 0.52) * sunSpec + vec3(0.65, 0.38, 0.16) * sunSparkle;
+        col += vec3(1.85, 1.22, 0.54) * sunSpec + vec3(0.68, 0.40, 0.17) * sunSparkle;
 
         float dist = length(cameraPosition - vWorldPos);
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
@@ -428,12 +606,13 @@ function buildScenicLakeRoad(scene, aerialFogUniforms) {
 }
 
 const LAKE_PALETTE = {
-  LAKEBED: new THREE.Color(0x283e3e),
-  SHORE: new THREE.Color(0x887f66),
-  MEADOW: new THREE.Color(0x4a6938),
-  PINE_FLOOR: new THREE.Color(0x354d2d),
-  GRANITE: new THREE.Color(0x767874),
-  GRANITE_PEAK: new THREE.Color(0x9a9992),
+  LAKEBED: new THREE.Color(0x203234),
+  SHORE: new THREE.Color(0x766c58),
+  MEADOW: new THREE.Color(0x4b6a37),
+  PINE_FLOOR: new THREE.Color(0x2c4225),
+  GRANITE: new THREE.Color(0x6e716d),
+  GRANITE_PEAK: new THREE.Color(0xa6a8a2),
+  FROST_CREST: new THREE.Color(0xc2c7cb),
 };
 
 /**
@@ -441,18 +620,126 @@ const LAKE_PALETTE = {
  * Stringfellow Hawke's lakeside cabin filming area in Airwolf.
  */
 export function createLakeWorld(scene) {
-  const sky = createSunsetSkyDome(scene, 0x6f869c, { alpine: true });
+  const sky = createSunsetSkyDome(scene, 0x7e8ea0, { alpine: true });
   const aerialFogUniforms = createAerialFogUniforms(SUN_DIRECTION);
+  const terrainTextures = createAlpineTerrainTextures();
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.91,
+    map: terrainTextures.floor.map,
+    normalMap: terrainTextures.floor.normalMap,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.92,
     metalness: 0.03,
     flatShading: false,
   });
-  terrainMat.customProgramCacheKey = () => 'lake-terrain-fog-v1';
+  terrainMat.customProgramCacheKey = () => 'lake-terrain-triplanar-v1';
   terrainMat.onBeforeCompile = (shader) => {
-    patchAerialFogShader(shader, aerialFogUniforms);
+    shader.uniforms.uRockMap = { value: terrainTextures.rock.map };
+    shader.uniforms.uRockNormalMap = { value: terrainTextures.rock.normalMap };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec3 vLkWorldPos;
+varying vec3 vLkWorldNormal;`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+vec4 lkWp = modelMatrix * vec4( transformed, 1.0 );
+vLkWorldPos = lkWp.xyz;
+vLkWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform sampler2D uRockMap;
+uniform sampler2D uRockNormalMap;
+varying vec3 vLkWorldPos;
+varying vec3 vLkWorldNormal;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
+  vec3 lkWN = normalize( vLkWorldNormal );
+  float lkCliffBlend = 1.0 - smoothstep( 0.68, 0.85, abs( lkWN.y ) );
+
+  vec2 lkFloorMicroUv = vLkWorldPos.xz * 0.034;
+  vec2 lkFloorMacroUv = lkFloorMicroUv * 0.17 + vec2( 0.41, 0.19 );
+  vec4 lkFloorCol = mix( texture2D( map, lkFloorMicroUv ), texture2D( map, lkFloorMacroUv ), 0.42 );
+
+  vec2 lkWallXMicro = vec2( vLkWorldPos.z, vLkWorldPos.y ) * 0.032;
+  vec2 lkWallZMicro = vec2( vLkWorldPos.x, vLkWorldPos.y ) * 0.032;
+  float lkWX = pow( abs( lkWN.x ), 3.0 );
+  float lkWZ = pow( abs( lkWN.z ), 3.0 );
+  float lkWSum = max( lkWX + lkWZ, 0.0001 );
+  lkWX /= lkWSum;
+  lkWZ /= lkWSum;
+
+  vec4 lkRockX = mix(
+    texture2D( uRockMap, lkWallXMicro ),
+    texture2D( uRockMap, lkWallXMicro * 0.17 + vec2( 0.27, 0.15 ) ),
+    0.40
+  );
+  vec4 lkRockZ = mix(
+    texture2D( uRockMap, lkWallZMicro ),
+    texture2D( uRockMap, lkWallZMicro * 0.17 + vec2( 0.51, 0.23 ) ),
+    0.40
+  );
+  vec4 lkRockCol = lkRockX * lkWX + lkRockZ * lkWZ;
+
+  diffuseColor *= mix( lkFloorCol, lkRockCol, lkCliffBlend );
+  float lkWet = 1.0 - smoothstep( -0.15, 1.45, vLkWorldPos.y );
+  diffuseColor.rgb *= mix( 1.0, 0.56, lkWet );
+#endif`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#if defined( USE_NORMALMAP_TANGENTSPACE )
+  vec3 lkNWorld = normalize( vLkWorldNormal );
+  float lkNCliffBlend = 1.0 - smoothstep( 0.68, 0.85, abs( lkNWorld.y ) );
+
+  vec2 lkFNMicroUv = vLkWorldPos.xz * 0.034;
+  vec3 lkFNMicro = texture2D( normalMap, lkFNMicroUv ).xyz * 2.0 - 1.0;
+  vec3 lkFNMacro = texture2D( normalMap, lkFNMicroUv * 0.17 + vec2( 0.41, 0.19 ) ).xyz * 2.0 - 1.0;
+  vec2 lkFNXY = ( lkFNMicro.xy * 0.68 + lkFNMacro.xy * 0.32 ) * normalScale;
+  vec3 lkFloorWorldN = normalize( lkNWorld + vec3( lkFNXY.x, 0.0, lkFNXY.y ) * 0.55 );
+
+  vec3 lkBlendedWorldN = lkFloorWorldN;
+  if ( lkNCliffBlend > 0.001 ) {
+    vec2 lkRNXUv = vec2( vLkWorldPos.z, vLkWorldPos.y ) * 0.032;
+    vec2 lkRNZUv = vec2( vLkWorldPos.x, vLkWorldPos.y ) * 0.032;
+    float lkNWX = pow( abs( lkNWorld.x ), 3.0 );
+    float lkNWZ = pow( abs( lkNWorld.z ), 3.0 );
+    float lkNWSum = max( lkNWX + lkNWZ, 0.0001 );
+    lkNWX /= lkNWSum;
+    lkNWZ /= lkNWSum;
+
+    vec3 lkRNX = mix(
+      texture2D( uRockNormalMap, lkRNXUv ).xyz * 2.0 - 1.0,
+      texture2D( uRockNormalMap, lkRNXUv * 0.17 + vec2( 0.27, 0.15 ) ).xyz * 2.0 - 1.0,
+      0.34
+    );
+    vec3 lkRNZ = mix(
+      texture2D( uRockNormalMap, lkRNZUv ).xyz * 2.0 - 1.0,
+      texture2D( uRockNormalMap, lkRNZUv * 0.17 + vec2( 0.51, 0.23 ) ).xyz * 2.0 - 1.0,
+      0.34
+    );
+    vec3 lkRockWorldNX = normalize( lkNWorld + vec3( 0.0, lkRNX.y, -lkRNX.x * sign( lkNWorld.x + 0.0001 ) ) * normalScale.x * 0.65 );
+    vec3 lkRockWorldNZ = normalize( lkNWorld + vec3( lkRNZ.x * sign( lkNWorld.z + 0.0001 ), lkRNZ.y, 0.0 ) * normalScale.x * 0.65 );
+    vec3 lkRockSum = lkRockWorldNX * lkNWX + lkRockWorldNZ * lkNWZ;
+    vec3 lkRockWorldN = length( lkRockSum ) > 0.0001 ? normalize( lkRockSum ) : lkNWorld;
+    lkBlendedWorldN = normalize( mix( lkFloorWorldN, lkRockWorldN, lkNCliffBlend ) );
+  }
+  normal = normalize( ( viewMatrix * vec4( lkBlendedWorldN, 0.0 ) ).xyz );
+#endif`
+      );
+
+    patchAerialFogShader(shader, aerialFogUniforms, { worldPosVar: 'vLkWorldPos' });
   };
 
   const scratch = new THREE.Color();
@@ -477,15 +764,19 @@ export function createLakeWorld(scene) {
         scratch.copy(LAKE_PALETTE.LAKEBED).lerp(LAKE_PALETTE.SHORE, smoothstep(-3.0, 0.15, y));
       } else if (y < 2.2) {
         scratch.copy(LAKE_PALETTE.SHORE).lerp(LAKE_PALETTE.MEADOW, smoothstep(0.4, 2.2, y));
-      } else if (y < 14) {
-        const forestMix = smoothstep(2.2, 14, y);
-        scratch.copy(LAKE_PALETTE.MEADOW).lerp(LAKE_PALETTE.PINE_FLOOR, forestMix * 0.75);
-      } else if (y < 46) {
-        const graniteMix = smoothstep(18, 46, y);
-        scratch.copy(LAKE_PALETTE.PINE_FLOOR).lerp(LAKE_PALETTE.GRANITE, graniteMix * 0.65);
-      } else {
-        const peakMix = smoothstep(46, 120, y);
+      } else if (y < 16) {
+        const forestMix = smoothstep(2.2, 16, y);
+        const groveShade = smoothstep(0.32, 0.72, fbm(wx * 0.0075 + 4.2, wz * 0.0075 - 9.1, 2));
+        scratch.copy(LAKE_PALETTE.MEADOW).lerp(LAKE_PALETTE.PINE_FLOOR, Math.min(1, forestMix * 0.65 + groveShade * 0.32));
+      } else if (y < 52) {
+        const graniteMix = smoothstep(20, 52, y);
+        scratch.copy(LAKE_PALETTE.PINE_FLOOR).lerp(LAKE_PALETTE.GRANITE, graniteMix * 0.7);
+      } else if (y < 145) {
+        const peakMix = smoothstep(52, 145, y);
         scratch.copy(LAKE_PALETTE.GRANITE).lerp(LAKE_PALETTE.GRANITE_PEAK, peakMix * 0.85);
+      } else {
+        const frostMix = smoothstep(145, 225, y);
+        scratch.copy(LAKE_PALETTE.GRANITE_PEAK).lerp(LAKE_PALETTE.FROST_CREST, frostMix * 0.75);
       }
 
       const tint = (hash2D(Math.round(wx), Math.round(wz)) - 0.5) * 0.06;
@@ -513,7 +804,7 @@ export function createLakeWorld(scene) {
   // Reflective Alpine Lake water plane
   const waterGeo = new THREE.PlaneGeometry(880, 920, 1, 1);
   waterGeo.rotateX(-Math.PI / 2);
-  const waterMat = createAlpineWaterMaterial(SUN_DIRECTION, new THREE.Color(0x6f869c));
+  const waterMat = createAlpineWaterMaterial(SUN_DIRECTION, new THREE.Color(0x7e8ea0));
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.name = 'Lake_Hemet_Water';
   waterMesh.position.set(LAKE_CX, WATER_LEVEL, LAKE_CZ);
@@ -537,6 +828,17 @@ export function createLakeWorld(scene) {
     cabinX: -26,
     cabinZ: -18,
   });
+  const details = buildLakeDetails(scene, aerialFogUniforms, {
+    sampleLakeMeshHeight,
+    sampleLakeRoadXZ,
+    lakeRoadLen: LAKE_ROAD_LEN,
+    lakeCenterX: LAKE_CX,
+    lakeCenterZ: LAKE_CZ,
+    cabinX: -26,
+    cabinZ: -18,
+    clearingX: CLEARING_X,
+    clearingZ: CLEARING_Z,
+  });
 
   const spawnGroundY = sampleLakeHeight(CLEARING_X, CLEARING_Z);
   let worldClock = 0;
@@ -552,12 +854,12 @@ export function createLakeWorld(scene) {
       dispose() {},
     },
     lighting: {
-      hemiSky: 0x9ec9f2,
-      hemiGround: 0x263a2a,
-      fogColor: 0x6f869c,
-      fogDensity: 0.00092,
-      sunIntensity: 2.55,
-      rimIntensity: 0.95,
+      hemiSky: 0xbad6f5,
+      hemiGround: 0x303b25,
+      fogColor: 0x7e8ea0,
+      fogDensity: 0.00084,
+      sunIntensity: 2.85,
+      rimIntensity: 0.92,
     },
     spawn: {
       position: [CLEARING_X, spawnGroundY + 1.35, CLEARING_Z],
@@ -586,6 +888,7 @@ export function createLakeWorld(scene) {
         waterMat.uniforms.uFogDensity.value = scene.fog.density;
       }
       cabin.update(dt, worldClock);
+      details.update(dt, worldClock);
       chunks.update(playerPos.x, playerPos.z, false);
     },
     dispose() {
@@ -593,11 +896,13 @@ export function createLakeWorld(scene) {
       cabin.dispose();
       road.dispose();
       forest.dispose();
+      details.dispose();
       scene.remove(waterMesh);
       waterGeo.dispose();
       waterMat.dispose();
       chunks.dispose();
       terrainMat.dispose();
+      terrainTextures.dispose();
     },
   };
 }
