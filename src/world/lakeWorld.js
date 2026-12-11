@@ -286,18 +286,27 @@ function createAlpineWaterMaterial(sunDir, fogColor) {
         float t = uTime;
         float w1 = sin(p.x * 1.7 + p.y * 1.1 + t * 1.45) * cos(p.y * 1.4 - t * 1.1);
         float w2 = sin(p.x * 3.1 - p.y * 2.5 - t * 1.85);
-        float nx = (cos(p.x * 1.7 + p.y * 1.1 + t * 1.45) * 1.7 + cos(p.x * 3.1 - p.y * 2.5 - t * 1.85) * 1.5) * 0.055;
-        float nz = (sin(p.y * 1.4 - t * 1.1) * -1.4 + sin(p.x * 3.1 - p.y * 2.5 - t * 1.85) * 1.2) * 0.055;
+        float w3 = sin(p.x * 6.3 + p.y * 4.9 + t * 2.6);
+        float nx = (
+          cos(p.x * 1.7 + p.y * 1.1 + t * 1.45) * 1.7 +
+          cos(p.x * 3.1 - p.y * 2.5 - t * 1.85) * 1.5 +
+          cos(p.x * 6.3 + p.y * 4.9 + t * 2.6) * 0.9
+        ) * 0.065;
+        float nz = (
+          sin(p.y * 1.4 - t * 1.1) * -1.4 +
+          sin(p.x * 3.1 - p.y * 2.5 - t * 1.85) * 1.2 +
+          cos(p.x * 6.3 + p.y * 4.9 + t * 2.6) * 0.8
+        ) * 0.065;
         vec3 N = normalize(vec3(nx, 1.0, nz));
 
         vec3 V = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.8);
 
-        vec3 deepWater = vec3(0.035, 0.14, 0.20);
-        vec3 shallowTeal = vec3(0.08, 0.27, 0.30);
-        vec3 skyReflect = vec3(0.24, 0.42, 0.58);
-        vec3 col = mix(deepWater, shallowTeal, clamp(0.35 + w1 * 0.12 + w2 * 0.08, 0.0, 1.0));
-        col = mix(col, skyReflect, fresnel * 0.65);
+        vec3 deepWater = vec3(0.008, 0.028, 0.075);
+        vec3 midBlue = vec3(0.016, 0.055, 0.125);
+        vec3 skyReflect = vec3(0.065, 0.125, 0.24);
+        vec3 col = mix(deepWater, midBlue, clamp(0.38 + w1 * 0.22 + w2 * 0.14 + w3 * 0.07, 0.0, 1.0));
+        col = mix(col, skyReflect, fresnel * 0.52);
 
         vec3 R = reflect(-V, N);
         float sunSpec = pow(max(dot(R, uSunDir), 0.0), 140.0);
