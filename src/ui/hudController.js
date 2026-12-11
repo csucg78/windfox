@@ -53,6 +53,8 @@ export class HudController {
     this.hudNextMissionBtnEl = document.getElementById('hud-next-mission-btn');
     this.hudReplayBtnEl = document.getElementById('hud-replay-btn');
     this.hudCrashEl = document.getElementById('hud-crash');
+    this.hudCrashTitleEl = document.getElementById('hud-crash-title');
+    this.hudCrashSubEl = document.getElementById('hud-crash-sub');
     this.hudCrashRetryBtnEl = document.getElementById('hud-crash-retry-btn');
     this.hudPauseEl = document.getElementById('hud-pause');
     this.hudPauseResumeBtnEl = document.getElementById('hud-pause-resume-btn');
@@ -681,9 +683,11 @@ export class HudController {
     const isFreeFlight = hudMission.mode === 'freeflight';
     const isSkyDrifter = hudMission.mode === 'skydrifter';
     const isLevel2 = hudMission.mode === 'level2';
+    const isCello = hudMission.mode === 'cello';
+    const missionFailed = Boolean(hudMission.failed);
     const missionTitleText = hudMission.missionTitle;
     const targetLabelText = hudMission.targetLabel;
-    const trucksTotalText = isFreeFlight ? 'RECON' : `/ ${hudMission.totalTargets}`;
+    const trucksTotalText = isCello ? '%' : isFreeFlight ? 'RECON' : `/ ${hudMission.totalTargets}`;
 
     if (this.hudMissionTitleEl && this.hudMissionTitleEl.textContent !== missionTitleText) {
       this.hudMissionTitleEl.textContent = missionTitleText;
@@ -695,24 +699,41 @@ export class HudController {
       this.hudTrucksTotalEl.textContent = trucksTotalText;
     }
     this._trucksRemDisplay.setText(
-      isFreeFlight ? '--' : String(hudMission.remainingTargets).padStart(2, '0')
+      isFreeFlight
+        ? '--'
+        : isCello
+          ? String(Math.min(99, Math.round((hudMission.celloIntimidation || 0) * 100))).padStart(2, '0')
+          : String(hudMission.remainingTargets).padStart(2, '0')
     );
     this._missionStatusDisplay.setText(
       crashed
         ? 'MAYDAY '
-        : !emerged
-          ? 'IN LAIR'
-          : isFreeFlight
-            ? 'RECON  '
-            : hudMission.complete
-              ? 'CLEARED'
-              : hudMission.locked
-                ? 'LOCKED '
-                : 'HUNTING'
+        : missionFailed
+          ? 'FAILED '
+          : !emerged
+            ? 'IN LAIR'
+            : isFreeFlight
+              ? 'RECON  '
+              : hudMission.complete
+                ? isCello
+                  ? 'FLED   '
+                  : 'CLEARED'
+                : isCello
+                  ? hudMission.celloPhase === 'abandoning'
+                    ? 'BAILING'
+                    : hudMission.celloPhase === 'blocking'
+                      ? 'STOPPNG'
+                      : (hudMission.celloIntimidation || 0) >= 0.75
+                        ? 'BLOCK! '
+                        : 'CHASE  '
+                  : hudMission.locked
+                    ? 'LOCKED '
+                    : 'HUNTING'
     );
 
     if (this.hudMissionEl) {
-      const missionLocked = emerged && hudMission.locked && !hudMission.complete && !crashed;
+      const missionLocked =
+        emerged && hudMission.locked && !hudMission.complete && !missionFailed && !crashed;
       if (missionLocked !== this._lastMissionLockedCls) {
         this._lastMissionLockedCls = missionLocked;
         this.hudMissionEl.classList.toggle('is-locked', missionLocked);
@@ -725,8 +746,8 @@ export class HudController {
 
     if (this.hudReticleEl) {
       const retHit = hudMission.hitMarkerTimer > 0;
-      const retLocking = !crashed && hudMission.lockProgress > 0.05 && !hudMission.locked;
-      const retLocked = !crashed && hudMission.locked;
+      const retLocking = !crashed && !missionFailed && hudMission.lockProgress > 0.05 && !hudMission.locked;
+      const retLocked = !crashed && !missionFailed && hudMission.locked;
       const retOverheat = hudMission.gunOverheated;
       if (retHit !== this._lastReticleHitCls) {
         this._lastReticleHitCls = retHit;
@@ -747,8 +768,10 @@ export class HudController {
     }
 
     if (this.hudToastEl) {
-      const showKillToast = !crashed && hudMission.killMessageTimer > 0 && !hudMission.complete;
-      const showHammerheadToast = !crashed && Boolean(hammerhead) && !hudMission.complete;
+      const showKillToast =
+        !crashed && !missionFailed && hudMission.killMessageTimer > 0 && !hudMission.complete;
+      const showHammerheadToast =
+        !crashed && !missionFailed && Boolean(hammerhead) && !hudMission.complete;
       const showToast = showKillToast || showHammerheadToast;
       const toastText = showKillToast
         ? hudMission.killMessage
@@ -772,7 +795,7 @@ export class HudController {
     }
 
     if (this.hudCompleteEl) {
-      const isComplete = !crashed && Boolean(hudMission.complete);
+      const isComplete = !crashed && !missionFailed && Boolean(hudMission.complete);
       if (isComplete !== this._lastCompleteVisible) {
         this._lastCompleteVisible = isComplete;
         this.hudCompleteEl.classList.toggle('is-hidden', !isComplete);
@@ -783,9 +806,11 @@ export class HudController {
           if (this.hudCompleteSubEl) {
             this.hudCompleteSubEl.textContent = isSkyDrifter
               ? 'SPY BALLOON & RECOVERY CONVOY ELIMINATED'
-              : isLevel2
-                ? '101 FC RADIO BODY NEUTRALIZED'
-                : 'CONVOY DESTROYED';
+              : isCello
+                ? "STRINGFELLOW'S CELLO RECOVERED INTACT"
+                : isLevel2
+                  ? '101 FC RADIO BODY NEUTRALIZED'
+                  : 'CONVOY DESTROYED';
           }
           if (this.hudNextMissionBtnEl) {
             const nextIdx = getNextPlayableMissionIndex(hudMission.mode);
@@ -803,9 +828,11 @@ export class HudController {
         const secs = String(totalSec % 60).padStart(2, '0');
         const statsText = isSkyDrifter
           ? `BALLOON + 4 RECOVERY TRUCKS DESTROYED · TIME: ${mins}:${secs}`
-          : isLevel2
-            ? `TARGET NEUTRALIZED: 101 FC RADIO BODY · TIME: ${mins}:${secs}`
-            : `ILLEGAL GPUS VAPORIZED: ${hudMission.chipsVaporized.toLocaleString()} · TIME: ${mins}:${secs}`;
+          : isCello
+            ? `THIEF FLED INTO FOREST · CELLO INTEGRITY: ${hudMission.celloIntegrity ?? 100}% · TIME: ${mins}:${secs}`
+            : isLevel2
+              ? `TARGET NEUTRALIZED: 101 FC RADIO BODY · TIME: ${mins}:${secs}`
+              : `ILLEGAL GPUS VAPORIZED: ${hudMission.chipsVaporized.toLocaleString()} · TIME: ${mins}:${secs}`;
         if (statsText !== this._lastCompleteStats) {
           this._lastCompleteStats = statsText;
           this.hudCompleteStatsEl.textContent = statsText;
@@ -814,10 +841,37 @@ export class HudController {
     }
 
     if (this.hudCrashEl) {
-      const isCrashed = Boolean(crashed);
-      if (isCrashed !== this._lastCrashVisible) {
-        this._lastCrashVisible = isCrashed;
-        this.hudCrashEl.classList.toggle('is-hidden', !isCrashed);
+      const isEnded = Boolean(crashed || missionFailed);
+      if (isEnded !== this._lastCrashVisible) {
+        this._lastCrashVisible = isEnded;
+        this.hudCrashEl.classList.toggle('is-hidden', !isEnded);
+      }
+      if (isEnded) {
+        const showFailReason = missionFailed && !crashed;
+        if (this.hudCrashTitleEl) {
+          const titleStr = showFailReason ? 'MISSION FAILED' : 'AIRWOLF DESTROYED';
+          if (this.hudCrashTitleEl.textContent !== titleStr) {
+            this.hudCrashTitleEl.textContent = titleStr;
+          }
+        }
+        if (this.hudCrashSubEl) {
+          if (showFailReason) {
+            const reasonStr = hudMission.failReason || "STRINGFELLOW'S CELLO DESTROYED";
+            if (this.hudCrashSubEl.textContent !== reasonStr) {
+              this.hudCrashSubEl.textContent = reasonStr;
+            }
+            this.hudCrashSubEl.classList.remove('is-hidden');
+          } else {
+            this.hudCrashSubEl.classList.add('is-hidden');
+          }
+        }
+        if (this.hudCrashRetryBtnEl) {
+          const retryLabel =
+            showFailReason || isCello ? 'RETRY MISSION (P)' : 'RELAUNCH FROM LAIR (P)';
+          if (this.hudCrashRetryBtnEl.textContent !== retryLabel) {
+            this.hudCrashRetryBtnEl.textContent = retryLabel;
+          }
+        }
       }
     }
 

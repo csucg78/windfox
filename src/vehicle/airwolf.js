@@ -259,7 +259,9 @@ export function createAirwolf() {
     outForward.set(0, 0, -1).applyQuaternion(hullWorldQuat).normalize();
   }
 
-  function resetToLair() {
+  const spawnUpAxis = new THREE.Vector3(0, 1, 0);
+
+  function resetToLair(spawn = null) {
     damage.reset();
     fx.reset();
     physics.reset();
@@ -267,9 +269,21 @@ export function createAirwolf() {
     gHeadOffsetZ = 0;
     state.smokeBurstPositions.length = 0;
 
-    state.position.set(0, 1.35, 0);
+    if (spawn && spawn.position) {
+      state.position.set(spawn.position[0], spawn.position[1], spawn.position[2]);
+      state.yaw = spawn.yaw || 0;
+      state.orientation.setFromAxisAngle(spawnUpAxis, state.yaw);
+      state.inLair = Boolean(spawn.inLair);
+      state.hasExitedLair =
+        spawn.hasExitedLair !== undefined ? Boolean(spawn.hasExitedLair) : !state.inLair;
+    } else {
+      state.position.set(0, 1.35, 0);
+      state.yaw = 0;
+      state.orientation.identity();
+      state.inLair = true;
+      state.hasExitedLair = false;
+    }
     state.velocity.set(0, 0, 0);
-    state.orientation.identity();
     state.angularVelocity.set(0, 0, 0);
     state.flightMode = 'sas';
     state.gLoad = 1.0;
@@ -279,7 +293,6 @@ export function createAirwolf() {
     state.acroActive = false;
     state.hammerhead = false;
     state.hammerheadDir = 0;
-    state.yaw = 0;
     state.yawVelocity = 0;
     state.pitch = 0;
     state.roll = 0;
@@ -291,8 +304,6 @@ export function createAirwolf() {
     state.gearSpinOut = false;
     state.turboFuel = 1.0;
     state.landed = true;
-    state.inLair = true;
-    state.hasExitedLair = false;
     state.refueling = false;
     state.speed = 0;
     state.gearDown = true;
@@ -317,7 +328,7 @@ export function createAirwolf() {
 
     group.position.copy(state.position);
     group.rotation.set(0, 0, 0);
-    hullPivot.quaternion.identity();
+    hullPivot.quaternion.copy(state.orientation);
     hullPivot.rotation.set(0, 0, 0);
     rotorMastPivot.rotation.set(0, 0, 0);
     cockpit.forceRedraw(state);

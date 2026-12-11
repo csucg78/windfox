@@ -237,6 +237,18 @@
   text-shadow: var(--font-display-shadow);
 }
 
+.crash-sub {
+  max-width: 340px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  letter-spacing: 0.12em;
+  color: #ffb8a8;
+}
+
+.crash-sub.is-hidden {
+  display: none;
+}
+
 .hud-crash-btn {
   margin-top: 4px;
   pointer-events: auto;

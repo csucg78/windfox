@@ -96,6 +96,33 @@ function createEnvironments(sunDirection) {
 
   const lairRT = pmrem.fromScene(lairScene, 0.04);
 
+  const alpineScene = new THREE.Scene();
+  const alpineCanvas = document.createElement('canvas');
+  alpineCanvas.width = 16;
+  alpineCanvas.height = 128;
+  const aCtx = alpineCanvas.getContext('2d');
+  const aGrad = aCtx.createLinearGradient(0, 0, 0, alpineCanvas.height);
+  aGrad.addColorStop(0.0, '#143264');
+  aGrad.addColorStop(0.4, '#3a6796');
+  aGrad.addColorStop(0.55, '#f2a858');
+  aGrad.addColorStop(0.7, '#344c32');
+  aGrad.addColorStop(1.0, '#1a271c');
+  aCtx.fillStyle = aGrad;
+  aCtx.fillRect(0, 0, alpineCanvas.width, alpineCanvas.height);
+
+  const alpineTex = new THREE.CanvasTexture(alpineCanvas);
+  alpineTex.colorSpace = THREE.SRGBColorSpace;
+  const alpineMat = new THREE.MeshBasicMaterial({ map: alpineTex, side: THREE.BackSide });
+  alpineScene.add(new THREE.Mesh(skyGeo, alpineMat));
+
+  const alpineSpotGeo = new THREE.SphereGeometry(2.6, 16, 12);
+  const alpineSpotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(4.2, 2.5, 1.15) });
+  const alpineSpot = new THREE.Mesh(alpineSpotGeo, alpineSpotMat);
+  alpineSpot.position.copy(sunDirection).multiplyScalar(18);
+  alpineScene.add(alpineSpot);
+
+  const alpineRT = pmrem.fromScene(alpineScene, 0.04);
+
   skyGeo.dispose();
   skyMat.dispose();
   skyTex.dispose();
@@ -107,13 +134,19 @@ function createEnvironments(sunDirection) {
   lairSpotMat.dispose();
   floorBounceGeo.dispose();
   floorBounceMat.dispose();
+  alpineMat.dispose();
+  alpineTex.dispose();
+  alpineSpotGeo.dispose();
+  alpineSpotMat.dispose();
   pmrem.dispose();
 
   return {
     sunsetRT,
     lairRT,
+    alpineRT,
     sunsetEnvTex: sunsetRT.texture,
     lairEnvTex: lairRT.texture,
+    alpineEnvTex: alpineRT.texture,
   };
 }
 
@@ -123,10 +156,12 @@ let hemiLight = null;
 let sunLight = null;
 let rimLight = null;
 let world = null;
+let activeMapId = 'desert';
+let launchSeq = 0;
 let airwolf = null;
 let mission = null;
 
-// Dynamic Lair cavern-to-sunset lighting transition
+// Dynamic Lair cavern-to-sunset/alpine lighting transition
 const SUNSET_HEMI_SKY = new THREE.Color(0xffb884);
 const SUNSET_HEMI_GND = new THREE.Color(0x3a1c2d);
 const LAIR_HEMI_SKY = new THREE.Color(0x1e4478);
@@ -135,6 +170,9 @@ const SUNSET_FOG_COLOR = new THREE.Color(0x9a463d);
 const LAIR_FOG_COLOR = new THREE.Color(0x040914);
 const SUNSET_FOG_DENSITY = 0.00132;
 const LAIR_FOG_DENSITY = 0.0115;
+const _outHemiSky = new THREE.Color();
+const _outHemiGnd = new THREE.Color();
+const _outFogColor = new THREE.Color();
 let lairLightClock = 0;
 
 function updateLairLighting(pos, inLair, dt) {
@@ -147,20 +185,36 @@ function updateLairLighting(pos, inLair, dt) {
     lairDepth = 1 - heightT * heightT * (3 - 2 * heightT);
   }
 
+  const lighting = world.lighting;
+  if (lighting) {
+    _outHemiSky.setHex(lighting.hemiSky);
+    _outHemiGnd.setHex(lighting.hemiGround);
+    _outFogColor.setHex(lighting.fogColor);
+  } else {
+    _outHemiSky.copy(SUNSET_HEMI_SKY);
+    _outHemiGnd.copy(SUNSET_HEMI_GND);
+    _outFogColor.copy(SUNSET_FOG_COLOR);
+  }
+  const baseFogDensity = lighting ? lighting.fogDensity : SUNSET_FOG_DENSITY;
+  const baseSunInt = lighting ? lighting.sunIntensity : 2.65;
+  const baseRimInt = lighting ? lighting.rimIntensity : 0.88;
+
   hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.06, lairDepth);
-  hemiLight.color.copy(SUNSET_HEMI_SKY).lerp(LAIR_HEMI_SKY, lairDepth);
-  hemiLight.groundColor.copy(SUNSET_HEMI_GND).lerp(LAIR_HEMI_GND, lairDepth);
-  sunLight.intensity = THREE.MathUtils.lerp(2.65, 0.0, lairDepth);
-  rimLight.intensity = THREE.MathUtils.lerp(0.88, 0.0, lairDepth);
+  hemiLight.color.copy(_outHemiSky).lerp(LAIR_HEMI_SKY, lairDepth);
+  hemiLight.groundColor.copy(_outHemiGnd).lerp(LAIR_HEMI_GND, lairDepth);
+  sunLight.intensity = THREE.MathUtils.lerp(baseSunInt, 0.0, lairDepth);
+  rimLight.intensity = THREE.MathUtils.lerp(baseRimInt, 0.0, lairDepth);
 
   if (scene.fog) {
-    scene.fog.color.copy(SUNSET_FOG_COLOR).lerp(LAIR_FOG_COLOR, lairDepth);
-    scene.fog.density = THREE.MathUtils.lerp(SUNSET_FOG_DENSITY, LAIR_FOG_DENSITY, lairDepth);
+    scene.fog.color.copy(_outFogColor).lerp(LAIR_FOG_COLOR, lairDepth);
+    scene.fog.density = THREE.MathUtils.lerp(baseFogDensity, LAIR_FOG_DENSITY, lairDepth);
   }
   world.setAerialFogMix(1 - lairDepth);
 
   const useLairEnv = lairDepth > 0.45;
-  const targetEnv = useLairEnv ? envResources.lairEnvTex : envResources.sunsetEnvTex;
+  const outdoorEnv =
+    world.mapId === 'lake' ? envResources.alpineEnvTex : envResources.sunsetEnvTex;
+  const targetEnv = useLairEnv ? envResources.lairEnvTex : outdoorEnv;
   if (scene.environment !== targetEnv) {
     scene.environment = targetEnv;
   }
@@ -266,7 +320,11 @@ async function handleLoadStage(stage) {
 
   if (stage === 2) {
     const { createMissionManager } = await import('./missions/missionManager.js');
-    mission = createMissionManager(scene, world.getGroundHeight, airwolfAudio);
+    mission = createMissionManager(
+      scene,
+      (x, z) => (world ? world.getGroundHeight(x, z) : 0),
+      airwolfAudio
+    );
     return true;
   }
 
@@ -305,13 +363,37 @@ const menuController = new MenuController({
   getGamepadLayout: () => (inputManager ? inputManager.gamepad.layout : 'pilot'),
 });
 
+async function ensureWorldForMission(missionMeta) {
+  const targetMap = (missionMeta && missionMeta.map) || 'desert';
+  if (world && activeMapId === targetMap) return;
+
+  const factory =
+    targetMap === 'lake'
+      ? (await import('./world/lakeWorld.js')).createLakeWorld
+      : (await import('./world/terrain.js')).createDesertWorld;
+
+  if (world) {
+    world.dispose();
+  }
+  world = factory(scene);
+  activeMapId = targetMap;
+
+  if (airwolf && airwolf.state.modelLoaded) {
+    const sp = world.spawn;
+    const spPos = sp && sp.position ? { x: sp.position[0], y: sp.position[1], z: sp.position[2] } : airwolf.state.position;
+    updateLairLighting(spPos, Boolean(sp ? sp.inLair : true), 0);
+    world.update(0, spPos);
+    renderer.compile(scene, camera);
+  }
+}
+
 // Session transitions
 function startLevelIntro(missionMeta) {
   menuController.cancelDissolve();
   stateMachine.transition(ScreenState.MISSION_INTRO);
   cameraController.setViewMode('external', { airwolf, world, audio: airwolfAudio });
   hud.showMissionIntro(missionMeta);
-  cameraController.startIntro();
+  cameraController.startIntro(world?.intro || null);
 }
 
 function endLevelIntro({ restoreHeloView = true } = {}) {
@@ -334,20 +416,25 @@ function endLevelIntro({ restoreHeloView = true } = {}) {
   }
 }
 
-function startMissionSortie(missionMeta) {
+async function startMissionSortie(missionMeta) {
   if (!airwolf || !mission || !world) return;
+  const seq = ++launchSeq;
   inputManager.clear();
   hud.setPausedOverlay(false);
   hud.cancelToastTypewriter();
   hud.resetOverlayCache();
 
-  airwolf.resetToLair();
+  await ensureWorldForMission(missionMeta);
+  if (seq !== launchSeq || disposed) return;
+
+  const spawn = world.spawn || null;
+  airwolf.resetToLair(spawn);
   mission.reset(missionMeta.mode);
   prevHeloLanded = true;
   prevHeloHull = airwolf.state.hull;
 
   cameraController.resetOrbit();
-  cameraController.resetChaseState();
+  cameraController.resetChaseState(spawn);
   cameraController.setViewMode('external', { airwolf, world, audio: airwolfAudio });
 
   airwolfAudio.unlock();
@@ -415,10 +502,11 @@ function openMissionMenu() {
 
   if (airwolf && mission && world) {
     cameraController.resetOrbit();
-    airwolf.resetToLair();
+    const spawn = world.spawn || null;
+    airwolf.resetToLair(spawn);
     const cur = menuController.getSelectedMission();
     mission.reset(cur && cur.playable ? cur.mode : 'level1');
-    cameraController.resetChaseState();
+    cameraController.resetChaseState(spawn);
     hud.updateAttitude(0, airwolf.state, cameraController.viewMode);
   }
   cameraController.hideGunImpactProjection();
@@ -449,17 +537,17 @@ inputManager = new InputManager({
     onWheelOrbit: (dx, dy, altKey) => cameraController.applyWheelOrbit(dx, dy, altKey),
     onPointerDragOrbit: (dx, dy) => cameraController.applyPointerDragOrbit(dx, dy),
     onGamepadCameraPitch: (pitch, dt) => cameraController.applyGamepadCameraPitch(pitch, dt),
-    isCrashed: () => Boolean(airwolf && airwolf.state.crashed),
+    isCrashed: () => Boolean((airwolf && airwolf.state.crashed) || (mission && mission.state.failed)),
     onEndScreenAction: () => {
       if (!airwolf || !mission) return;
-      if (airwolf.state.crashed) {
+      if (airwolf.state.crashed || mission.state.failed) {
         relaunchFromLair();
       } else if (mission.state.complete) {
         openMissionMenu();
       }
     },
     onNextMissionShortcut: () => {
-      if (mission && airwolf && mission.state.complete && !airwolf.state.crashed) {
+      if (mission && airwolf && mission.state.complete && !mission.state.failed && !airwolf.state.crashed) {
         if (getNextPlayableMissionIndex(mission.state.mode) >= 0) {
           launchNextMission();
         }
@@ -564,13 +652,13 @@ function animate(now) {
     return;
   }
 
-  // DualSense shortcuts on crash / mission complete overlays
+  // DualSense shortcuts on crash / fail / mission complete overlays
   if (gpState.connected) {
-    if (airwolf.state.crashed && gpState.menuConfirm) {
+    if ((airwolf.state.crashed || mission.state.failed) && gpState.menuConfirm) {
       relaunchFromLair();
       return;
     }
-    if (mission.state.complete && !airwolf.state.crashed) {
+    if (mission.state.complete && !mission.state.failed && !airwolf.state.crashed) {
       if (gpState.menuConfirm && getNextPlayableMissionIndex(mission.state.mode) >= 0) {
         launchNextMission();
         return;
@@ -621,13 +709,14 @@ function animate(now) {
   }
 
   // Weapons: 30mm fixed-bore chain guns + locked AGM / free-aim Hydra salvo
-  const isFiringCannon = !airwolf.state.crashed && input.fireCannon && !mission.isGunOverheated();
+  const weaponsInactive = airwolf.state.crashed || mission.state.failed;
+  const isFiringCannon = !weaponsInactive && input.fireCannon && !mission.isGunOverheated();
   if (!isFiringCannon) {
     mission.syncCannonTriggerReleased();
   }
   const canCannon = isFiringCannon && mission.canFireCannon();
   airwolfAudio.setCannonFiring(isFiringCannon, canCannon);
-  if (!airwolf.state.crashed && (canCannon || input.fireMissile)) {
+  if (!weaponsInactive && (canCannon || input.fireMissile)) {
     const gunAimPt = cameraController.computeGunBoreProjection(airwolf, world, mission);
     if (canCannon) {
       mission.fireCannon(cameraController.leftMuzzlePos, cameraController.rightMuzzlePos, gunAimPt);
@@ -714,6 +803,7 @@ function cleanupOnUnload() {
   try { world?.dispose(); } catch {}
   try { envResources?.sunsetRT.dispose(); } catch {}
   try { envResources?.lairRT.dispose(); } catch {}
+  try { envResources?.alpineRT.dispose(); } catch {}
   try { renderer.dispose(); } catch {}
 }
 

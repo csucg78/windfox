@@ -235,6 +235,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
     proj.age = 0;
     proj.maxAge = 2.2;
     proj.target = null;
+    proj.nearMissNotified = false;
 
     vfx.spawnMuzzleFlash(muzzlePos);
     if (audio && typeof audio.playCannonShot === 'function') {
@@ -265,6 +266,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
     proj.maxAge = 3.0;
     proj.target = null;
     proj.smokeTimer = 0;
+    proj.nearMissNotified = false;
 
     vfx.spawnMuzzleFlash(launchPos);
     if (audio && typeof audio.playRocketShot === 'function') {
@@ -354,7 +356,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
 
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
-      if (target.destroyed) continue;
+      if (target.destroyed || target.nonLockable) continue;
       const yOff = target.targetYOffset || 2.0;
       _tmpTarget
         .set(target.position.x, target.position.y + yOff, target.position.z)
@@ -418,6 +420,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
       combatActive,
       onTargetHit,
       onSplashDamage,
+      onNearImpact = null,
       onPlayerHit,
       getMuzzlesFn,
     }
@@ -573,6 +576,22 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
             break;
           }
         }
+        if (!hit && proj.type === 'cannon' && onNearImpact && !proj.nearMissNotified) {
+          for (let t = 0; t < targets.length; t++) {
+            const target = targets[t];
+            if (!target.trackNearMiss || target.destroyed) continue;
+            const yOff = target.targetYOffset || 1.5;
+            _tmpTarget.set(target.position.x, target.position.y + yOff, target.position.z);
+            if (
+              closestDistSqSegmentToPoint(proj.prevPos, _tmpNext, _tmpTarget, _tmpAB, _tmpAP) <=
+              16 * 16
+            ) {
+              proj.nearMissNotified = true;
+              onNearImpact(_tmpNext, proj.type, playerPos);
+              break;
+            }
+          }
+        }
       }
 
       // Check ground / 3D monument impact (uses MAX_TERRAIN_OBSTACLE_Y = 175m, covering 155m monuments)
@@ -590,6 +609,10 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
             }
           } else if (proj.type === 'rocket') {
             if (onSplashDamage) onSplashDamage(_tmpNext, 12, 52, playerPos, null);
+            if (onNearImpact && !proj.nearMissNotified) {
+              proj.nearMissNotified = true;
+              onNearImpact(_tmpNext, proj.type, playerPos);
+            }
             vfx.spawnScorchCrater(_tmpNext.x, _tmpNext.z, 2.6);
             vfx.spawnImpactSparks(_tmpNext, 1.5);
             vfx.spawnSandGeyser(_tmpNext, 1.0);
@@ -599,6 +622,10 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
           } else {
             if (proj.type === 'cannon' && onSplashDamage) {
               onSplashDamage(_tmpNext, 6, 14, playerPos, null);
+            }
+            if (proj.type === 'cannon' && onNearImpact && !proj.nearMissNotified) {
+              proj.nearMissNotified = true;
+              onNearImpact(_tmpNext, proj.type, playerPos);
             }
             vfx.spawnImpactSparks(_tmpNext, 0.75);
           }
@@ -626,7 +653,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
     let bestT = Infinity;
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i];
-      if (target.destroyed) continue;
+      if (target.destroyed || target.nonLockable) continue;
       const yOff = target.targetYOffset || 1.8;
       const effR = target.hitRadius ? Math.max(hitRadius, target.hitRadius) : hitRadius;
       const ocX = target.position.x - origin.x;

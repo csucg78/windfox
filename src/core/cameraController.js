@@ -48,6 +48,13 @@ export class CameraController {
     // 3-second aerial intro sweep state
     this.introDuration = LEVEL_INTRO_DURATION_SEC;
     this.introElapsed = 0;
+    this._introConfig = {
+      target: [0, 32, 0],
+      radiusStart: 205,
+      radiusEnd: 168,
+      heightStart: 116,
+      heightEnd: 92,
+    };
 
     // Pre-allocated math scratch objects (zero per-frame allocations)
     this.chasePos = new THREE.Vector3(0, 4.2, 13.5);
@@ -124,9 +131,24 @@ export class CameraController {
     this._crashCamYaw = yaw;
   }
 
-  resetChaseState() {
-    this.chasePos.set(0, 4.2, 13.5);
-    this.chaseTarget.set(0, 2.2, 0);
+  resetChaseState(spawn = null) {
+    if (spawn && spawn.position) {
+      const yaw = spawn.yaw || 0;
+      const pos = spawn.position;
+      this.chasePos.set(
+        pos[0] + Math.sin(yaw) * 14.5,
+        pos[1] + 3.8,
+        pos[2] + Math.cos(yaw) * 14.5
+      );
+      this.chaseTarget.set(
+        pos[0] - Math.sin(yaw) * 8.0,
+        pos[1] + 1.2,
+        pos[2] - Math.cos(yaw) * 8.0
+      );
+    } else {
+      this.chasePos.set(0, 4.2, 13.5);
+      this.chaseTarget.set(0, 2.2, 0);
+    }
     this.chaseUp.set(0, 1, 0);
     this.camera.up.set(0, 1, 0);
     this._aeroBlend = 0;
@@ -285,20 +307,33 @@ export class CameraController {
     this.setViewMode(this.viewMode === 'cockpit' ? 'external' : 'cockpit', ctx);
   }
 
-  startIntro() {
+  startIntro(introConfig = null) {
     this.introElapsed = 0;
+    this._introConfig = introConfig || {
+      target: [0, 32, 0],
+      radiusStart: 205,
+      radiusEnd: 168,
+      heightStart: 116,
+      heightEnd: 92,
+    };
     this.camera.fov = 56;
     this.camera.updateProjectionMatrix();
     this.updateIntroCamera(0);
   }
 
   updateIntroCamera(t) {
+    const cfg = this._introConfig;
     const angle = LEVEL_INTRO_START_ANGLE + t * LEVEL_INTRO_SWEEP_RAD;
-    const radius = THREE.MathUtils.lerp(205, 168, t);
-    const camY = THREE.MathUtils.lerp(116, 92, t);
-    this.camera.position.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
+    const radius = THREE.MathUtils.lerp(cfg.radiusStart, cfg.radiusEnd, t);
+    const camY = THREE.MathUtils.lerp(cfg.heightStart, cfg.heightEnd, t);
+    const target = cfg.target;
+    this.camera.position.set(
+      target[0] + Math.sin(angle) * radius,
+      camY,
+      target[2] + Math.cos(angle) * radius
+    );
     this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(0, 32, 0);
+    this.camera.lookAt(target[0], target[1], target[2]);
   }
 
   snapDefaultFov() {

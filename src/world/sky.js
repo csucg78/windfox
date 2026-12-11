@@ -3,7 +3,7 @@ import { smoothstep } from './worldUtils.js';
 
 export const SUN_DIRECTION = new THREE.Vector3(240, 175, -1250).normalize();
 
-function createSunsetSkyMaterial(fogHex) {
+function createSunsetSkyMaterial(fogHex, alpine = false) {
   const sunRight = new THREE.Vector3(0, 1, 0).cross(SUN_DIRECTION).normalize();
   const sunUp = new THREE.Vector3().crossVectors(SUN_DIRECTION, sunRight);
   const sunXZ = new THREE.Vector2(SUN_DIRECTION.x, SUN_DIRECTION.z).normalize();
@@ -17,6 +17,7 @@ function createSunsetSkyMaterial(fogHex) {
       uTime: { value: 0 },
       uFogColor: { value: new THREE.Color(fogHex) },
       uStratosphere: { value: 0 },
+      uAlpine: { value: alpine ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -34,6 +35,7 @@ function createSunsetSkyMaterial(fogHex) {
       uniform float uTime;
       uniform vec3 uFogColor;
       uniform float uStratosphere;
+      uniform float uAlpine;
       varying vec3 vDir;
 
       float hash12(vec2 p) {
@@ -102,12 +104,37 @@ function createSunsetSkyMaterial(fogHex) {
 
         // 1. Rayleigh & directional sunset sky dome (linear HDR), darkening into stratosphere
         float strat = clamp(uStratosphere, 0.0, 1.0);
-        vec3 zenithCol = mix(vec3(0.008, 0.010, 0.048), vec3(0.0008, 0.0014, 0.006), strat);
-        vec3 upperDuskCol = mix(vec3(0.042, 0.020, 0.110), vec3(0.003, 0.006, 0.028), strat);
-        vec3 midRoseCol = mix(vec3(0.24, 0.055, 0.16), vec3(0.016, 0.028, 0.088), strat);
-        vec3 horizonAnti = mix(vec3(0.42, 0.12, 0.14), vec3(0.055, 0.095, 0.22), strat);
-        vec3 horizonSun = mix(vec3(1.18, 0.42, 0.14), vec3(0.72, 0.34, 0.16), strat);
-        vec3 groundCol = mix(vec3(0.14, 0.05, 0.04), vec3(0.032, 0.038, 0.068), strat);
+        float alp = clamp(uAlpine, 0.0, 1.0) * (1.0 - strat);
+        vec3 zenithCol = mix(
+          mix(vec3(0.008, 0.010, 0.048), vec3(0.0008, 0.0014, 0.006), strat),
+          vec3(0.014, 0.045, 0.14),
+          alp
+        );
+        vec3 upperDuskCol = mix(
+          mix(vec3(0.042, 0.020, 0.110), vec3(0.003, 0.006, 0.028), strat),
+          vec3(0.045, 0.125, 0.28),
+          alp
+        );
+        vec3 midRoseCol = mix(
+          mix(vec3(0.24, 0.055, 0.16), vec3(0.016, 0.028, 0.088), strat),
+          vec3(0.08, 0.19, 0.36),
+          alp
+        );
+        vec3 horizonAnti = mix(
+          mix(vec3(0.42, 0.12, 0.14), vec3(0.055, 0.095, 0.22), strat),
+          vec3(0.22, 0.29, 0.38),
+          alp
+        );
+        vec3 horizonSun = mix(
+          mix(vec3(1.18, 0.42, 0.14), vec3(0.72, 0.34, 0.16), strat),
+          vec3(0.92, 0.54, 0.24),
+          alp
+        );
+        vec3 groundCol = mix(
+          mix(vec3(0.14, 0.05, 0.04), vec3(0.032, 0.038, 0.068), strat),
+          vec3(0.06, 0.11, 0.09),
+          alp
+        );
 
         float skyPos = clamp(y, 0.0, 1.0);
         vec3 dome = mix(horizonAnti, midRoseCol, smoothstep(0.0, mix(0.16, 0.08, strat), skyPos));
@@ -186,8 +213,16 @@ function createSunsetSkyMaterial(fogHex) {
           float totalDens = clamp(cirrusDens * 0.65 + altoDens, 0.0, 1.0) * horizonFade;
 
           float silverLining = pow(sunCos, 6.0) * (1.0 - totalDens * 0.55);
-          vec3 cloudShadow = mix(vec3(0.10, 0.05, 0.13), vec3(0.24, 0.09, 0.16), horizonFade);
-          vec3 cloudLit = mix(vec3(0.86, 0.36, 0.22), vec3(1.55, 0.78, 0.32), pow(sunCos, 2.5));
+          vec3 cloudShadow = mix(
+            mix(vec3(0.10, 0.05, 0.13), vec3(0.24, 0.09, 0.16), horizonFade),
+            mix(vec3(0.16, 0.22, 0.34), vec3(0.32, 0.36, 0.46), horizonFade),
+            alp
+          );
+          vec3 cloudLit = mix(
+            mix(vec3(0.86, 0.36, 0.22), vec3(1.55, 0.78, 0.32), pow(sunCos, 2.5)),
+            mix(vec3(0.95, 0.84, 0.68), vec3(1.48, 1.18, 0.72), pow(sunCos, 2.5)),
+            alp
+          );
           cloudColor = mix(cloudShadow, cloudLit, sunExposure * (0.45 + 0.55 * horizonFade));
           cloudColor += vec3(2.4, 1.25, 0.48) * silverLining * 0.75;
           cloudAlpha = totalDens * 0.82 * (1.0 - smoothstep(0.10, 0.55, strat));
@@ -251,16 +286,17 @@ function createSunsetSkyMaterial(fogHex) {
  * fog transition controller. Always keeps `skyGroup.position` centered on the
  * player vertically and horizontally up to the 89,000 ft service ceiling.
  */
-export function createSunsetSkyDome(scene, fogHex = 0x9a463d) {
+export function createSunsetSkyDome(scene, fogHex = 0x9a463d, { alpine = false } = {}) {
   const baseFogColor = new THREE.Color(fogHex);
   const stratFogColor = new THREE.Color(0x0c1632);
-  scene.fog = new THREE.FogExp2(fogHex, 0.00132);
+  const baseFogDensity = alpine ? 0.00092 : 0.00132;
+  scene.fog = new THREE.FogExp2(fogHex, baseFogDensity);
 
   const skyGroup = new THREE.Group();
   scene.add(skyGroup);
 
   const skyGeo = new THREE.SphereGeometry(1600, 48, 32);
-  const skyMat = createSunsetSkyMaterial(fogHex);
+  const skyMat = createSunsetSkyMaterial(fogHex, alpine);
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   skyDome.frustumCulled = false;
   skyDome.renderOrder = 100;
@@ -273,7 +309,7 @@ export function createSunsetSkyDome(scene, fogHex = 0x9a463d) {
       const stratNorm = smoothstep(900, 5100, playerPos.y);
       skyMat.uniforms.uStratosphere.value = stratNorm;
       if (scene.fog) {
-        scene.fog.density = 0.00132 * (1 - stratNorm) + 0.00009 * stratNorm;
+        scene.fog.density = baseFogDensity * (1 - stratNorm) + 0.00009 * stratNorm;
         scene.fog.color.copy(baseFogColor).lerp(stratFogColor, stratNorm);
       }
       // Keep sky dome vertically centered on player up to 89,000 ft pressurized ceiling
