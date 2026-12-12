@@ -106,7 +106,7 @@ export function sampleDesertHeight(x, z) {
  */
 export function createDesertWorld(scene, { night = false } = {}) {
   const celestialDir = night ? MOON_DIRECTION : SUN_DIRECTION;
-  const sky = createSunsetSkyDome(scene, night ? 0x050b18 : 0x9a463d, { night });
+  const sky = createSunsetSkyDome(scene, night ? 0x020408 : 0x9a463d, { night });
   const surfaceTextures = createDesertSurfaceTextures();
   const aerialFogUniforms = createAerialFogUniforms(celestialDir, { night });
 
@@ -246,8 +246,8 @@ export function createDesertWorld(scene, { night = false } = {}) {
           sunIntensity: 0.48,
           rimColor: 0x2c4e82,
           rimIntensity: 0.24,
-          fogColor: 0x050b18,
-          fogDensity: 0.00142,
+          fogColor: 0x020408,
+          fogDensity: 0.00138,
         }
       : {
           hemiSky: 0xffb884,

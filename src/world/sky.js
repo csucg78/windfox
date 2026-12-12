@@ -8,7 +8,7 @@ import {
 } from './shaderChunks.js';
 
 export const SUN_DIRECTION = new THREE.Vector3(240, 175, -1250).normalize();
-export const MOON_DIRECTION = new THREE.Vector3(-210, 420, -1080).normalize();
+export const MOON_DIRECTION = new THREE.Vector3(-210, 295, -1120).normalize();
 
 function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
   const celestialDir = night ? MOON_DIRECTION : SUN_DIRECTION;
@@ -108,44 +108,59 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
         float sy = dot(dir, uSunUp);
 
         #ifdef IS_NIGHT
-          vec3 nZenith = mix(vec3(0.0012, 0.0028, 0.010), vec3(0.0005, 0.0012, 0.005), strat);
-          vec3 nMid = vec3(0.004, 0.010, 0.028);
-          vec3 nHorizon = vec3(0.010, 0.020, 0.044);
-          vec3 nGround = vec3(0.004, 0.007, 0.014);
+          // Near-black obsidian night sky so stars and cratered moon stand out cleanly
+          vec3 nZenith = vec3(0.00015, 0.00022, 0.00065);
+          vec3 nMid = mix(vec3(0.0005, 0.00085, 0.0020), nZenith, strat);
+          vec3 nHorizon = mix(vec3(0.0016, 0.0024, 0.0048), vec3(0.0006, 0.0010, 0.0024), strat);
+          vec3 nGround = vec3(0.0004, 0.0006, 0.0012);
 
           float nPos = clamp(y, 0.0, 1.0);
-          dome = mix(nHorizon, nMid, smoothstep(0.0, 0.28, nPos));
-          dome = mix(dome, nZenith, smoothstep(0.24, 0.78, nPos));
+          dome = mix(nHorizon, nMid, smoothstep(0.0, 0.24, nPos));
+          dome = mix(dome, nZenith, smoothstep(0.20, 0.72, nPos));
           dome = mix(nGround, dome, smoothstep(-0.08, 0.025, y));
 
-          // Silver-white Moon disc + subtle maria mottling + cool lunar halo
-          if (sunDot > 0.9985) {
+          // Crisp silver-ivory Moon with dark lunar maria, crater texture & gentle phase terminator
+          if (sunDot > 0.9965) {
             float moonAng = acos(sunDot);
-            float moonRad = 0.028;
-            discMask = 1.0 - smoothstep(moonRad * 0.92, moonRad * 1.06, moonAng);
-            float rNorm = clamp(moonAng / moonRad, 0.0, 1.0);
-            float limb = pow(sqrt(max(0.0, 1.0 - rNorm * rNorm)), 0.35);
-            float maria = fbm2(vec2(sx, sy) * 65.0 + vec2(3.1, 7.4));
-            vec3 moonBase = mix(vec3(0.58, 0.66, 0.80), vec3(1.12, 1.18, 1.28), smoothstep(0.35, 0.72, maria));
-            sunDiscCol = moonBase * (0.45 + 0.55 * limb) * 1.45;
+            float moonRad = 0.036;
+            discMask = 1.0 - smoothstep(moonRad * 0.94, moonRad * 1.03, moonAng);
+            vec2 mUv = vec2(sx, sy) / moonRad; // -1..1 across lunar disc
+            float r2 = dot(mUv, mUv);
+            float sphereZ = sqrt(max(0.0, 1.0 - r2));
+            vec3 moonN = vec3(mUv.x, mUv.y, sphereZ);
+
+            // Subtle waxing-gibbous terminator so it reads unmistakably as a 3D rocky Moon
+            vec3 moonLightDir = normalize(vec3(0.32, 0.14, 0.94));
+            float phaseLit = smoothstep(-0.06, 0.28, dot(moonN, moonLightDir));
+            float limbShade = 0.62 + 0.38 * pow(sphereZ, 0.45);
+
+            // Distinct dark basaltic maria seas + fine highland craters (never clipped to flat white)
+            float mariaBroad = fbm3(mUv * 2.6 + vec2(1.4, -2.1));
+            float mariaFine = fbm2(mUv * 6.8 + vec2(-3.7, 5.2));
+            float craterNoise = vnoise(mUv * 18.0 + vec2(8.1, 4.3));
+            float mareMask = smoothstep(0.42, 0.66, mariaBroad * 0.72 + mariaFine * 0.28);
+            vec3 mareCol = vec3(0.20, 0.22, 0.26);
+            vec3 highlandCol = vec3(0.76, 0.78, 0.82) * (0.90 + 0.16 * craterNoise);
+            vec3 moonSurface = mix(mareCol, highlandCol, mareMask);
+            vec3 earthshine = vec3(0.012, 0.015, 0.022);
+            sunDiscCol = mix(earthshine, moonSurface * limbShade, phaseLit);
           }
 
-          float moonCorona = pow(sunCos, 110.0);
-          float moonHalo = pow(sunCos, 16.0);
-          float moonWash = pow(sunCos, 3.8);
+          // Tight, restrained moonlight halo (never washes out the near-black sky like a sun)
+          float moonCorona = pow(sunCos, 180.0);
+          float moonHalo = pow(sunCos, 28.0);
           sunGlow =
-            vec3(0.42, 0.56, 0.88) * moonCorona +
-            vec3(0.14, 0.22, 0.42) * moonHalo +
-            vec3(0.035, 0.060, 0.125) * moonWash;
+            vec3(0.055, 0.068, 0.095) * moonCorona +
+            vec3(0.010, 0.014, 0.024) * moonHalo;
 
-          // Subtle silver-lit night clouds (skipped above stratosphere)
-          if (y > 0.012 && strat < 0.56) {
+          // Very faint high-altitude night wisps silhouetted against the dark sky
+          if (y > 0.015 && strat < 0.56) {
             vec2 cUv = (dir.xz / (y + 0.16)) * 0.42 + vec2(uTime * 0.004, uTime * 0.0018);
             float cNoise = fbm3(cUv * vec2(1.0, 1.45));
-            float cDens = smoothstep(0.54, 0.80, cNoise) * 0.58 * smoothstep(0.012, 0.16, y);
-            float silverRim = pow(sunCos, 4.5);
-            cloudColor = mix(vec3(0.008, 0.015, 0.036), vec3(0.08, 0.12, 0.22), silverRim);
-            cloudAlpha = cDens * 0.65 * (1.0 - smoothstep(0.14, 0.55, strat));
+            float cDens = smoothstep(0.58, 0.82, cNoise) * 0.42 * smoothstep(0.015, 0.16, y);
+            float silverRim = pow(sunCos, 10.0);
+            cloudColor = mix(vec3(0.0012, 0.0018, 0.0036), vec3(0.022, 0.028, 0.044), silverRim);
+            cloudAlpha = cDens * 0.55 * (1.0 - smoothstep(0.14, 0.55, strat));
           }
         #else
           vec2 dirXZ = length(dir.xz) > 0.0001 ? normalize(dir.xz) : vec2(0.0, -1.0);
@@ -305,17 +320,18 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
           }
         }
 
-        // 5. Seamless Horizon Haze + 1984 SLAS Midnight-Cobalt Sky / Emerald Seam
+        // 5. Seamless Horizon Haze + 1984 SLAS Near-Black Sky / Subtle Emerald Seam
         float fogBand = exp(-abs(y) * mix(13.5, 28.0, strat));
         #ifdef IS_NIGHT
-          vec3 nightHoriz = mix(uFogColor * 0.92, uFogColor * 1.18, smoothstep(-0.4, 0.8, sunDot));
-          col = mix(col, nightHoriz, fogBand * 0.72);
+          vec3 nightHoriz = mix(uFogColor * 0.85, uFogColor * 1.05, smoothstep(-0.4, 0.8, sunDot));
+          col = mix(col, nightHoriz, fogBand * 0.65);
           float slasMask = clamp(uSlas, 0.0, 1.0);
           if (slasMask > 0.001) {
-            vec3 slasSkyCol = vec3(0.030, 0.085, 0.24) + col * 0.65;
-            col = mix(col, slasSkyCol, slasMask * 0.55);
-            float slasSeam = exp(-abs(y) * 14.0);
-            col = mix(col, vec3(0.035, 0.115, 0.065), slasSeam * slasMask * 0.78);
+            // Keep night sky near-black under SLAS while preserving crisp moon & stars
+            vec3 slasSkyCol = vec3(0.0015, 0.0035, 0.009) + col * 0.92;
+            col = mix(col, slasSkyCol, slasMask * 0.45);
+            float slasSeam = exp(-abs(y) * 16.0);
+            col = mix(col, vec3(0.012, 0.042, 0.022), slasSeam * slasMask * 0.65);
           }
         #else
           vec3 horizonFogCol = computeDayHorizonFog(uFogColor, sunDot, sunCos);
