@@ -432,7 +432,7 @@ function animate(now) {
     cameraController.introElapsed += dt;
     const t = Math.min(1, cameraController.introElapsed / cameraController.introDuration);
 
-    airwolf.update(dt, IDLE_FLIGHT_INPUT, world.getGroundHeight, world.lair);
+    airwolf.update(dt, IDLE_FLIGHT_INPUT, world.getGroundHeight, world.lair, world);
     airwolfAudio.update(dt, airwolf.state, IDLE_FLIGHT_INPUT);
     cameraController.updateIntroCamera(t);
     worldManager.update(dt, camera.position);
@@ -466,7 +466,7 @@ function animate(now) {
 
   // Active flight simulation
   const input = inputManager.readFlightInput(dt, airwolf.state.flightMode, gpState);
-  airwolf.update(dt, input, world.getGroundHeight, world.lair);
+  airwolf.update(dt, input, world.getGroundHeight, world.lair, world);
   airwolfAudio.update(dt, airwolf.state, input);
 
   // Crash, scrape, touchdown & turbo feedback

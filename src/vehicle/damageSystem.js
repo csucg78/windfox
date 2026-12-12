@@ -1,43 +1,9 @@
 import * as THREE from 'three';
+import { AIRWOLF_MODEL_SPEC } from './airwolfModelSpec.js';
+import { resolveNode } from './airwolfModelAdapter.js';
 
-export const GEAR_STRUT_NAMES = new Set([
-  'Airwolf_Main_Gear_Strut_Port',
-  'Airwolf_Main_Gear_Strut_Stbd',
-  'Airwolf_Nose_Gear_Strut',
-]);
-
-export const BREAKABLE_SPECS = [
-  // Tier 0: outer assemblies that tear free immediately on any crash impact
-  { name: 'Airwolf_Main_Rotor_Blades', tier: 0, restitution: 0.46, smokes: true, blastScale: 1.45 },
-  { name: 'Airwolf_Tail_Rotor_Blades', tier: 0, restitution: 0.45, smokes: false, blastScale: 1.35 },
-  { name: 'Airwolf_Canopy_Glazing', tier: 0, restitution: 0.38, smokes: false, blastScale: 1.3 },
-  { name: 'Airwolf_Sponson_Weapon_Rig_Port', tier: 0, restitution: 0.36, smokes: false, blastScale: 1.25 },
-  { name: 'Airwolf_Sponson_Weapon_Rig_Stbd', tier: 0, restitution: 0.36, smokes: false, blastScale: 1.25 },
-  { name: 'Airwolf_Main_Gear_Strut_Port', tier: 0, restitution: 0.52, smokes: false, blastScale: 1.2 },
-  { name: 'Airwolf_Main_Gear_Strut_Stbd', tier: 0, restitution: 0.52, smokes: false, blastScale: 1.2 },
-  { name: 'Airwolf_Nose_Gear_Strut', tier: 0, restitution: 0.52, smokes: false, blastScale: 1.25 },
-  { name: 'Airwolf_Nose_FLIR_Dome', tier: 0, restitution: 0.42, smokes: false, blastScale: 1.4 },
-  { name: 'Airwolf_Starboard_Nose_Camera', tier: 0, restitution: 0.4, smokes: false, blastScale: 1.35 },
-  { name: 'Airwolf_Ventral_ADF_Pod', tier: 0, restitution: 0.38, smokes: false, blastScale: 1.15 },
-  { name: 'Airwolf_Cheek_Jet_Intakes', tier: 0, restitution: 0.36, smokes: false, blastScale: 1.2 },
-  { name: 'Airwolf_LTS101_Exhaust_Hoods', tier: 0, restitution: 0.38, smokes: false, blastScale: 1.3 },
-  { name: 'Airwolf_Rear_Turbojet_Exhaust_Beaks', tier: 0, restitution: 0.4, smokes: false, blastScale: 1.35 },
-  { name: 'Airwolf_Stabilizer_Endplates', tier: 0, restitution: 0.4, smokes: false, blastScale: 1.3 },
-  { name: 'Airwolf_Ventral_Fin', tier: 0, restitution: 0.4, smokes: false, blastScale: 1.25 },
-  { name: 'Airwolf_Tail_Skid', tier: 0, restitution: 0.42, smokes: false, blastScale: 1.2 },
-
-  // Tier 1: heavy structural limbs (tear free on high-speed impact or first bounce)
-  { name: 'Airwolf_Vertical_Fin', tier: 1, restitution: 0.34, smokes: true, blastScale: 1.1 },
-  { name: 'Airwolf_Horizontal_Stabilizer', tier: 1, restitution: 0.38, smokes: false, blastScale: 1.15 },
-  { name: 'Airwolf_Sponsons', tier: 1, restitution: 0.32, smokes: true, blastScale: 1.0 },
-  { name: 'Airwolf_Aft_Turboshaft_Cowling', tier: 1, restitution: 0.34, smokes: true, blastScale: 1.05 },
-  { name: 'Airwolf_Forward_Mast_and_Base_Cowling', tier: 1, restitution: 0.34, smokes: false, blastScale: 1.05 },
-  { name: 'Airwolf_Main_Rotor_Hub_and_Mast', tier: 1, restitution: 0.36, smokes: false, blastScale: 1.15 },
-  { name: 'Airwolf_Rear_Turbojet_Nozzles', tier: 1, restitution: 0.36, smokes: true, blastScale: 1.1 },
-  { name: 'Airwolf_Probert_Nose_Spine', tier: 1, restitution: 0.36, smokes: false, blastScale: 1.15 },
-  { name: 'Airwolf_MidCabin_Side_Fairings', tier: 1, restitution: 0.34, smokes: false, blastScale: 1.0 },
-  { name: 'Airwolf_Dorsal_Intake_Tunnels', tier: 1, restitution: 0.34, smokes: false, blastScale: 1.05 },
-];
+export const GEAR_STRUT_NAMES = new Set(AIRWOLF_MODEL_SPEC.damage.gearStrutNames);
+export const BREAKABLE_SPECS = AIRWOLF_MODEL_SPEC.damage.breakableParts;
 
 export function moveTowards(current, target, maxDelta) {
   if (Math.abs(target - current) <= maxDelta) return target;
@@ -67,7 +33,16 @@ export function createDamageSystem({
   rotorStrobe,
   tailRotorStrobe,
   fx,
+  modelSpec = AIRWOLF_MODEL_SPEC,
 }) {
+  const damageCfg = modelSpec.damage || AIRWOLF_MODEL_SPEC.damage;
+  const breakableSpecs = damageCfg.breakableParts || BREAKABLE_SPECS;
+  const gearStrutNameSet = new Set([
+    ...(damageCfg.gearStrutNames || []),
+    ...(modelSpec.parts?.gearStruts || []),
+  ]);
+  const crashedFloorOffset = modelSpec.clearance?.crashed ?? 1.15;
+
   const breakableParts = [];
   const hullMaterialBackups = [];
   const smokePosPool = Array.from({ length: 12 }, () => new THREE.Vector3());
@@ -106,14 +81,63 @@ export function createDamageSystem({
     }
   }
 
+  function registerBreakableNode(obj, spec) {
+    if (!obj || !obj.parent) return;
+
+    tmpBox.setFromObject(obj);
+    tmpBox.getCenter(tmpWorldCom);
+    tmpBox.getSize(tmpSize);
+    tmpInvWorld.copy(obj.matrixWorld).invert();
+    const localCom = tmpWorldCom.clone().applyMatrix4(tmpInvWorld);
+    const halfExtent = Math.max(tmpSize.x, tmpSize.y, tmpSize.z) * 0.42;
+    const radius = Math.max(
+      0.28,
+      Math.min(1.8, Number.isFinite(halfExtent) ? halfExtent : 0.6)
+    );
+
+    const pivot = new THREE.Group();
+    pivot.visible = false;
+    debrisGroup.add(pivot);
+
+    breakableParts.push({
+      name: spec.name || obj.name,
+      obj,
+      origParent: obj.parent,
+      origPos: obj.position.clone(),
+      origQuat: obj.quaternion.clone(),
+      origScale: obj.scale.clone(),
+      localCom,
+      radius,
+      pivot,
+      velocity: new THREE.Vector3(),
+      angVel: new THREE.Vector3(),
+      detached: false,
+      tier: spec.tier ?? 0,
+      restitution: spec.restitution ?? 0.38,
+      smokes: Boolean(spec.smokes),
+      blastScale: spec.blastScale ?? 1.2,
+      smokeTimer: Math.random() * 0.25,
+    });
+  }
+
   /**
-   * Registers hull materials and all 27 breakable sub-assemblies.
+   * Registers hull materials and all breakable sub-assemblies defined in `modelSpec`.
    * Searches `modelContainer` (not only `model`) so reparented nodes like
    * `Airwolf_Main_Rotor_Blades` under `rotorMastPivot` are properly registered.
    */
-  function registerModel(model, { mainRotor, tailRotor, canopyGlazing }) {
+  function registerModel(model, { mainRotor, tailRotor, canopyGlazing = null, canopyMeshes = null }) {
     mainRotorObj = mainRotor;
     tailRotorObj = tailRotor;
+
+    const canopySet = new Set();
+    const canopyRoots = canopyMeshes && canopyMeshes.length > 0
+      ? canopyMeshes
+      : canopyGlazing
+        ? [canopyGlazing]
+        : [];
+    for (let i = 0; i < canopyRoots.length; i++) {
+      canopyRoots[i].traverse((node) => canopySet.add(node));
+    }
 
     hullMaterialBackups.length = 0;
     const seenMats = new Set();
@@ -121,7 +145,7 @@ export function createDamageSystem({
       if (!child.isMesh || !child.material) return;
       child.castShadow = true;
       child.receiveShadow = true;
-      if (child === canopyGlazing || child.name === 'Airwolf_Canopy_Glazing') return;
+      if (canopySet.has(child)) return;
       const mats = Array.isArray(child.material) ? child.material : [child.material];
       for (const m of mats) {
         if (m && !seenMats.has(m) && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial)) {
@@ -135,48 +159,48 @@ export function createDamageSystem({
       }
     });
 
+    for (let i = 0; i < breakableParts.length; i++) {
+      debrisGroup.remove(breakableParts[i].pivot);
+    }
     breakableParts.length = 0;
+
     group.updateMatrixWorld(true);
-    for (let i = 0; i < BREAKABLE_SPECS.length; i++) {
-      const spec = BREAKABLE_SPECS[i];
-      // Search full modelContainer so reparented Airwolf_Main_Rotor_Blades is found
-      const obj = modelContainer.getObjectByName(spec.name);
-      if (!obj || !obj.parent) continue;
+    const registeredNodes = new Set();
 
-      tmpBox.setFromObject(obj);
-      tmpBox.getCenter(tmpWorldCom);
-      tmpBox.getSize(tmpSize);
-      tmpInvWorld.copy(obj.matrixWorld).invert();
-      const localCom = tmpWorldCom.clone().applyMatrix4(tmpInvWorld);
-      const halfExtent = Math.max(tmpSize.x, tmpSize.y, tmpSize.z) * 0.42;
-      const radius = Math.max(
-        0.28,
-        Math.min(1.8, Number.isFinite(halfExtent) ? halfExtent : 0.6)
-      );
+    for (let i = 0; i < breakableSpecs.length; i++) {
+      const spec = breakableSpecs[i];
+      const candidates = spec.aliases ? [spec.name, ...spec.aliases] : [spec.name];
+      // Search full modelContainer so reparented main rotor blades are found
+      const obj = resolveNode(modelContainer, candidates);
+      if (!obj || !obj.parent || registeredNodes.has(obj)) continue;
+      registeredNodes.add(obj);
+      registerBreakableNode(obj, spec);
+    }
 
-      const pivot = new THREE.Group();
-      pivot.visible = false;
-      debrisGroup.add(pivot);
-
-      breakableParts.push({
-        name: spec.name,
-        obj,
-        origParent: obj.parent,
-        origPos: obj.position.clone(),
-        origQuat: obj.quaternion.clone(),
-        origScale: obj.scale.clone(),
-        localCom,
-        radius,
-        pivot,
-        velocity: new THREE.Vector3(),
-        angVel: new THREE.Vector3(),
-        detached: false,
-        tier: spec.tier,
-        restitution: spec.restitution,
-        smokes: spec.smokes,
-        blastScale: spec.blastScale,
-        smokeTimer: Math.random() * 0.25,
-      });
+    // Graceful fallback if a replacement Blender model uses brand-new mesh names
+    const autoFallback = damageCfg.autoFallback;
+    if (breakableParts.length === 0 && autoFallback?.enabled) {
+      const excludePatterns = autoFallback.excludePatterns || [];
+      const candidates = [...model.children];
+      if (mainRotorObj && !candidates.includes(mainRotorObj)) {
+        candidates.push(mainRotorObj);
+      }
+      for (let i = 0; i < candidates.length; i++) {
+        const obj = candidates[i];
+        if (!obj || !obj.parent || registeredNodes.has(obj)) continue;
+        const name = obj.name || '';
+        if (excludePatterns.some((pat) => name.includes(pat))) continue;
+        const hasMesh = obj.isMesh || obj.children.some((c) => c.isMesh);
+        if (!hasMesh) continue;
+        registeredNodes.add(obj);
+        registerBreakableNode(obj, {
+          name,
+          tier: obj === mainRotorObj || obj === tailRotorObj ? 0 : 1,
+          restitution: 0.38,
+          smokes: obj === mainRotorObj,
+          blastScale: 1.2,
+        });
+      }
     }
   }
 
@@ -269,7 +293,7 @@ export function createDamageSystem({
     const speed = Math.max(38, state.velocity.length());
     for (let i = 0; i < breakableParts.length; i++) {
       const part = breakableParts[i];
-      if (!part.detached && GEAR_STRUT_NAMES.has(part.obj.name)) {
+      if (!part.detached && gearStrutNameSet.has(part.obj.name)) {
         detachPart(part, 0, -0.4, 0, speed, state.velocity);
       }
     }
@@ -369,8 +393,8 @@ export function createDamageSystem({
 
   function stepDetachedParts(dt, getGroundHeight, lair) {
     const airDrag = Math.exp(-0.16 * dt);
-    const lcx = lair ? lair.centerX : 0;
-    const lcz = lair ? lair.centerZ : 0;
+    const lcx = lair?.centerX ?? 0;
+    const lcz = lair?.centerZ ?? 0;
 
     for (let i = 0; i < breakableParts.length; i++) {
       const part = breakableParts[i];
@@ -381,7 +405,7 @@ export function createDamageSystem({
       part.pivot.position.addScaledVector(part.velocity, dt);
       integrateRagdollQuat(part.pivot.quaternion, part.angVel, dt);
 
-      if (lair && part.pivot.position.y < lair.rimY + 1.2) {
+      if (lair && lair.outerRadius > 0 && part.pivot.position.y < lair.rimY + 1.2) {
         const dx = part.pivot.position.x - lcx;
         const dz = part.pivot.position.z - lcz;
         const pr = Math.hypot(dx, dz);
@@ -481,17 +505,19 @@ export function createDamageSystem({
     state.position.addScaledVector(state.velocity, dt);
     integrateRagdollQuat(crashQuat, crashAngVel, dt);
 
-    if (lair && state.position.y < lair.rimY + 1.2) {
-      const dx = state.position.x - lair.centerX;
-      const dz = state.position.z - lair.centerZ;
+    if (lair && lair.outerRadius > 0 && state.position.y < lair.rimY + 1.2) {
+      const lcx = lair.centerX ?? 0;
+      const lcz = lair.centerZ ?? 0;
+      const dx = state.position.x - lcx;
+      const dz = state.position.z - lcz;
       const radialDist = Math.hypot(dx, dz);
       if (state.inLair) {
         const maxR = Math.max(2.5, lair.getInnerRadius(state.position.y) - 4.2);
         if (radialDist > maxR && radialDist > 1e-4) {
           const nx = dx / radialDist;
           const nz = dz / radialDist;
-          state.position.x = lair.centerX + nx * maxR;
-          state.position.z = lair.centerZ + nz * maxR;
+          state.position.x = lcx + nx * maxR;
+          state.position.z = lcz + nz * maxR;
           const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
           if (outwardVel > 0) {
             state.velocity.x -= 1.3 * outwardVel * nx;
@@ -501,8 +527,8 @@ export function createDamageSystem({
       } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
         const nx = dx / radialDist;
         const nz = dz / radialDist;
-        state.position.x = lair.centerX + nx * lair.outerRadius;
-        state.position.z = lair.centerZ + nz * lair.outerRadius;
+        state.position.x = lcx + nx * lair.outerRadius;
+        state.position.z = lcz + nz * lair.outerRadius;
         const inwardVel = state.velocity.x * nx + state.velocity.z * nz;
         if (inwardVel < 0) {
           state.velocity.x -= 1.3 * inwardVel * nx;
@@ -511,7 +537,7 @@ export function createDamageSystem({
       }
     }
 
-    const crashFloorY = getGroundHeight(state.position.x, state.position.z) + 1.15;
+    const crashFloorY = getGroundHeight(state.position.x, state.position.z) + crashedFloorOffset;
     if (state.position.y < crashFloorY) {
       state.position.y = crashFloorY;
       sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);

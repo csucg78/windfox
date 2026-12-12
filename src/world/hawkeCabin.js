@@ -1826,7 +1826,102 @@ export function buildHawkeCabinAndDock(
     };
   });
 
+  const cabinCosY = Math.cos(cabinYaw);
+  const cabinSinY = Math.sin(cabinYaw);
+
+  function testLocalBox(lx, ly, lz, minX, maxX, minY, maxY, minZ, maxZ, radius, reason, outHit) {
+    const cx = Math.max(minX, Math.min(maxX, lx));
+    const cy = Math.max(minY, Math.min(maxY, ly));
+    const cz = Math.max(minZ, Math.min(maxZ, lz));
+    const dx = lx - cx;
+    const dy = ly - cy;
+    const dz = lz - cz;
+    const dSq = dx * dx + dy * dy + dz * dz;
+    if (dSq >= radius * radius) return false;
+
+    let lnx = 0;
+    let lny = 1;
+    let lnz = 0;
+    if (dSq > 1e-6) {
+      const d = Math.sqrt(dSq);
+      lnx = dx / d;
+      lny = dy / d;
+      lnz = dz / d;
+    } else {
+      // Sphere center is inside the AABB: push out along nearest face
+      const pMinX = lx - minX;
+      const pMaxX = maxX - lx;
+      const pMinY = ly - minY;
+      const pMaxY = maxY - ly;
+      const pMinZ = lz - minZ;
+      const pMaxZ = maxZ - lz;
+      const best = Math.min(pMinX, pMaxX, pMinY, pMaxY, pMinZ, pMaxZ);
+      if (best === pMaxY) {
+        lnx = 0; lny = 1; lnz = 0;
+      } else if (best === pMinY) {
+        lnx = 0; lny = -1; lnz = 0;
+      } else if (best === pMinX) {
+        lnx = -1; lny = 0; lnz = 0;
+      } else if (best === pMaxX) {
+        lnx = 1; lny = 0; lnz = 0;
+      } else if (best === pMinZ) {
+        lnx = 0; lny = 0; lnz = -1;
+      } else {
+        lnx = 0; lny = 0; lnz = 1;
+      }
+    }
+
+    outHit.hit = true;
+    outHit.reason = reason;
+    outHit.nx = lnx * cabinCosY + lnz * cabinSinY;
+    outHit.ny = lny;
+    outHit.nz = -lnx * cabinSinY + lnz * cabinCosY;
+    return true;
+  }
+
+  function checkCollision(x, y, z, radius, outHit) {
+    const dx = x - cabinX;
+    const dz = z - cabinZ;
+    const maxR = 42 + radius;
+    if (dx * dx + dz * dz > maxR * maxR || y > cabinBaseY + 13 + radius) return false;
+
+    const lx = dx * cabinCosY - dz * cabinSinY;
+    const lz = dx * cabinSinY + dz * cabinCosY;
+    const ly = y - cabinBaseY;
+
+    // 1. Stone chimney (+X gable wall)
+    if (testLocalBox(lx, ly, lz, 4.5, 6.65, 0.0, 9.5, -1.45, 1.45, radius, 'CHIMNEY IMPACT', outHit)) {
+      return true;
+    }
+
+    // 2. Main stone cabin + pitched cedar-shake gable roof (ridge along Z, slopes along X)
+    const roofMaxY =
+      wallTopY + Math.max(0, 1 - Math.abs(lx) / (bodyW * 0.5 + 0.55)) * (gableRise + 0.25);
+    if (testLocalBox(lx, ly, lz, -5.6, 5.6, 0.0, roofMaxY, -4.36, 4.36, radius, 'CABIN IMPACT', outHit)) {
+      return true;
+    }
+
+    // 3. East woodshed lean-to
+    if (testLocalBox(lx, ly, lz, 5.0, 7.1, 0.0, 3.4, 1.25, 3.65, radius, 'CABIN IMPACT', outHit)) {
+      return true;
+    }
+
+    // 4. Front lakeside porch & roof (-Z side)
+    if (testLocalBox(lx, ly, lz, -5.4, 5.4, 0.0, 4.05, -6.9, -3.5, radius, 'CABIN IMPACT', outHit)) {
+      return true;
+    }
+
+    // 5. Planked boat pier & pilings extending along local -Z
+    const pierLy = y - 0.72;
+    if (testLocalBox(lx, pierLy, lz, -1.75, 1.75, -1.2, 0.75, -35.7, -12.4, radius, 'DOCK IMPACT', outHit)) {
+      return true;
+    }
+
+    return false;
+  }
+
   return {
+    checkCollision,
     update(dt, clock) {
       boatPivot.position.y = -0.58 + Math.sin(clock * 1.7) * 0.055;
       boatPivot.rotation.z = Math.cos(clock * 1.35) * 0.038;

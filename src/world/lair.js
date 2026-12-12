@@ -39,7 +39,7 @@ function applyMonumentValleyExteriorStyle(mesh, exteriorMat) {
   mesh.material = exteriorMat;
 }
 
-function addLairTalusApronAndOutcrops(lairGroup, exteriorMat, sampleDesertHeight) {
+function addLairTalusApronAndOutcrops(lairGroup, exteriorMat, sampleDesertHeight, outcropColliders) {
   const segs = 56;
   const rings = 10;
   const totalVerts = segs * rings;
@@ -157,11 +157,26 @@ function addLairTalusApronAndOutcrops(lairGroup, exteriorMat, sampleDesertHeight
     createdGeometries.push(bGeo);
 
     const boulder = new THREE.Mesh(bGeo, exteriorMat);
-    boulder.position.set(wx, gy + spec.sy * 0.22, wz);
-    boulder.rotation.y = spec.angle * 1.7 + i;
+    const by = gy + spec.sy * 0.22;
+    const yaw = spec.angle * 1.7 + i;
+    boulder.position.set(wx, by, wz);
+    boulder.rotation.y = yaw;
     boulder.matrixAutoUpdate = false;
     boulder.updateMatrix();
     lairGroup.add(boulder);
+
+    if (outcropColliders) {
+      outcropColliders.push({
+        x: wx,
+        y: by,
+        z: wz,
+        rx: spec.sx * 0.92,
+        ry: spec.sy * 0.78,
+        rz: spec.sz * 0.92,
+        cosY: Math.cos(yaw),
+        sinY: Math.sin(yaw),
+      });
+    }
   }
   outcropBaseGeo.dispose();
   return createdGeometries;
@@ -314,10 +329,16 @@ export function createAirwolfLair(
     dualFreqDetail: true,
   });
 
+  const outcropColliders = [];
   const proceduralGeometries = [
     ringGeo,
     tickGeo,
-    ...addLairTalusApronAndOutcrops(lairGroup, exteriorSandstoneMat, sampleDesertHeight),
+    ...addLairTalusApronAndOutcrops(
+      lairGroup,
+      exteriorSandstoneMat,
+      sampleDesertHeight,
+      outcropColliders
+    ),
   ];
   const clonedExteriorGeometries = [];
   let loadedModel = null;
@@ -338,6 +359,48 @@ export function createAirwolfLair(
     },
     isInside(pos) {
       return Math.hypot(pos.x - this.centerX, pos.z - this.centerZ) < 42 && pos.y < 50.0;
+    },
+    checkOutcropCollision(x, y, z, radius, outHit) {
+      const dxC = x - this.centerX;
+      const dzC = z - this.centerZ;
+      const rSq = dxC * dxC + dzC * dzC;
+      if (rSq < 56 * 56 || rSq > 118 * 118) return false;
+
+      for (let i = 0; i < outcropColliders.length; i++) {
+        const b = outcropColliders[i];
+        const dx = x - b.x;
+        const dy = y - b.y;
+        const dz = z - b.z;
+        const lx = dx * b.cosY - dz * b.sinY;
+        const lz = dx * b.sinY + dz * b.cosY;
+        const rx = b.rx + radius;
+        const ry = b.ry + radius;
+        const rz = b.rz + radius;
+        const ex = lx / rx;
+        const ey = dy / ry;
+        const ez = lz / rz;
+        if (ex * ex + ey * ey + ez * ez < 1.0) {
+          const glx = lx / (rx * rx);
+          const gly = dy / (ry * ry);
+          const glz = lz / (rz * rz);
+          const wnx = glx * b.cosY + glz * b.sinY;
+          const wnz = -glx * b.sinY + glz * b.cosY;
+          const gLen = Math.hypot(wnx, gly, wnz);
+          outHit.hit = true;
+          outHit.reason = 'ROCK OUTCROP IMPACT';
+          if (gLen > 1e-4) {
+            outHit.nx = wnx / gLen;
+            outHit.ny = gly / gLen;
+            outHit.nz = wnz / gLen;
+          } else {
+            outHit.nx = 0;
+            outHit.ny = 1;
+            outHit.nz = 0;
+          }
+          return true;
+        }
+      }
+      return false;
     },
     /**
      * Updates cavern interior lighting & volumetric skylight shader.

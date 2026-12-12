@@ -388,8 +388,8 @@ export function createMonumentValleyScenery(
       x,
       z,
       baseY,
-      cosY: Math.cos(-yaw),
-      sinY: Math.sin(-yaw),
+      cosY: Math.cos(yaw),
+      sinY: Math.sin(yaw),
       boundR: maxR,
       boundRSq: maxR * maxR,
       pillars,
@@ -569,6 +569,8 @@ export function createMonumentValleyScenery(
   }
 
   const ROCK_MAX = 190;
+  const BOULDER_CELL = 20;
+  const boulderHash = new Map();
   const rockMatrices = [];
   const rockColors = [];
   for (let i = 0; i < 600 && rockMatrices.length < ROCK_MAX; i++) {
@@ -585,7 +587,8 @@ export function createMonumentValleyScenery(
     if (y > 26) continue;
 
     const s = 0.8 + hash1D(i * 53.3) * 2.4;
-    tmpPos.set(x, y + 0.25 * s, z);
+    const bY = y + 0.25 * s;
+    tmpPos.set(x, bY, z);
     tmpEuler.set(
       (hash1D(i * 11.7) - 0.5) * 0.4,
       hash1D(i * 67.3) * Math.PI * 2,
@@ -595,6 +598,21 @@ export function createMonumentValleyScenery(
     tmpScale.set(s * (0.8 + hash1D(i * 83.1) * 0.6), s * (0.65 + hash1D(i * 91.7) * 0.5), s);
     tmpMat.compose(tmpPos, tmpQuat, tmpScale);
     rockMatrices.push(tmpMat.clone());
+
+    const bKey = `${Math.floor(x / BOULDER_CELL)},${Math.floor(z / BOULDER_CELL)}`;
+    let bucket = boulderHash.get(bKey);
+    if (!bucket) {
+      bucket = [];
+      boulderHash.set(bKey, bucket);
+    }
+    bucket.push({
+      x,
+      y: bY,
+      z,
+      rx: tmpScale.x * 1.7,
+      ry: tmpScale.y * 1.15,
+      rz: tmpScale.z * 1.55,
+    });
 
     const blend = hash1D(i * 43.9);
     tmpCol.copy(C_TALUS_BASE).lerp(C_CLIFF_RED, blend * 0.7).lerp(C_CLIFF_DARK, (1 - blend) * 0.25);
@@ -640,9 +658,52 @@ export function createMonumentValleyScenery(
     return maxY;
   }
 
+  function checkCollision(x, y, z, radius, outHit) {
+    const cx = Math.floor(x / BOULDER_CELL);
+    const cz = Math.floor(z / BOULDER_CELL);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = boulderHash.get(`${cx + dx},${cz + dz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const b = bucket[i];
+          const rx = b.rx + radius;
+          const ry = b.ry + radius;
+          const rz = b.rz + radius;
+          const bx = x - b.x;
+          const by = y - b.y;
+          const bz = z - b.z;
+          const nx = bx / rx;
+          const ny = by / ry;
+          const nz = bz / rz;
+          if (nx * nx + ny * ny + nz * nz < 1.0) {
+            const gx = bx / (rx * rx);
+            const gy = by / (ry * ry);
+            const gz = bz / (rz * rz);
+            const gLen = Math.hypot(gx, gy, gz);
+            outHit.hit = true;
+            outHit.reason = 'BOULDER IMPACT';
+            if (gLen > 1e-4) {
+              outHit.nx = gx / gLen;
+              outHit.ny = gy / gLen;
+              outHit.nz = gz / gLen;
+            } else {
+              outHit.nx = 0;
+              outHit.ny = 1;
+              outHit.nz = 0;
+            }
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   return {
     group: monumentsGroup,
     sampleHeight,
+    checkCollision,
     dispose() {
       scene.remove(monumentsGroup);
       disposeObject3D(monumentsGroup, {

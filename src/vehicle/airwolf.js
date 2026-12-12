@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { ASSETS, NOMINAL_ROTOR_RPM } from '../core/constants.js';
-import { cloneGltfSceneWithMaterials, disposeObject3D, loadGltfCached } from '../core/assets.js';
+import { NOMINAL_ROTOR_RPM } from '../core/constants.js';
+import { disposeObject3D } from '../core/assets.js';
+import { AIRWOLF_MODEL_SPEC, createAirwolfModelSpec } from './airwolfModelSpec.js';
+import {
+  applyModelContainerTransform,
+  loadAirwolfModelRig,
+} from './airwolfModelAdapter.js';
 import { createCockpitAvionics } from './cockpitAvionics.js';
 import { createDamageSystem, sampleGroundNormal } from './damageSystem.js';
 import { createFlightPhysics } from './flightPhysics.js';
@@ -11,8 +16,22 @@ import { MainRotorStrobe, TailRotorStrobe } from './rotorStrobe.js';
  * Creates the player-controlled Airwolf stealth helicopter (Bell 222A GLB)
  * composing 35mm film-accurate rotor strobes, cockpit CRT avionics,
  * outdoor flight FX, breakable ragdoll damage, and 6-DOF flight physics.
+ *
+ * Pass `{ modelSpec }` or `{ modelUrl }` to load an alternate or updated
+ * Blender model spec without modifying gameplay systems.
  */
-export function createAirwolf() {
+export function createAirwolf(options = {}) {
+  const modelSpec = options.modelSpec
+    ? createAirwolfModelSpec(options.modelSpec)
+    : options.modelUrl
+      ? createAirwolfModelSpec({ url: options.modelUrl })
+      : AIRWOLF_MODEL_SPEC;
+
+  const gearDownClearance = modelSpec.clearance.gearDown;
+  const mainRotorSpec = modelSpec.rotors.main;
+  const tailRotorSpec = modelSpec.rotors.tail;
+  const canopyOpacityCfg = modelSpec.cockpit.canopyOpacity;
+
   const hullPivot = new THREE.Group();
   const group = new THREE.Group();
   group.add(hullPivot);
@@ -23,34 +42,35 @@ export function createAirwolf() {
   const groundEffectsGroup = new THREE.Group();
 
   const modelContainer = new THREE.Group();
-  modelContainer.rotation.y = Math.PI;
-  modelContainer.position.y = -1.2;
+  applyModelContainerTransform(modelContainer, modelSpec);
   hullPivot.add(modelContainer);
 
-  // Main & tail rotor strobe pivots
+  // Main & tail rotor strobe pivots (re-aligned automatically when GLB sockets load)
+  const mainRotorPos = modelSpec.sockets.mainRotor.position;
   const rotorMastPivot = new THREE.Group();
-  rotorMastPivot.position.set(0, 3.444, 2.18);
+  rotorMastPivot.position.set(mainRotorPos[0], mainRotorPos[1], mainRotorPos[2]);
   modelContainer.add(rotorMastPivot);
 
   const rotorStrobe = new MainRotorStrobe({
-    radius: 6.07,
-    bladeAngleOffset: -1.9714,
-    discrete24fps: true,
+    radius: mainRotorSpec.radius,
+    bladeAngleOffset: mainRotorSpec.bladeAngleOffset,
+    discrete24fps: mainRotorSpec.discrete24fps,
   });
   rotorMastPivot.add(rotorStrobe.group);
 
+  const tailRotorPos = modelSpec.sockets.tailRotor.position;
   const tailRotorPivot = new THREE.Group();
-  tailRotorPivot.position.set(0.24, 2.22, -6.18);
+  tailRotorPivot.position.set(tailRotorPos[0], tailRotorPos[1], tailRotorPos[2]);
   modelContainer.add(tailRotorPivot);
 
   const tailRotorStrobe = new TailRotorStrobe({
-    radius: 1.01,
-    discrete24fps: true,
+    radius: tailRotorSpec.radius,
+    discrete24fps: tailRotorSpec.discrete24fps,
   });
   tailRotorPivot.add(tailRotorStrobe.group);
 
   const state = {
-    position: new THREE.Vector3(0, 1.35, 0),
+    position: new THREE.Vector3(0, gearDownClearance, 0),
     velocity: new THREE.Vector3(),
     orientation: new THREE.Quaternion(),
     angularVelocity: new THREE.Vector3(),
@@ -101,8 +121,8 @@ export function createAirwolf() {
 
   group.position.copy(state.position);
 
-  const fx = createHelicopterFx(group, modelContainer, groundEffectsGroup);
-  const cockpit = createCockpitAvionics(modelContainer, state);
+  const fx = createHelicopterFx(group, modelContainer, groundEffectsGroup, modelSpec);
+  const cockpit = createCockpitAvionics(modelContainer, state, modelSpec);
   const damage = createDamageSystem({
     group,
     hullPivot,
@@ -112,21 +132,20 @@ export function createAirwolf() {
     rotorStrobe,
     tailRotorStrobe,
     fx,
+    modelSpec,
   });
   const physics = createFlightPhysics({
     state,
     damage,
     rotorStrobe,
     tailRotorStrobe,
+    modelSpec,
   });
 
   let loadedModel = null;
-  let canopyGlazing = null;
-  let mixer = null;
-  let gearAction = null;
-  let gearClip = null;
-  let weaponsAction = null;
-  let weaponsClip = null;
+  let canopyMeshes = [];
+  let animationRig = null;
+  let modelReport = null;
   let viewMode = 'external';
   let matrixWorldDirty = true;
   let gHeadOffsetY = 0;
@@ -140,17 +159,19 @@ export function createAirwolf() {
     }
     cockpit.setCockpitLightActive(isCockpit);
 
-    if (canopyGlazing && canopyGlazing.material) {
-      const mats = Array.isArray(canopyGlazing.material)
-        ? canopyGlazing.material
-        : [canopyGlazing.material];
-      for (const mat of mats) {
-        mat.transparent = true;
-        mat.depthWrite = false;
-        mat.opacity = isCockpit ? 0.08 : 0.52;
-        mat.side = isCockpit ? THREE.DoubleSide : THREE.FrontSide;
-        mat.needsUpdate = true;
-      }
+    const canopyOpacity = isCockpit ? canopyOpacityCfg.cockpit : canopyOpacityCfg.external;
+    for (let i = 0; i < canopyMeshes.length; i++) {
+      canopyMeshes[i].traverse((node) => {
+        if (!node.isMesh || !node.material) return;
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        for (const mat of mats) {
+          mat.transparent = true;
+          mat.depthWrite = false;
+          mat.opacity = canopyOpacity;
+          mat.side = isCockpit ? THREE.DoubleSide : THREE.FrontSide;
+          mat.needsUpdate = true;
+        }
+      });
     }
 
     fx.setAfterburnersVisible(!isCockpit && Boolean(state.turbo) && !state.crashed);
@@ -164,58 +185,77 @@ export function createAirwolf() {
     }
   }
 
-  loadGltfCached(ASSETS.AIRWOLF_MODEL)
-    .then((gltf) => {
-      if (disposed) return;
-      const model = cloneGltfSceneWithMaterials(gltf.scene);
-      const mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
-      const tailRotor = model.getObjectByName('Airwolf_Tail_Rotor_Blades') || null;
+  const muzzlePortPos = modelSpec.sockets.muzzlePort.position;
+  const muzzleStbdPos = modelSpec.sockets.muzzleStbd.position;
+  const muzzleVentralPos = modelSpec.sockets.muzzleVentral.position;
+  const localLeftMuzzle = new THREE.Vector3(muzzlePortPos[0], muzzlePortPos[1], muzzlePortPos[2]);
+  const localRightMuzzle = new THREE.Vector3(muzzleStbdPos[0], muzzleStbdPos[1], muzzleStbdPos[2]);
+  const localVentralMuzzle = new THREE.Vector3(
+    muzzleVentralPos[0],
+    muzzleVentralPos[1],
+    muzzleVentralPos[2]
+  );
 
-      mixer = new THREE.AnimationMixer(model);
-
-      gearClip = THREE.AnimationClip.findByName(gltf.animations, 'GearDeploy');
-      if (gearClip) {
-        gearAction = mixer.clipAction(gearClip);
-        gearAction.loop = THREE.LoopOnce;
-        gearAction.clampWhenFinished = true;
-        gearAction.play();
-        gearAction.paused = true;
-        gearAction.time = state.gearProgress * gearClip.duration;
+  loadAirwolfModelRig(modelSpec, { cloneMaterials: true, logWarnings: true })
+    .then((rig) => {
+      if (disposed) {
+        rig.animationRig.dispose();
+        disposeObject3D(rig.model, {
+          disposeGeometries: false,
+          disposeMaterials: true,
+          disposeTextures: false,
+        });
+        return;
       }
 
-      weaponsClip = THREE.AnimationClip.findByName(gltf.animations, 'WeaponsDeploy');
-      if (weaponsClip) {
-        weaponsAction = mixer.clipAction(weaponsClip);
-        weaponsAction.loop = THREE.LoopOnce;
-        weaponsAction.clampWhenFinished = true;
-        weaponsAction.play();
-        weaponsAction.paused = true;
-        weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
-      }
-
-      mixer.update(0);
+      const { model, parts, sockets, report } = rig;
+      animationRig = rig.animationRig;
+      modelReport = report;
       loadedModel = model;
-      canopyGlazing = model.getObjectByName('Airwolf_Canopy_Glazing') || null;
+      canopyMeshes = parts.canopyMeshes;
+
+      animationRig.setGearEnabled(true);
+      animationRig.setGearProgress(state.gearProgress);
+      animationRig.setWeaponsProgress(state.weaponsProgress);
+      animationRig.update();
+
+      // Bind sockets discovered from Blender Empties (or fallback coordinates)
+      if (sockets.mainRotor) {
+        rotorMastPivot.position.copy(sockets.mainRotor.position);
+      }
+      if (sockets.tailRotor) {
+        tailRotorPivot.position.copy(sockets.tailRotor.position);
+      }
+      if (sockets.muzzlePort) localLeftMuzzle.copy(sockets.muzzlePort.position);
+      if (sockets.muzzleStbd) localRightMuzzle.copy(sockets.muzzleStbd.position);
+      if (sockets.muzzleVentral) localVentralMuzzle.copy(sockets.muzzleVentral.position);
+      cockpit.applySockets(sockets);
+      fx.applySockets(sockets);
+
       modelContainer.add(model);
 
-      if (mainRotor) {
-        rotorMastPivot.add(mainRotor);
-        mainRotor.position.set(0, 0, 0);
-        rotorStrobe.setSolidBlades(mainRotor);
+      if (parts.mainRotor) {
+        rotorMastPivot.add(parts.mainRotor);
+        parts.mainRotor.position.set(0, 0, 0);
+        rotorStrobe.setSolidBlades(parts.mainRotor);
       }
 
-      if (tailRotor) {
-        tailRotorPivot.position.copy(tailRotor.position);
-        tailRotorStrobe.setSolidBlades(tailRotor);
+      if (parts.tailRotor) {
+        tailRotorStrobe.setSolidBlades(parts.tailRotor);
         tailRotorStrobe.update(0, state.rotorRpm);
       }
 
-      damage.registerModel(model, { mainRotor, tailRotor, canopyGlazing });
+      damage.registerModel(model, {
+        mainRotor: parts.mainRotor,
+        tailRotor: parts.tailRotor,
+        canopyMeshes,
+      });
       applyViewVisibility();
+      matrixWorldDirty = true;
       state.modelLoaded = true;
     })
     .catch((err) => {
-      console.error(`Failed to load ${ASSETS.AIRWOLF_MODEL}:`, err);
+      console.error(`Failed to load ${modelSpec.url}:`, err);
       state.modelLoaded = true;
     });
 
@@ -242,9 +282,6 @@ export function createAirwolf() {
     }
   }
 
-  const localLeftMuzzle = new THREE.Vector3(1.75, 0.68, 1.75);
-  const localRightMuzzle = new THREE.Vector3(-1.75, 0.68, 1.75);
-  const localVentralMuzzle = new THREE.Vector3(0, 0.42, 3.65);
   const hullWorldQuat = new THREE.Quaternion();
 
   function getWeaponMuzzles(outLeft, outRight, outVentral, outForward) {
@@ -277,7 +314,7 @@ export function createAirwolf() {
       state.hasExitedLair =
         spawn.hasExitedLair !== undefined ? Boolean(spawn.hasExitedLair) : !state.inLair;
     } else {
-      state.position.set(0, 1.35, 0);
+      state.position.set(0, gearDownClearance, 0);
       state.yaw = 0;
       state.orientation.identity();
       state.inLair = true;
@@ -333,20 +370,16 @@ export function createAirwolf() {
     rotorMastPivot.rotation.set(0, 0, 0);
     cockpit.forceRedraw(state);
 
-    if (mixer) {
-      if (gearAction && gearClip) {
-        gearAction.enabled = true;
-        gearAction.time = state.gearProgress * gearClip.duration;
-      }
-      if (weaponsAction && weaponsClip) {
-        weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
-      }
-      mixer.update(0);
+    if (animationRig) {
+      animationRig.setGearEnabled(true);
+      animationRig.setGearProgress(state.gearProgress);
+      animationRig.setWeaponsProgress(state.weaponsProgress);
+      animationRig.update();
     }
     matrixWorldDirty = true;
   }
 
-  function update(dt, input, getGroundHeight, lair = null) {
+  function update(dt, input, getGroundHeight, lair = null, world = null) {
     const clampedDt = Math.min(dt, 0.05);
     damage.tickCooldown(clampedDt);
     if (state.damageFlashTimer > 0) {
@@ -363,22 +396,18 @@ export function createAirwolf() {
       return;
     }
 
-    const res = physics.step(clampedDt, input, getGroundHeight, lair);
+    const res = physics.step(clampedDt, input, getGroundHeight, lair, world);
 
-    if (mixer && res.animDirty) {
+    if (animationRig && res.animDirty) {
       // Do not overwrite detached gear struts during gear-down spin-out
-      if (gearAction && gearClip) {
-        if (damage.areGearStrutsDetached()) {
-          gearAction.enabled = false;
-        } else {
-          gearAction.enabled = true;
-          gearAction.time = state.gearProgress * gearClip.duration;
-        }
+      if (damage.areGearStrutsDetached()) {
+        animationRig.setGearEnabled(false);
+      } else {
+        animationRig.setGearEnabled(true);
+        animationRig.setGearProgress(state.gearProgress);
       }
-      if (weaponsAction && weaponsClip) {
-        weaponsAction.time = state.weaponsProgress * weaponsClip.duration;
-      }
-      mixer.update(0);
+      animationRig.setWeaponsProgress(state.weaponsProgress);
+      animationRig.update();
     }
 
     if (res.crashed) {
@@ -391,14 +420,15 @@ export function createAirwolf() {
     hullPivot.quaternion.copy(state.orientation);
 
     const tiltLerp = 1 - Math.exp(-8.0 * clampedDt);
+    const tiltMax = mainRotorSpec.cyclicTiltMax;
     rotorMastPivot.rotation.x = THREE.MathUtils.lerp(
       rotorMastPivot.rotation.x,
-      (state.turbo ? 1 : state.cyclicPitch) * 0.055,
+      (state.turbo ? 1 : state.cyclicPitch) * tiltMax,
       tiltLerp
     );
     rotorMastPivot.rotation.z = THREE.MathUtils.lerp(
       rotorMastPivot.rotation.z,
-      state.cyclicRoll * 0.055,
+      state.cyclicRoll * tiltMax,
       tiltLerp
     );
 
@@ -442,6 +472,10 @@ export function createAirwolf() {
     tailRotorStrobe.dispose();
     cockpit.dispose();
     fx.dispose();
+    if (animationRig) {
+      animationRig.dispose();
+      animationRig = null;
+    }
     if (loadedModel) {
       disposeObject3D(loadedModel, {
         disposeGeometries: false,
@@ -450,10 +484,7 @@ export function createAirwolf() {
       });
       loadedModel = null;
     }
-    if (mixer) {
-      mixer.stopAllAction();
-      mixer = null;
-    }
+    canopyMeshes = [];
   }
 
   return {
@@ -461,6 +492,8 @@ export function createAirwolf() {
     debrisGroup,
     groundEffectsGroup,
     state,
+    modelSpec,
+    getModelReport: () => modelReport,
     setViewMode,
     getCockpitCameraTransform,
     getWeaponMuzzles,

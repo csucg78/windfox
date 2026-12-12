@@ -575,6 +575,19 @@ export function buildAlpinePineForest(
   const spruceMatrices = [];
   const spruceColors = [];
   const treeShadowMatrices = [];
+  const COL_CELL = 16;
+  const colHash = new Map();
+  function addCollider(entry) {
+    const cx = Math.floor(entry.x / COL_CELL);
+    const cz = Math.floor(entry.z / COL_CELL);
+    const key = `${cx},${cz}`;
+    let bucket = colHash.get(key);
+    if (!bucket) {
+      bucket = [];
+      colHash.set(key, bucket);
+    }
+    bucket.push(entry);
+  }
   const dummy = new THREE.Object3D();
   const shadowObj = new THREE.Object3D();
   const _upVec = new THREE.Vector3(0, 1, 0);
@@ -630,13 +643,24 @@ export function buildAlpinePineForest(
     treeShadowMatrices.push(shadowObj.matrix.clone());
 
     const col = pickPineColor(i * 3.1, i * 7.3);
-    if (hash2D(i * 2.7, 33.1) < 0.54) {
+    const isPonderosa = hash2D(i * 2.7, 33.1) < 0.54;
+    if (isPonderosa) {
       ponderosaMatrices.push(dummy.matrix.clone());
       ponderosaColors.push(col);
     } else {
       spruceMatrices.push(dummy.matrix.clone());
       spruceColors.push(col);
     }
+    addCollider({
+      kind: 'tree',
+      x,
+      z,
+      baseY: h - 0.55,
+      trunkR: (isPonderosa ? 0.55 : 0.48) * scaleXZ,
+      skirtY: (isPonderosa ? 4.4 : 2.2) * scaleY,
+      crownR: (isPonderosa ? 2.45 : 2.65) * scaleXZ,
+      topY: (isPonderosa ? 18.6 : 15.6) * scaleY,
+    });
     innerPlaced++;
   }
 
@@ -669,13 +693,24 @@ export function buildAlpinePineForest(
     dummy.updateMatrix();
 
     const col = pickPineColor(seed * 2.9, seed * 5.1);
-    if (hash2D(seed * 1.9, 44.7) < 0.56) {
+    const isPonderosa = hash2D(seed * 1.9, 44.7) < 0.56;
+    if (isPonderosa) {
       ponderosaMatrices.push(dummy.matrix.clone());
       ponderosaColors.push(col);
     } else {
       spruceMatrices.push(dummy.matrix.clone());
       spruceColors.push(col);
     }
+    addCollider({
+      kind: 'tree',
+      x,
+      z,
+      baseY: h - 0.65,
+      trunkR: (isPonderosa ? 0.55 : 0.48) * scaleXZ,
+      skirtY: (isPonderosa ? 4.4 : 2.2) * scaleY,
+      crownR: (isPonderosa ? 2.45 : 2.65) * scaleXZ,
+      topY: (isPonderosa ? 18.6 : 15.6) * scaleY,
+    });
     outerPlaced++;
   }
 
@@ -808,6 +843,15 @@ export function buildAlpinePineForest(
     dummy.scale.set(sx, sy, sz);
     dummy.updateMatrix();
     boulderMatrices.push(dummy.matrix.clone());
+    addCollider({
+      kind: 'boulder',
+      x,
+      y: h + sy * 0.28,
+      z,
+      rx: sx * 1.25,
+      ry: sy * 1.15,
+      rz: sz * 1.25,
+    });
 
     const gShade = 0.44 + hash2D(i, 84) * 0.26;
     boulderColors.push(new THREE.Color(gShade, gShade * 0.99, gShade * 0.94));
@@ -826,7 +870,82 @@ export function buildAlpinePineForest(
   boulderInst.updateMatrix();
   forestRoot.add(boulderInst);
 
+  function checkCollision(x, y, z, radius, outHit) {
+    const cx = Math.floor(x / COL_CELL);
+    const cz = Math.floor(z / COL_CELL);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = colHash.get(`${cx + dx},${cz + dz}`);
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const c = bucket[i];
+          if (c.kind === 'tree') {
+            if (y + radius < c.baseY || y - radius > c.baseY + c.topY) continue;
+            const localY = y - c.baseY;
+            let effR;
+            if (localY < c.skirtY) {
+              effR = c.trunkR;
+            } else {
+              const t = Math.max(0, Math.min(1, (localY - c.skirtY) / Math.max(0.5, c.topY - c.skirtY)));
+              effR = c.crownR * (1 - t) + 0.35 * t;
+            }
+            const rx = x - c.x;
+            const rz = z - c.z;
+            const hitR = effR + radius;
+            const dSq = rx * rx + rz * rz;
+            if (dSq < hitR * hitR) {
+              const d = Math.sqrt(dSq);
+              outHit.hit = true;
+              outHit.reason = 'TREE IMPACT';
+              if (d > 1e-4) {
+                const nLen = Math.hypot(rx / d, 0.25, rz / d);
+                outHit.nx = rx / d / nLen;
+                outHit.ny = 0.25 / nLen;
+                outHit.nz = rz / d / nLen;
+              } else {
+                outHit.nx = 0;
+                outHit.ny = 1;
+                outHit.nz = 0;
+              }
+              return true;
+            }
+          } else {
+            const rx = c.rx + radius;
+            const ry = c.ry + radius;
+            const rz = c.rz + radius;
+            const bx = x - c.x;
+            const by = y - c.y;
+            const bz = z - c.z;
+            const ex = bx / rx;
+            const ey = by / ry;
+            const ez = bz / rz;
+            if (ex * ex + ey * ey + ez * ez < 1.0) {
+              const gx = bx / (rx * rx);
+              const gy = by / (ry * ry);
+              const gz = bz / (rz * rz);
+              const gLen = Math.hypot(gx, gy, gz);
+              outHit.hit = true;
+              outHit.reason = 'BOULDER IMPACT';
+              if (gLen > 1e-4) {
+                outHit.nx = gx / gLen;
+                outHit.ny = gy / gLen;
+                outHit.nz = gz / gLen;
+              } else {
+                outHit.nx = 0;
+                outHit.ny = 1;
+                outHit.nz = 0;
+              }
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   return {
+    checkCollision,
     dispose() {
       scene.remove(forestRoot);
       for (let i = 0; i < disposables.length; i++) {

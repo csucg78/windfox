@@ -314,6 +314,12 @@ varying vec3 vMvWorldNormal;`
   // Pass composite getGroundHeight so tumbleweeds deflect off 3D monuments as well as mesas
   const tumbleweeds = createDesertTumbleweeds(scene, getGroundHeight);
 
+  function checkCollision(x, y, z, radius, outHit) {
+    if (lair.checkOutcropCollision(x, y, z, radius, outHit)) return true;
+    if (monuments.checkCollision(x, y, z, radius, outHit)) return true;
+    return false;
+  }
+
   return {
     mapId: 'desert',
     lair,
@@ -343,6 +349,8 @@ varying vec3 vMvWorldNormal;`
       aerialFogUniforms.uAerialMix.value = Math.max(0, Math.min(1, mix));
     },
     getGroundHeight,
+    isWaterAt: () => false,
+    checkCollision,
     update(dt, playerPos) {
       sky.update(dt, playerPos);
       chunks.update(playerPos.x, playerPos.z, false);

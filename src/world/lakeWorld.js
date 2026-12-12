@@ -888,10 +888,22 @@ varying vec3 vLkWorldNormal;`
   const spawnGroundY = sampleLakeHeight(CLEARING_X, CLEARING_Z);
   let worldClock = 0;
 
+  function isWaterAt(x, z) {
+    return sampleLakeMeshHeight(x, z) < WATER_LEVEL - 0.12;
+  }
+
+  function checkCollision(x, y, z, radius, outHit) {
+    if (cabin.checkCollision(x, y, z, radius, outHit)) return true;
+    if (forest.checkCollision(x, y, z, radius, outHit)) return true;
+    return false;
+  }
+
   return {
     mapId: 'lake',
     lair: {
       loaded: true,
+      centerX: 0,
+      centerZ: 0,
       rimY: -100,
       outerRadius: 0,
       getInnerRadius: () => 999,
@@ -924,6 +936,9 @@ varying vec3 vLkWorldNormal;`
       aerialFogUniforms.uAerialMix.value = Math.max(0, Math.min(1, mix));
     },
     getGroundHeight: sampleLakeHeight,
+    waterLevel: WATER_LEVEL,
+    isWaterAt,
+    checkCollision,
     update(dt, playerPos) {
       worldClock += dt;
       sky.update(dt, playerPos);

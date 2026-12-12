@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AIRWOLF_MODEL_SPEC } from './airwolfModelSpec.js';
 
 const TRAIL_POINTS = 20;
 
@@ -43,11 +44,25 @@ function createHeliShadowTexture() {
  * - Low-altitude swirling desert sand rotor downwash ring (custom GLSL)
  * - High-G / high-speed sponson-tip condensation ribbons
  * - Twin rear turbojet afterburner flame cones
+ *
+ * Dimensions and emitter offsets are driven by `modelSpec` and updated via
+ * `applySockets()` when Blender `Socket_Afterburner_*` / `Socket_WingTrail_*`
+ * Empty nodes are present in the loaded GLB.
  */
-export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
+export function createHelicopterFx(
+  group,
+  modelContainer,
+  groundEffectsGroup,
+  modelSpec = AIRWOLF_MODEL_SPEC
+) {
+  const fxCfg = modelSpec.fx || AIRWOLF_MODEL_SPEC.fx;
+  const socketCfg = modelSpec.sockets || AIRWOLF_MODEL_SPEC.sockets;
+  const gearDownClearance = modelSpec.clearance?.gearDown ?? 1.35;
+
   // 1. Contact shadow
+  const shadowSize = fxCfg.contactShadow || { width: 14.5, length: 16.5 };
   const contactShadowTex = createHeliShadowTexture();
-  const contactShadowGeo = new THREE.PlaneGeometry(14.5, 16.5);
+  const contactShadowGeo = new THREE.PlaneGeometry(shadowSize.width, shadowSize.length);
   contactShadowGeo.rotateX(-Math.PI / 2);
   const contactShadowMat = new THREE.MeshBasicMaterial({
     map: contactShadowTex,
@@ -64,7 +79,8 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
   groundEffectsGroup.add(contactShadowMesh);
 
   // 2. Swirling desert sand downwash ring
-  const downwashGeo = new THREE.PlaneGeometry(24, 24);
+  const downwashSize = fxCfg.downwash?.size ?? 24;
+  const downwashGeo = new THREE.PlaneGeometry(downwashSize, downwashSize);
   downwashGeo.rotateX(-Math.PI / 2);
   const downwashUniforms = {
     uTime: { value: 0 },
@@ -136,26 +152,53 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
   groundEffectsGroup.add(downwashMesh);
 
   // 3. Twin rear turbojet afterburner flame cones
-  const flameGeo = new THREE.ConeGeometry(0.18, 1.7, 14);
+  const abCfg = fxCfg.afterburner || { coneRadius: 0.18, coneLength: 1.7, color: 0xff9b3d };
+  const flameGeo = new THREE.ConeGeometry(abCfg.coneRadius, abCfg.coneLength, 14);
   flameGeo.rotateX(-Math.PI / 2);
+  const afterburnerSpecs = [
+    { key: 'afterburnerStbd', fallback: [-0.84, 0.7, -0.85] },
+    { key: 'afterburnerPort', fallback: [0.84, 0.7, -0.85] },
+  ];
   const afterburners = [];
-  for (const side of [-1, 1]) {
+  for (let i = 0; i < afterburnerSpecs.length; i++) {
+    const abSpec = afterburnerSpecs[i];
+    const pos = socketCfg[abSpec.key]?.position || abSpec.fallback;
     const flameMat = new THREE.MeshBasicMaterial({
-      color: 0xff9b3d,
+      color: abCfg.color,
       transparent: true,
       opacity: 0.9,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const flame = new THREE.Mesh(flameGeo, flameMat);
-    flame.position.set(side * 0.84, 0.7, -0.85);
+    flame.position.set(pos[0], pos[1], pos[2]);
     flame.visible = false;
     modelContainer.add(flame);
-    afterburners.push(flame);
+    afterburners.push({ key: abSpec.key, mesh: flame });
+  }
+
+  // Helper converting a modelContainer-local position into hullPivot basis offsets
+  const tmpLocalPt = new THREE.Vector3();
+  function modelLocalToBasisOffset(posLike, outOffset) {
+    modelContainer.updateMatrix();
+    if (Array.isArray(posLike)) {
+      tmpLocalPt.set(posLike[0], posLike[1], posLike[2]);
+    } else {
+      tmpLocalPt.copy(posLike);
+    }
+    tmpLocalPt.applyMatrix4(modelContainer.matrix);
+    // hullPivot basis: right = +X, up = +Y, fwd = -Z
+    outOffset.right = tmpLocalPt.x;
+    outOffset.up = tmpLocalPt.y;
+    outOffset.fwd = -tmpLocalPt.z;
   }
 
   // 4. Pre-allocated sponson-tip condensation / vortex ribbons
-  const wingTrails = [-1, 1].map((sideSign) => {
+  const trailSocketKeys = [
+    { key: 'wingTrailPort', fallback: [1.88, 0.68, 0.45] },
+    { key: 'wingTrailStbd', fallback: [-1.88, 0.68, 0.45] },
+  ];
+  const wingTrails = trailSocketKeys.map(({ key, fallback }) => {
     const positions = new Float32Array(TRAIL_POINTS * 2 * 3);
     const indices = [];
     for (let i = 0; i < TRAIL_POINTS - 1; i++) {
@@ -184,8 +227,12 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
     mesh.visible = false;
     group.add(mesh);
 
+    const basisOffset = { right: 0, up: 0, fwd: 0 };
+    modelLocalToBasisOffset(socketCfg[key]?.position || fallback, basisOffset);
+
     return {
-      sideSign,
+      socketKey: key,
+      basisOffset,
       samples: Array.from({ length: TRAIL_POINTS }, () => new THREE.Vector3()),
       positions,
       posAttr,
@@ -224,9 +271,27 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
     downwashUniforms.uIntensity.value = 0;
   }
 
+  function applySockets(resolvedSockets) {
+    if (!resolvedSockets) return;
+    for (let i = 0; i < afterburners.length; i++) {
+      const entry = afterburners[i];
+      const sock = resolvedSockets[entry.key];
+      if (sock) {
+        entry.mesh.position.copy(sock.position);
+      }
+    }
+    for (let i = 0; i < wingTrails.length; i++) {
+      const tr = wingTrails[i];
+      const sock = resolvedSockets[tr.socketKey];
+      if (sock) {
+        modelLocalToBasisOffset(sock.position, tr.basisOffset);
+      }
+    }
+  }
+
   function setAfterburnersVisible(visible) {
     for (let i = 0; i < afterburners.length; i++) {
-      afterburners[i].visible = visible;
+      afterburners[i].mesh.visible = visible;
     }
   }
 
@@ -234,7 +299,7 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
     if (show) {
       const pulse = 0.85 + Math.sin(flightTime * 40) * 0.15;
       for (let i = 0; i < afterburners.length; i++) {
-        const flame = afterburners[i];
+        const flame = afterburners[i].mesh;
         flame.visible = true;
         flame.scale.set(1.25 * pulse, 1.25 * pulse, 2.35 * pulse);
       }
@@ -272,9 +337,9 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
       const tr = wingTrails[s];
       tmpTipPos
         .copy(state.position)
-        .addScaledVector(basis.right, tr.sideSign * 1.88)
-        .addScaledVector(basis.up, -0.52)
-        .addScaledVector(basis.fwd, 0.45);
+        .addScaledVector(basis.right, tr.basisOffset.right)
+        .addScaledVector(basis.up, tr.basisOffset.up)
+        .addScaledVector(basis.fwd, tr.basisOffset.fwd);
 
       if (trailSampleCount === 0) {
         for (let i = 0; i < TRAIL_POINTS; i++) {
@@ -333,7 +398,7 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
 
   function updateGroundEffects(dt, state, groundY, getGroundHeight, sampleGroundNormal, lair) {
     const groundAgl = Math.max(0, state.position.y - groundY);
-    const aglClearance = Math.max(0, groundAgl - 1.35);
+    const aglClearance = Math.max(0, groundAgl - gearDownClearance);
     let lairOutdoorMask = 1.0;
     if (state.inLair) {
       lairOutdoorMask = 0.0;
@@ -404,6 +469,7 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
       resetWingTrails();
       setAfterburnersVisible(false);
     },
+    applySockets,
     resetWingTrails,
     hideGroundEffects,
     setAfterburnersVisible,
@@ -420,8 +486,8 @@ export function createHelicopterFx(group, modelContainer, groundEffectsGroup) {
       downwashMat.dispose();
       flameGeo.dispose();
       for (let i = 0; i < afterburners.length; i++) {
-        modelContainer.remove(afterburners[i]);
-        afterburners[i].material.dispose();
+        modelContainer.remove(afterburners[i].mesh);
+        afterburners[i].mesh.material.dispose();
       }
       for (let i = 0; i < wingTrails.length; i++) {
         group.remove(wingTrails[i].mesh);

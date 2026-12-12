@@ -9,6 +9,7 @@ import {
   TURBO_RESTOCK_RATE,
   TURBO_SPEED_MPS,
 } from '../core/constants.js';
+import { AIRWOLF_MODEL_SPEC } from './airwolfModelSpec.js';
 import { moveTowards, sampleGroundNormal } from './damageSystem.js';
 
 /**
@@ -18,7 +19,18 @@ import { moveTowards, sampleGroundNormal } from './damageSystem.js';
  * - Hold-to-fire Mach-1 turbojets & stratospheric zoom-climb to 89,000 ft ceiling
  * - Ground effect (IGE), ETL, thin-air lift taper (60k–82k ft), and rotor/terrain/Lair collisions
  */
-export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrobe }) {
+export function createFlightPhysics({
+  state,
+  damage,
+  rotorStrobe,
+  tailRotorStrobe,
+  modelSpec = AIRWOLF_MODEL_SPEC,
+}) {
+  const clearance = modelSpec.clearance || AIRWOLF_MODEL_SPEC.clearance;
+  const gearDownClearance = clearance.gearDown ?? 1.35;
+  const gearUpClearance = clearance.gearUp ?? 2.0;
+  const rotorProbeRadius = clearance.rotorProbeRadius ?? 4.6;
+  const rotorProbeHeight = clearance.rotorProbeHeight ?? 2.24;
   const localFwd = new THREE.Vector3(0, 0, -1);
   const localUp = new THREE.Vector3(0, 1, 0);
   const localRight = new THREE.Vector3(1, 0, 0);
@@ -33,11 +45,24 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
   const angDeltaQuat = new THREE.Quaternion();
   const tmpProbe = new THREE.Vector3();
   const impactNormal = new THREE.Vector3();
+  const prevPos = new THREE.Vector3();
+  const targetPos = new THREE.Vector3();
+  const curPos = new THREE.Vector3();
+  const hitScratch = { hit: false, reason: '', nx: 0, ny: 1, nz: 0 };
+  const ROTOR_PROBE_RADIUS = Math.max(rotorProbeRadius, 5.2);
+  const ROTOR_PROBE_COUNT = 8;
+  const ROTOR_PROBE_COS = Array.from({ length: ROTOR_PROBE_COUNT }, (_, i) =>
+    Math.cos((i / ROTOR_PROBE_COUNT) * Math.PI * 2)
+  );
+  const ROTOR_PROBE_SIN = Array.from({ length: ROTOR_PROBE_COUNT }, (_, i) =>
+    Math.sin((i / ROTOR_PROBE_COUNT) * Math.PI * 2)
+  );
 
   let spinOutTimer = 0;
   let spinOutDir = 1;
   let spinOutSmokeTimer = 0;
   let lastGroundY = 0;
+  let lastGroundInit = false;
   let flightTime = 0;
   let lastPoleSign = -1;
   let pitchHoldTimer = 0;
@@ -91,19 +116,27 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
     state.inverted = localUp.y < -0.15;
   }
 
-  function checkRotorProbe(px, pz, rotorY, getGroundHeight) {
-    if (getGroundHeight(px, pz) > rotorY) {
-      sampleGroundNormal(getGroundHeight, px, pz, impactNormal);
-      damage.triggerCrash(
-        'ROTOR STRIKE — ROCK WALL',
-        impactNormal.x,
-        impactNormal.y,
-        impactNormal.z,
-        Math.max(14, state.velocity.length())
-      );
-      return true;
-    }
-    return false;
+  function triggerTerrainProbeStrike(reason, px, pz, getGroundHeight, curCenterPos) {
+    state.position.copy(curCenterPos);
+    sampleGroundNormal(getGroundHeight, px, pz, impactNormal);
+    damage.triggerCrash(
+      reason,
+      impactNormal.x,
+      impactNormal.y,
+      impactNormal.z,
+      Math.max(16, state.velocity.length())
+    );
+  }
+
+  function triggerWorldHit(reason, curCenterPos) {
+    state.position.copy(curCenterPos);
+    damage.triggerCrash(
+      reason,
+      hitScratch.nx,
+      hitScratch.ny,
+      hitScratch.nz,
+      Math.max(18, state.velocity.length())
+    );
   }
 
   function reset() {
@@ -111,6 +144,7 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
     spinOutDir = 1;
     spinOutSmokeTimer = 0;
     lastGroundY = 0;
+    lastGroundInit = false;
     flightTime = 0;
     lastPoleSign = -1;
     pitchHoldTimer = 0;
@@ -125,8 +159,12 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
     lastAccelFwd = 0;
   }
 
-  function step(dt, input, getGroundHeight, lair) {
+  function step(dt, input, getGroundHeight, lair, world = null) {
     flightTime += dt;
+    if (!lastGroundInit) {
+      lastGroundY = getGroundHeight(state.position.x, state.position.z);
+      lastGroundInit = true;
+    }
 
     if (input.toggleFlightMode) {
       state.flightMode = state.flightMode === 'sas' ? 'acro' : 'sas';
@@ -252,7 +290,7 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
 
     syncBasisVectors();
 
-    const floorPreview = lastGroundY + (state.gearDown ? 1.35 : 2.0);
+    const floorPreview = lastGroundY + (state.gearDown ? gearDownClearance : gearUpClearance);
     const onGround =
       state.position.y <= floorPreview + 0.15 && state.gearDown && inVertical <= 0;
     const inLairGuard = Boolean(state.inLair);
@@ -785,6 +823,7 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
       6.0
     );
 
+    prevPos.copy(state.position);
     state.position.addScaledVector(state.velocity, dt);
 
     if (state.gearSpinOut) {
@@ -800,13 +839,16 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
       damage.stepDetachedParts(dt, getGroundHeight, lair);
     }
 
-    // Lair volcanic chimney wall collision & exterior cliff impact checks
-    if (lair) {
+    // Lair volcanic chimney wall collision, mesa rim plateau, & exterior cliff impact checks
+    if (lair && lair.outerRadius > 0) {
       const dx = state.position.x - lair.centerX;
       const dz = state.position.z - lair.centerZ;
       const radialDist = Math.hypot(dx, dz);
-      if (state.position.y < lair.rimY + 1.2) {
-        if (state.inLair) {
+      const gearClearance = state.gearDown ? gearDownClearance : gearUpClearance;
+      const mesaTopFloor = lair.rimY + gearClearance;
+
+      if (state.inLair) {
+        if (state.position.y < lair.rimY + 1.2) {
           const maxR = Math.max(2.5, lair.getInnerRadius(state.position.y) - 5.0);
           if (radialDist > maxR && radialDist > 1e-4) {
             const nx = dx / radialDist;
@@ -814,123 +856,257 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
             state.position.x = lair.centerX + nx * maxR;
             state.position.z = lair.centerZ + nz * maxR;
             const outwardVel = state.velocity.x * nx + state.velocity.z * nz;
-            if (outwardVel >= 10.0 || state.gearSpinOut) {
+            if (outwardVel >= 7.5 || state.gearSpinOut) {
               damage.triggerCrash('CAVERN ROCK IMPACT', -nx, 0.15, -nz, outwardVel);
             } else if (outwardVel > 0) {
               state.velocity.x -= 1.35 * outwardVel * nx;
               state.velocity.z -= 1.35 * outwardVel * nz;
-              if (outwardVel > 4.0) {
-                state.scrapeIntensity = Math.min(1, outwardVel / 10);
+              if (outwardVel > 3.2) {
+                state.scrapeIntensity = Math.min(1, outwardVel / 7.5);
                 state.scrapePoint.copy(state.position);
               }
             }
           }
-        } else if (radialDist < lair.outerRadius && radialDist > 1e-4) {
-          const nx = dx / radialDist;
-          const nz = dz / radialDist;
-          state.position.x = lair.centerX + nx * lair.outerRadius;
-          state.position.z = lair.centerZ + nz * lair.outerRadius;
-          const inwardSpeed = -(state.velocity.x * nx + state.velocity.z * nz);
-          if (inwardSpeed >= 10.5 || state.gearSpinOut) {
-            damage.triggerCrash('MESA CLIFF IMPACT', nx, 0.15, nz, inwardSpeed);
-          } else if (inwardSpeed > 0) {
-            state.velocity.x += 1.35 * inwardSpeed * nx;
-            state.velocity.z += 1.35 * inwardSpeed * nz;
-            if (inwardSpeed > 4.0) {
-              state.scrapeIntensity = Math.min(1, inwardSpeed / 10.5);
-              state.scrapePoint.copy(state.position);
-            }
+        } else {
+          state.hasExitedLair = true;
+          state.inLair = state.position.y < lair.rimY + 6.0 && radialDist < 16;
+        }
+      } else if (
+        radialDist < lair.outerRadius &&
+        radialDist >= 13.5 &&
+        prevPos.y >= lair.rimY + 0.35 &&
+        state.position.y < mesaTopFloor
+      ) {
+        const downSpeed = -state.velocity.y;
+        const horiz = Math.hypot(state.velocity.x, state.velocity.z);
+        const gearReady = state.gearDown && state.gearProgress > 0.75;
+        if (
+          state.gearSpinOut ||
+          (!gearReady && (downSpeed >= 3.0 || horiz >= 7.5)) ||
+          downSpeed >= 8.5 ||
+          horiz >= 16.0 ||
+          localUp.y < 0.82
+        ) {
+          damage.triggerCrash('MESA RIM IMPACT', 0, 1, 0, Math.max(downSpeed, horiz, 14));
+        } else {
+          state.position.y = mesaTopFloor;
+          if (downSpeed > 3.5) {
+            state.velocity.y = downSpeed * 0.25;
+            state.scrapeIntensity = Math.min(1, downSpeed / 8.5);
+            state.scrapePoint.copy(state.position);
+          } else if (state.velocity.y < 0) {
+            state.velocity.y = 0;
           }
         }
-      } else {
-        if (state.inLair) {
-          state.hasExitedLair = true;
+      } else if (state.position.y < lair.rimY + 1.2 && radialDist < lair.outerRadius && radialDist > 1e-4) {
+        const nx = dx / radialDist;
+        const nz = dz / radialDist;
+        state.position.x = lair.centerX + nx * lair.outerRadius;
+        state.position.z = lair.centerZ + nz * lair.outerRadius;
+        const inwardSpeed = -(state.velocity.x * nx + state.velocity.z * nz);
+        if (inwardSpeed >= 7.5 || state.gearSpinOut) {
+          damage.triggerCrash('MESA CLIFF IMPACT', nx, 0.15, nz, inwardSpeed);
+        } else if (inwardSpeed > 0) {
+          state.velocity.x += 1.35 * inwardSpeed * nx;
+          state.velocity.z += 1.35 * inwardSpeed * nz;
+          if (inwardSpeed > 3.2) {
+            state.scrapeIntensity = Math.min(1, inwardSpeed / 7.5);
+            state.scrapePoint.copy(state.position);
+          }
         }
+      } else if (state.position.y >= lair.rimY + 1.2) {
         state.inLair = state.position.y < lair.rimY + 6.0 && radialDist < 16;
       }
     }
 
-    // 3D Rotor-tip rock strike check
-    if (!state.crashed && !state.inLair && state.hasExitedLair) {
-      const probeR = 4.6;
-      tmpProbe.set(0, 2.24, -probeR).applyQuaternion(state.orientation).add(state.position);
-      if (!checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight)) {
-        tmpProbe.set(0, 2.24, probeR).applyQuaternion(state.orientation).add(state.position);
-        if (!checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight)) {
-          tmpProbe.set(probeR, 2.24, 0).applyQuaternion(state.orientation).add(state.position);
-          if (!checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight)) {
-            tmpProbe.set(-probeR, 2.24, 0).applyQuaternion(state.orientation).add(state.position);
-            checkRotorProbe(tmpProbe.x, tmpProbe.z, tmpProbe.y, getGroundHeight);
-          }
+    // Swept sub-step collision checks (world obstacles, water, airframe probes, terrain/slopes)
+    const hasCollider = Boolean(world && typeof world.checkCollision === 'function');
+    const hasWaterCheck = Boolean(world && typeof world.isWaterAt === 'function');
+    const waterY = world && typeof world.waterLevel === 'number' ? world.waterLevel : 0;
+    const fuselageClearance = state.gearDown ? gearDownClearance : gearUpClearance;
+
+    targetPos.copy(state.position);
+    const stepDist = prevPos.distanceTo(targetPos);
+    const subSteps = Math.min(6, Math.max(1, Math.ceil(stepDist / 2.0)));
+    let floorHeight = getGroundHeight(state.position.x, state.position.z) + fuselageClearance;
+
+    for (let s = 1; s <= subSteps && !state.crashed; s++) {
+      const t = s / subSteps;
+      curPos.lerpVectors(prevPos, targetPos, t);
+
+      // 1. Solid world obstacles (pine trees, cabin/chimney/dock, granite & sandstone boulders, outcrops)
+      if (!state.inLair && hasCollider) {
+        if (world.checkCollision(curPos.x, curPos.y, curPos.z, 1.65, hitScratch)) {
+          triggerWorldHit(hitScratch.reason, curPos);
+          break;
         }
       }
-    }
 
-    // Terrain / slope impact vs safe gear-down landing
-    const groundAtPos = getGroundHeight(state.position.x, state.position.z);
-    lastGroundY = groundAtPos;
-    const floorHeight = groundAtPos + (state.gearDown ? 1.35 : 2.0);
-    if (!state.crashed && state.position.y < floorHeight) {
-      sampleGroundNormal(getGroundHeight, state.position.x, state.position.z, impactNormal);
-      const normalImpact = -state.velocity.dot(impactNormal);
-      const impactHorizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
-      const downSpeed = -state.velocity.y;
-      const gearReady = state.gearDown && state.gearProgress > 0.75;
-      const steepSlope = impactNormal.y < 0.86;
+      // 2. Water fuselage impact (helicopter cannot sit/land on deep water)
+      if (hasWaterCheck && world.isWaterAt(curPos.x, curPos.z) && curPos.y <= waterY + 1.35) {
+        state.position.set(curPos.x, waterY + 1.2, curPos.z);
+        damage.triggerCrash('WATER IMPACT', 0, 1, 0, Math.max(16, state.velocity.length()));
+        break;
+      }
 
-      if (state.gearSpinOut) {
-        if (spinOutTimer >= 0.35) {
+      // 3. Nose, tail-rotor, and 8-point main-rotor ring probes against obstacles, water & terrain
+      if (!state.inLair && state.hasExitedLair) {
+        // Nose probe
+        tmpProbe.set(0, 0.15, -5.0).applyQuaternion(state.orientation).add(curPos);
+        if (hasCollider && world.checkCollision(tmpProbe.x, tmpProbe.y, tmpProbe.z, 0.75, hitScratch)) {
+          triggerWorldHit(hitScratch.reason, curPos);
+          break;
+        }
+        if (hasWaterCheck && tmpProbe.y <= waterY && world.isWaterAt(tmpProbe.x, tmpProbe.z)) {
+          state.position.copy(curPos);
+          damage.triggerCrash('WATER IMPACT', 0, 1, 0, Math.max(16, state.velocity.length()));
+          break;
+        }
+        if (getGroundHeight(tmpProbe.x, tmpProbe.z) > tmpProbe.y) {
+          triggerTerrainProbeStrike('NOSE TERRAIN IMPACT', tmpProbe.x, tmpProbe.z, getGroundHeight, curPos);
+          break;
+        }
+
+        // Tail boom / tail rotor probe
+        tmpProbe.set(0, 0.95, 5.8).applyQuaternion(state.orientation).add(curPos);
+        if (hasCollider && world.checkCollision(tmpProbe.x, tmpProbe.y, tmpProbe.z, 0.75, hitScratch)) {
+          triggerWorldHit('TAIL ROTOR STRIKE', curPos);
+          break;
+        }
+        if (hasWaterCheck && tmpProbe.y <= waterY && world.isWaterAt(tmpProbe.x, tmpProbe.z)) {
+          state.position.copy(curPos);
+          damage.triggerCrash('WATER IMPACT', 0, 1, 0, Math.max(16, state.velocity.length()));
+          break;
+        }
+        if (getGroundHeight(tmpProbe.x, tmpProbe.z) > tmpProbe.y) {
+          triggerTerrainProbeStrike('TAIL ROTOR STRIKE', tmpProbe.x, tmpProbe.z, getGroundHeight, curPos);
+          break;
+        }
+
+        // 8-point main rotor disc ring
+        let rotorHit = false;
+        for (let i = 0; i < ROTOR_PROBE_COUNT; i++) {
+          tmpProbe
+            .set(
+              ROTOR_PROBE_COS[i] * ROTOR_PROBE_RADIUS,
+              rotorProbeHeight,
+              ROTOR_PROBE_SIN[i] * ROTOR_PROBE_RADIUS
+            )
+            .applyQuaternion(state.orientation)
+            .add(curPos);
+
+          if (hasCollider && world.checkCollision(tmpProbe.x, tmpProbe.y, tmpProbe.z, 0.4, hitScratch)) {
+            triggerWorldHit(`ROTOR STRIKE — ${hitScratch.reason.replace(' IMPACT', '')}`, curPos);
+            rotorHit = true;
+            break;
+          }
+          if (hasWaterCheck && tmpProbe.y <= waterY && world.isWaterAt(tmpProbe.x, tmpProbe.z)) {
+            state.position.copy(curPos);
+            damage.triggerCrash('WATER IMPACT', 0, 1, 0, Math.max(16, state.velocity.length()));
+            rotorHit = true;
+            break;
+          }
+          if (getGroundHeight(tmpProbe.x, tmpProbe.z) > tmpProbe.y) {
+            triggerTerrainProbeStrike(
+              'ROTOR STRIKE — ROCK WALL',
+              tmpProbe.x,
+              tmpProbe.z,
+              getGroundHeight,
+              curPos
+            );
+            rotorHit = true;
+            break;
+          }
+        }
+        if (rotorHit) break;
+      }
+
+      // 4. Fuselage terrain / slope impact vs safe gear-down landing
+      const groundAtSub = getGroundHeight(curPos.x, curPos.z);
+      const subFloor = groundAtSub + fuselageClearance;
+      if (curPos.y < subFloor) {
+        if (hasWaterCheck && world.isWaterAt(curPos.x, curPos.z)) {
+          state.position.set(curPos.x, waterY + 1.2, curPos.z);
+          damage.triggerCrash('WATER IMPACT', 0, 1, 0, Math.max(16, state.velocity.length()));
+          break;
+        }
+        sampleGroundNormal(getGroundHeight, curPos.x, curPos.z, impactNormal);
+        const normalImpact = -state.velocity.dot(impactNormal);
+        const impactHorizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
+        const downSpeed = -state.velocity.y;
+        const gearReady = state.gearDown && state.gearProgress > 0.75;
+        const steepSlope = impactNormal.y < 0.88;
+
+        if (state.gearSpinOut) {
+          if (spinOutTimer >= 0.35) {
+            state.position.copy(curPos);
+            damage.triggerCrash(
+              'GEAR-DOWN TURBO SPIN-OUT',
+              impactNormal.x,
+              impactNormal.y,
+              impactNormal.z,
+              Math.max(38, normalImpact, downSpeed, impactHorizSpeed)
+            );
+            break;
+          } else {
+            state.position.set(curPos.x, subFloor, curPos.z);
+            state.velocity.y = Math.max(state.velocity.y, 4.0);
+            floorHeight = subFloor;
+            break;
+          }
+        } else if (steepSlope && (normalImpact >= 5.5 || impactHorizSpeed >= 11.0 || downSpeed >= 6.5)) {
+          state.position.copy(curPos);
           damage.triggerCrash(
-            'GEAR-DOWN TURBO SPIN-OUT',
+            'TERRAIN / CLIFF IMPACT',
             impactNormal.x,
             impactNormal.y,
             impactNormal.z,
-            Math.max(38, normalImpact, downSpeed, impactHorizSpeed)
+            Math.max(normalImpact, downSpeed, impactHorizSpeed)
           );
+          break;
+        } else if (!gearReady && (normalImpact >= 3.0 || downSpeed >= 3.2 || impactHorizSpeed >= 7.5 || steepSlope)) {
+          state.position.copy(curPos);
+          damage.triggerCrash(
+            'BELLY IMPACT — GEAR UP',
+            impactNormal.x,
+            impactNormal.y,
+            impactNormal.z,
+            Math.max(normalImpact, downSpeed, impactHorizSpeed)
+          );
+          break;
+        } else if (
+          downSpeed >= 8.5 ||
+          normalImpact >= 9.0 ||
+          impactHorizSpeed >= 16.0 ||
+          localUp.y < 0.82
+        ) {
+          state.position.copy(curPos);
+          damage.triggerCrash(
+            localUp.y < -0.15 ? 'INVERTED GROUND IMPACT' : 'HARD GROUND IMPACT',
+            impactNormal.x,
+            impactNormal.y,
+            impactNormal.z,
+            Math.max(normalImpact, downSpeed, impactHorizSpeed)
+          );
+          break;
         } else {
-          state.position.y = floorHeight;
-          state.velocity.y = Math.max(state.velocity.y, 4.0);
-        }
-      } else if (steepSlope && (normalImpact >= 9.0 || impactHorizSpeed >= 18.0)) {
-        damage.triggerCrash(
-          'TERRAIN / CLIFF IMPACT',
-          impactNormal.x,
-          impactNormal.y,
-          impactNormal.z,
-          Math.max(normalImpact, impactHorizSpeed)
-        );
-      } else if (!gearReady && (normalImpact >= 6.0 || impactHorizSpeed >= 13.0)) {
-        damage.triggerCrash(
-          'BELLY IMPACT — GEAR UP',
-          impactNormal.x,
-          impactNormal.y,
-          impactNormal.z,
-          Math.max(normalImpact, impactHorizSpeed)
-        );
-      } else if (
-        downSpeed >= 12.0 ||
-        normalImpact >= 13.0 ||
-        impactHorizSpeed >= 24.0 ||
-        localUp.y < 0.74
-      ) {
-        damage.triggerCrash(
-          localUp.y < -0.15 ? 'INVERTED GROUND IMPACT' : 'HARD GROUND IMPACT',
-          impactNormal.x,
-          impactNormal.y,
-          impactNormal.z,
-          Math.max(normalImpact, downSpeed, impactHorizSpeed)
-        );
-      } else {
-        state.position.y = floorHeight;
-        if (normalImpact > 4.5) {
-          state.velocity.addScaledVector(impactNormal, 1.25 * normalImpact);
-          state.scrapeIntensity = Math.min(1, normalImpact / 12);
-          state.scrapePoint.copy(state.position);
-        } else if (state.velocity.y < 0) {
-          state.velocity.y = 0;
+          state.position.set(curPos.x, subFloor, curPos.z);
+          floorHeight = subFloor;
+          if (normalImpact > 3.5) {
+            state.velocity.addScaledVector(impactNormal, 1.25 * normalImpact);
+            state.scrapeIntensity = Math.min(1, normalImpact / 9);
+            state.scrapePoint.copy(state.position);
+          } else if (state.velocity.y < 0) {
+            state.velocity.y = 0;
+          }
+          break;
         }
       }
     }
+
+    const groundAtPos = getGroundHeight(state.position.x, state.position.z);
+    lastGroundY = groundAtPos;
+    floorHeight = groundAtPos + fuselageClearance;
 
     if (state.gearSpinOut && !state.crashed && spinOutTimer >= 2.5) {
       damage.triggerCrash(
@@ -955,7 +1131,9 @@ export function createFlightPhysics({ state, damage, rotorStrobe, tailRotorStrob
     }
 
     const horizSpeed = Math.hypot(state.velocity.x, state.velocity.z);
+    const onWater = hasWaterCheck && world.isWaterAt(state.position.x, state.position.z);
     state.landed =
+      !onWater &&
       state.position.y <= floorHeight + 0.15 &&
       state.gearDown &&
       state.gearProgress > 0.8 &&
