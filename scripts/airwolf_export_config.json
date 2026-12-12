@@ -1,0 +1,165 @@
+{
+  "outputPath": "../public/models/windfox.glb",
+  "cleanup": {
+    "removeCollections": ["04_Airwolf_Studio_Lighting"],
+    "removeObjects": ["Airwolf_Plated_Aft_Windows"],
+    "removeStateControls": ["Airwolf_State_Control"]
+  },
+  "missingTextures": {
+    "whiteAlbedoFallbacks": [
+      "Airwolf_Skin_AlbedoAO_Detail_2K.png",
+      "Airwolf_FuelCap_Detail_1K.png"
+    ],
+    "roughnessFallbacks": {
+      "Airwolf_Skin_Weathered_Roughness_2K.png": 0.22,
+      "Airwolf_Brushed_Alloy_Roughness_1K.png": 0.28
+    },
+    "disconnectAllNormals": true,
+    "disconnectAlphaMaterials": ["MAT_Airwolf_Hull_TwoTone"]
+  },
+  "modifiers": {
+    "applyAll": true,
+    "subsurfLevel2Objects": [
+      "Airwolf_Fuselage_Hull",
+      "Airwolf_Sponsons",
+      "Airwolf_Cheek_Jet_Intakes",
+      "Airwolf_Aft_Turboshaft_Cowling",
+      "Airwolf_Forward_Mast_and_Base_Cowling",
+      "Airwolf_Rear_Turbojet_Exhaust_Beaks",
+      "Airwolf_Horizontal_Stabilizer",
+      "Airwolf_Vertical_Fin",
+      "Airwolf_Ventral_Fin"
+    ],
+    "defaultSubsurfLevel": 1
+  },
+  "cockpitCutout": {
+    "enabled": true,
+    "hullObject": "Airwolf_Fuselage_Hull",
+    "canopyGlazingObject": "Airwolf_Canopy_Glazing",
+    "instrumentGlazingObject": "Airwolf_Instrument_Glazing",
+    "cutterSolidifyThickness": 0.24,
+    "linerObjectName": "Airwolf_Cockpit_Shell_Liner",
+    "linerMaxY": -2.3,
+    "linerInset": 0.018,
+    "linerMaterial": "MAT_Airwolf_Cockpit_Interior"
+  },
+  "pivots": {
+    "tailRotorSplit": {
+      "enabled": true,
+      "sourceObject": "Airwolf_Tail_Rotor_and_Skid",
+      "rotorObjectName": "Airwolf_Tail_Rotor_Blades",
+      "skidObjectName": "Airwolf_Tail_Skid",
+      "splitWorldX": 0.03,
+      "rotorOrigin": [0.24, 6.18, 2.22]
+    },
+    "recenterObjects": {
+      "Airwolf_Main_Rotor_Blades": [0.0, -2.18, 3.444]
+    }
+  },
+  "solidMaterials": {
+    "MAT_Airwolf_Phantom_Gray_Skin": { "color": [0.03, 0.039, 0.046, 1.0], "metallic": 0.45, "roughness": 0.24 },
+    "MAT_Airwolf_Dorsal_Cowling_Skin": { "color": [0.03, 0.039, 0.046, 1.0], "metallic": 0.45, "roughness": 0.24 },
+    "MAT_Airwolf_Pearl_White_Skin": { "color": [0.81, 0.82, 0.835, 1.0], "metallic": 0.35, "roughness": 0.24 },
+    "MAT_Airwolf_FuelCap_Crimson": { "color": [0.58, 0.032, 0.035, 1.0], "metallic": 0.42, "roughness": 0.22 },
+    "MAT_Airwolf_Gear_Strut_Alloy": { "color": [0.64, 0.66, 0.69, 1.0], "metallic": 0.9, "roughness": 0.28 },
+    "MAT_Airwolf_Rotor_Hub_Alloy": { "color": [0.5, 0.52, 0.55, 1.0], "metallic": 0.84, "roughness": 0.28 },
+    "MAT_Airwolf_ADF_Pod": { "color": [0.14, 0.15, 0.17, 1.0], "metallic": 0.82, "roughness": 0.28 },
+    "MAT_Airwolf_Tire_Rubber": { "color": [0.024, 0.025, 0.028, 1.0], "metallic": 0.0, "roughness": 0.76 },
+    "MAT_Airwolf_Canopy_Glass": { "color": [0.04, 0.07, 0.09, 1.0], "metallic": 0.2, "roughness": 0.08, "alpha": 0.55 },
+    "MAT_Airwolf_Instrument_Glass": { "color": [0.04, 0.07, 0.09, 1.0], "metallic": 0.2, "roughness": 0.08, "alpha": 0.55 },
+    "MAT_Airwolf_Cockpit_Interior": { "color": [0.075, 0.082, 0.095, 1.0], "metallic": 0.1, "roughness": 0.65 },
+    "MAT_Airwolf_EPDM_Rubber_Gasket": { "color": [0.018, 0.02, 0.024, 1.0], "metallic": 0.05, "roughness": 0.72 },
+    "MAT_Airwolf_NavLight_Red": { "color": [0.85, 0.04, 0.04, 1.0], "metallic": 0.05, "roughness": 0.12, "emission": [1.0, 0.08, 0.06], "emission_strength": 2.4 },
+    "MAT_Airwolf_NavLight_Green": { "color": [0.04, 0.85, 0.18, 1.0], "metallic": 0.05, "roughness": 0.12, "emission": [0.08, 1.0, 0.25], "emission_strength": 2.4 }
+  },
+  "bakeMaterials": {
+    "enabled": true,
+    "sizes": {
+      "MAT_Airwolf_Hull_TwoTone": 1024,
+      "MAT_Airwolf_Sponson_TwoTone": 512,
+      "MAT_Airwolf_Cheek_Intake": 512,
+      "MAT_Airwolf_Endplate_TwoTone": 512,
+      "MAT_Airwolf_ExhaustBeak_TwoTone": 512,
+      "MAT_Airwolf_WeaponCap_TwoTone": 512,
+      "MAT_Airwolf_Main_Rotor_Blades": 512,
+      "MAT_Airwolf_Tail_Rotor": 256,
+      "MAT_Airwolf_Exhaust_Inconel": 512,
+      "MAT_Airwolf_Cannon_Steel": 512
+    },
+    "pbrOverrides": {
+      "MAT_Airwolf_Exhaust_Inconel": { "metallic": 0.88, "roughness": 0.28 },
+      "MAT_Airwolf_Cannon_Steel": { "metallic": 0.88, "roughness": 0.28 },
+      "MAT_Airwolf_Main_Rotor_Blades": { "metallic": 0.25, "roughness": 0.32 },
+      "MAT_Airwolf_Tail_Rotor": { "metallic": 0.25, "roughness": 0.32 }
+    },
+    "defaultPbr": { "metallic": 0.45, "roughness": 0.24 }
+  },
+  "animations": {
+    "fps": 30,
+    "frameEnd": 30,
+    "clearExistingDriversAndActions": true,
+    "tracks": {
+      "GearDeploy": {
+        "Airwolf_Main_Gear_Strut_Port": [
+          { "frame": 0, "loc": [1.44, -1.18, 0.67], "rot": [0.0, 1.58, 0.0] },
+          { "frame": 30, "loc": [1.44, -0.46, 0.65], "rot": [0.0, 0.0, 0.0] }
+        ],
+        "Airwolf_Main_Gear_Strut_Stbd": [
+          { "frame": 0, "loc": [-1.44, -1.18, 0.67], "rot": [0.0, -1.58, 0.0] },
+          { "frame": 30, "loc": [-1.44, -0.46, 0.65], "rot": [0.0, 0.0, 0.0] }
+        ],
+        "Airwolf_Nose_Gear_Door_Port": [
+          { "frame": 0, "loc": [0.145, -5.1, 0.45], "rot": [0.0, 1.56, 0.0] },
+          { "frame": 30, "loc": [0.145, -5.1, 0.39], "rot": [0.0, 0.0, 0.0] }
+        ],
+        "Airwolf_Nose_Gear_Door_Stbd": [
+          { "frame": 0, "loc": [-0.145, -5.1, 0.45], "rot": [0.0, -1.56, 0.0] },
+          { "frame": 30, "loc": [-0.145, -5.1, 0.39], "rot": [0.0, 0.0, 0.0] }
+        ],
+        "Airwolf_Nose_Gear_Strut": [
+          { "frame": 0, "loc": [0.0, -4.96, 0.46], "rot": [-1.72, 0.0, 0.0] },
+          { "frame": 30, "loc": [0.0, -4.96, 0.46], "rot": [0.0, 0.0, 0.0] }
+        ]
+      },
+      "WeaponsDeploy": {
+        "Airwolf_Sponson_Weapon_Rig_Port": [
+          { "frame": 0, "loc": [1.76, -0.82, 0.72] },
+          { "frame": 30, "loc": [2.22, -0.82, 0.72] }
+        ],
+        "Airwolf_Sponson_Weapon_Rig_Stbd": [
+          { "frame": 0, "loc": [-1.76, -0.82, 0.72] },
+          { "frame": 30, "loc": [-2.22, -0.82, 0.72] }
+        ],
+        "Airwolf_Sponson_Cannon_Barrels_Port": [
+          { "frame": 0, "loc": [0.0, 0.5, -0.04] },
+          { "frame": 30, "loc": [0.0, 0.0, 0.0] }
+        ],
+        "Airwolf_Sponson_Cannon_Barrels_Stbd": [
+          { "frame": 0, "loc": [0.0, 0.5, -0.04] },
+          { "frame": 30, "loc": [0.0, 0.0, 0.0] }
+        ],
+        "Airwolf_Sponson_Sight_Ring_Port": [
+          { "frame": 0, "loc": [0.0, 0.0, -0.24], "scale": [0.001, 0.001, 0.001] },
+          { "frame": 30, "loc": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0] }
+        ],
+        "Airwolf_Sponson_Sight_Ring_Stbd": [
+          { "frame": 0, "loc": [0.0, 0.0, -0.24], "scale": [0.001, 0.001, 0.001] },
+          { "frame": 30, "loc": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0] }
+        ],
+        "Airwolf_Ventral_ADF_Pod": [
+          { "frame": 0, "loc": [0.0, 0.0, 0.62] },
+          { "frame": 30, "loc": [0.0, 0.0, 0.19] }
+        ]
+      }
+    }
+  },
+  "contract": {
+    "requiredObjects": [
+      "Airwolf_Main_Rotor_Blades",
+      "Airwolf_Tail_Rotor_Blades",
+      "Airwolf_Canopy_Glazing"
+    ],
+    "requiredTracks": ["GearDeploy", "WeaponsDeploy"],
+    "socketPrefix": "Socket_"
+  }
+}

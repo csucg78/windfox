@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import { ALT_CEILING_FEET, ASSETS } from '../core/constants.js';
-import { loadGltfCached } from '../core/assets.js';
+import { AIRWOLF_MODEL_SPEC, createAirwolfModelSpec } from '../vehicle/airwolfModelSpec.js';
+import {
+  classifyShowcasePart,
+  loadAirwolfModelRig,
+  resolveShowcaseCalloutAnchor,
+} from '../vehicle/airwolfModelAdapter.js';
 
 const AUTO_ROTATE_SPEED = 0.11;
 const DEFAULT_PITCH = 0.22;
@@ -10,111 +14,21 @@ const DRAG_CLICK_THRESHOLD_PX = 6;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CALLOUT_CHAR_INTERVAL_SEC = 0.042;
 const CALLOUT_HOLD_AFTER_TYPE_SEC = 3.0;
-const CEILING_LABEL = `${ALT_CEILING_FEET.toLocaleString('en-US')} FT`;
-
-const AIRWOLF_CALLOUTS = [
-  {
-    id: 'flir-nose',
-    meshName: 'Airwolf_Nose_FLIR_Dome',
-    fallbackLocal: [0, -0.35, 5.2],
-    title: 'FLIR & X-BAND NOSE',
-    tag: 'ASPJ STEALTH',
-    detail: 'Thermal imaging dome, X-band terrain radar & ASPJ lock-jammer',
-  },
-  {
-    id: 'canopy',
-    meshName: 'Airwolf_Canopy_Glazing',
-    fallbackLocal: [0, 0.55, 2.8],
-    title: 'PRESSURIZED COCKPIT',
-    tag: CEILING_LABEL,
-    detail: `Bulletproof canopy · ${CEILING_LABEL.toLowerCase()} pressurized ceiling · voice avionics`,
-  },
-  {
-    id: 'guns-stbd',
-    meshName: 'Airwolf_Sponson_Weapon_Rig_Stbd',
-    fallbackLocal: [1.55, -0.5, 0.5],
-    title: 'SPONSON CHAIN GUNS',
-    tag: '4×.50 + 2×30MM',
-    detail: 'Retractable wing-root 30mm cannons & quad .50 BMG guns (40 rps)',
-  },
-  {
-    id: 'guns-port',
-    meshName: 'Airwolf_Sponson_Weapon_Rig_Port',
-    fallbackLocal: [-1.55, -0.5, 0.5],
-    title: 'SPONSON CHAIN GUNS',
-    tag: '4×.50 + 2×30MM',
-    detail: 'Retractable wing-root 30mm cannons & quad .50 BMG guns (40 rps)',
-  },
-  {
-    id: 'adf-pod',
-    meshName: 'Airwolf_Ventral_ADF_Pod',
-    fallbackLocal: [0, -1.05, 0.6],
-    title: 'VENTRAL ADF POD',
-    tag: 'ORDNANCE BAY',
-    detail: 'All-Directional Firing bay · Sidewinder, Maverick, Bullpup & Hellfire',
-    alwaysBonus: 0.18,
-  },
-  {
-    id: 'turbo-intakes',
-    meshName: 'Airwolf_Cheek_Jet_Intakes',
-    fallbackLocal: [0.95, 0.15, 0.2],
-    title: 'AUX TURBOJET INTAKES',
-    tag: 'MACH 2 MAX',
-    detail: 'Supersonic thruster pods · 300 kt cruise · Mach 1+ / Mach 2 boost',
-  },
-  {
-    id: 'turbo-exhaust',
-    meshName: 'Airwolf_Rear_Turbojet_Nozzles',
-    fallbackLocal: [0.7, 0.1, -2.2],
-    title: 'THRUSTERS & SUNBURST',
-    tag: 'IR FLARES',
-    detail: 'Twin turbojet afterburners + Sunburst IR flare & chaff dispensers',
-  },
-  {
-    id: 'main-rotor',
-    meshName: 'Airwolf_Main_Rotor_Hub_and_Mast',
-    fallbackLocal: [0, 1.85, 0],
-    title: 'WHISPER-MODE ROTOR',
-    tag: '40 FT DIA',
-    detail: 'Acoustic-stealth 40 ft rotor · twin Lycoming LTS101 turboshafts',
-    alwaysBonus: 0.22,
-  },
-  {
-    id: 'stealth-hull',
-    meshName: 'Airwolf_MidCabin_Side_Fairings',
-    fallbackLocal: [-0.9, -0.1, -0.6],
-    title: 'PHANTOM GRAY HULL',
-    tag: '90% RAM',
-    detail: 'Bell 222A (N3176S) · DuPont 5031X · 90% radar-absorbent armor',
-  },
-  {
-    id: 'dorsal-intake',
-    meshName: 'Airwolf_Dorsal_Intake_Tunnels',
-    fallbackLocal: [0, 1.05, -0.9],
-    title: 'DORSAL TURBINE BAY',
-    tag: '1,450 MI',
-    detail: 'Armored intake grates · 1,450 mi long-range + mid-air refueling',
-  },
-  {
-    id: 'tail-rotor',
-    meshName: 'Airwolf_Tail_Rotor_Blades',
-    fallbackLocal: [0.24, 0.9, -6.1],
-    title: 'ANTI-TORQUE TAIL',
-    tag: 'NODA-MATIC',
-    detail: 'Low-noise tail rotor · Bell Noda-Matic vibration isolation system',
-    alwaysBonus: 0.15,
-  },
-];
 
 /**
  * Interactive 3D vector-CRT turntable showcase of Airwolf (Bell 222A).
- * Uses the shared cached GLB (`loadGltfCached`) and supports `releaseRenderer()`
+ * Uses the shared cached GLB (`loadAirwolfModelRig`) and supports `releaseRenderer()`
  * when entering gameplay so zero extra WebGL context or VRAM stays allocated during flight.
  */
 export class MenuShowcase {
   constructor(canvas, options = {}) {
     this.canvas = canvas;
-    this.modelUrl = options.modelUrl || ASSETS.AIRWOLF_MODEL;
+    this.modelSpec = options.modelSpec
+      ? createAirwolfModelSpec(options.modelSpec)
+      : options.modelUrl
+        ? createAirwolfModelSpec({ url: options.modelUrl })
+        : AIRWOLF_MODEL_SPEC;
+    this.modelUrl = this.modelSpec.url;
     this.onRequestClose =
       typeof options.onRequestClose === 'function' ? options.onRequestClose : null;
     this.onTypeChar = typeof options.onTypeChar === 'function' ? options.onTypeChar : null;
@@ -275,16 +189,7 @@ export class MenuShowcase {
   }
 
   _classifyPart(mesh) {
-    let cur = mesh;
-    while (cur) {
-      const n = cur.name || '';
-      if (n.includes('Weapon_Rig') || n.includes('ADF_Pod')) return 'weapon';
-      if (n.includes('FLIR') || n.includes('Camera')) return 'sensor';
-      if (n.includes('Canopy')) return 'canopy';
-      if (n.includes('Rotor_Blades') || n.includes('Rotor_Hub')) return 'rotor';
-      cur = cur.parent;
-    }
-    return 'hull';
+    return classifyShowcasePart(mesh, this.modelSpec);
   }
 
   _applyVectorStyle(model, size) {
@@ -394,26 +299,21 @@ export class MenuShowcase {
     if (this._loading || this._loaded || this._disposed) return;
     this._loading = true;
 
-    loadGltfCached(this.modelUrl)
-      .then((gltf) => {
-        if (this._disposed || token !== this._sessionToken || !this.modelPivot) return;
-        // Clone scene graph (geometries shared with cached GLB; materials replaced below)
-        const model = gltf.scene.clone(true);
-
-        if (gltf.animations && gltf.animations.length > 0) {
-          const mixer = new THREE.AnimationMixer(model);
-          const gearClip = THREE.AnimationClip.findByName(gltf.animations, 'GearDeploy');
-          if (gearClip) {
-            const action = mixer.clipAction(gearClip);
-            action.loop = THREE.LoopOnce;
-            action.clampWhenFinished = true;
-            action.play();
-            action.paused = true;
-            action.time = 0;
-            mixer.update(0);
-          }
-          mixer.stopAllAction();
+    loadAirwolfModelRig(this.modelSpec, { cloneMaterials: false, logWarnings: false })
+      .then((rig) => {
+        if (this._disposed || token !== this._sessionToken || !this.modelPivot) {
+          rig.animationRig.dispose();
+          return;
         }
+        const { model, parts, animationRig } = rig;
+
+        // Pose landing gear retracted (0) for sleek airborne turntable silhouette
+        if (animationRig.hasGearClip) {
+          animationRig.setGearEnabled(true);
+          animationRig.setGearProgress(0);
+          animationRig.update();
+        }
+        animationRig.dispose();
 
         const box = new THREE.Box3().setFromObject(model);
         const center = new THREE.Vector3();
@@ -424,8 +324,8 @@ export class MenuShowcase {
         model.position.set(-center.x, -center.y, -center.z);
         this.modelPivot.add(model);
 
-        this.mainRotor = model.getObjectByName('Airwolf_Main_Rotor_Blades') || null;
-        this.tailRotor = model.getObjectByName('Airwolf_Tail_Rotor_Blades') || null;
+        this.mainRotor = parts.mainRotor || null;
+        this.tailRotor = parts.tailRotor || null;
 
         const maxDim = Math.max(size.x, size.y, size.z, 10);
         this.baseDistance = maxDim * 1.32;
@@ -519,27 +419,11 @@ export class MenuShowcase {
     this._clearCallouts();
 
     model.updateMatrixWorld(true);
-    const box = new THREE.Box3();
-    const partCenter = new THREE.Vector3();
+    const callouts = this.modelSpec.showcase?.callouts || [];
 
-    for (let i = 0; i < AIRWOLF_CALLOUTS.length; i++) {
-      const spec = AIRWOLF_CALLOUTS[i];
-      const obj = model.getObjectByName(spec.meshName);
-      let anchorLocal;
-      if (obj) {
-        box.setFromObject(obj);
-        if (!box.isEmpty()) {
-          box.getCenter(partCenter);
-          anchorLocal = partCenter.clone();
-        }
-      }
-      if (!anchorLocal) {
-        anchorLocal = new THREE.Vector3(
-          spec.fallbackLocal[0],
-          spec.fallbackLocal[1],
-          spec.fallbackLocal[2]
-        );
-      }
+    for (let i = 0; i < callouts.length; i++) {
+      const spec = callouts[i];
+      const anchorLocal = resolveShowcaseCalloutAnchor(model, spec);
 
       const g = document.createElementNS(SVG_NS, 'g');
       g.style.opacity = '0';
@@ -892,8 +776,10 @@ export class MenuShowcase {
       this._vectorUniforms[i].uTime.value = this.time;
     }
 
-    if (this.mainRotor) this.mainRotor.rotation.y -= clampedDt * 2.6;
-    if (this.tailRotor) this.tailRotor.rotation.x += clampedDt * 9.5;
+    const mainSpin = this.modelSpec.rotors?.main?.showcaseSpinSpeed ?? -2.6;
+    const tailSpin = this.modelSpec.rotors?.tail?.showcaseSpinSpeed ?? 9.5;
+    if (this.mainRotor) this.mainRotor.rotation.y += clampedDt * mainSpin;
+    if (this.tailRotor) this.tailRotor.rotation.x += clampedDt * tailSpin;
     if (this._holoRing) this._holoRing.rotation.y = -this.time * 0.06;
 
     this.renderer.render(this.scene, this.camera);
