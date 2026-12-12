@@ -572,12 +572,12 @@ export class CameraController {
 
     // Dynamic FOV scaling with true 3D airspeed, Turbo Mach mode, and high-G maneuvers
     const baseFov = this.viewMode === 'cockpit' ? 66 : 60;
-    const speedExtra = speed > 60 ? Math.min(1, (speed - 60) / 75) : 0;
+    const speedExtra = speed > 60 ? Math.min(1, (speed - 60) / 280) : 0;
     const gFovKick = crashed ? 0 : THREE.MathUtils.clamp((gLoad - 1.5) * 0.7, 0, 2.5);
     const targetFov =
       this.viewMode === 'cockpit'
         ? Math.min(80, baseFov + speedExtra * 8 + (turbo ? 5 : 0))
-        : Math.min(80, baseFov + speedExtra * 14 + (turbo ? 6 : 0) + gFovKick);
+        : Math.min(82, baseFov + speedExtra * 14 + (turbo ? 6 : 0) + gFovKick);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-5 * dt));
       this.camera.updateProjectionMatrix();

@@ -695,8 +695,10 @@ export function createFlightPhysics({
         ? state.cyclicRoll * 9.5 * cyclicAuthority
         : 0;
 
+    const fwdDrag = -(0.042 * velFwd + 0.0011 * velFwd * Math.abs(velFwd));
+    const turboDragComp = state.turbo ? Math.max(0, -fwdDrag) : 0;
     const turboAccel = state.turbo
-      ? THREE.MathUtils.clamp((TURBO_SPEED_MPS - velFwd) * 2.8, 0, 145)
+      ? turboDragComp + THREE.MathUtils.clamp((TURBO_SPEED_MPS - velFwd) * 1.65, 0, 190)
       : 0;
 
     // Stratospheric turbo zoom-climb / rapid descent assist up to 89,000 ft service ceiling
@@ -732,7 +734,6 @@ export function createFlightPhysics({
       ? 1 - THREE.MathUtils.smoothstep(-state.velocity.y, 6, 18)
       : 0;
     const rotorHForceDrag = levelCruiseMask * Math.max(0, preSpeed - 44) * 1.25;
-    const fwdDrag = -(0.042 * velFwd + 0.0011 * velFwd * Math.abs(velFwd));
     const latDrag = -(1.65 * velRight + 0.025 * velRight * Math.abs(velRight));
     let upDrag;
     if (velUp < 0) {
@@ -927,7 +928,7 @@ export function createFlightPhysics({
 
     targetPos.copy(state.position);
     const stepDist = prevPos.distanceTo(targetPos);
-    const subSteps = Math.min(6, Math.max(1, Math.ceil(stepDist / 2.0)));
+    const subSteps = Math.min(10, Math.max(1, Math.ceil(stepDist / 2.0)));
     let floorHeight = getGroundHeight(state.position.x, state.position.z) + fuselageClearance;
 
     for (let s = 1; s <= subSteps && !state.crashed; s++) {

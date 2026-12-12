@@ -900,6 +900,8 @@ varying vec3 vLkWorldNormal;`
 
   return {
     mapId: 'lake',
+    isNight: false,
+    setSlasMix() {},
     lair: {
       loaded: true,
       centerX: 0,

@@ -105,6 +105,7 @@ export function createAirwolf(options = {}) {
     engineRunning: true,
     rotorRpm: NOMINAL_ROTOR_RPM,
     discrete24fps: true,
+    slasActive: false,
     modelLoaded: false,
     crashed: false,
     hull: 100,
@@ -349,6 +350,7 @@ export function createAirwolf(options = {}) {
     state.weaponsProgress = 0.0;
     state.engineRunning = true;
     state.rotorRpm = NOMINAL_ROTOR_RPM;
+    state.slasActive = false;
     state.crashed = false;
     state.hull = 100;
     state.maxHull = 100;

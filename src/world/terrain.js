@@ -4,7 +4,7 @@ import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
 import { createChunkStreamer } from './chunkStreamer.js';
 import { createAirwolfLair } from './lair.js';
 import { createMonumentValleyScenery } from './monuments.js';
-import { SUN_DIRECTION, createSunsetSkyDome } from './sky.js';
+import { MOON_DIRECTION, SUN_DIRECTION, createSunsetSkyDome } from './sky.js';
 import { createDesertVehicleTracks } from './tracks.js';
 import { createDesertTumbleweeds } from './tumbleweeds.js';
 import {
@@ -100,13 +100,14 @@ export function sampleDesertHeight(x, z) {
 
 /**
  * Builds the infinite chunk-streamed Monument Valley desert world,
- * horizon-locked sunset sky dome, Airwolf Lair, 3D monuments, dirt tracks,
- * and desert tumbleweeds.
+ * horizon-locked sky dome (sunset or moonlit night), Airwolf Lair, 3D monuments,
+ * dirt tracks, and desert tumbleweeds.
  */
-export function createDesertWorld(scene) {
-  const sky = createSunsetSkyDome(scene, 0x9a463d);
+export function createDesertWorld(scene, { night = false } = {}) {
+  const celestialDir = night ? MOON_DIRECTION : SUN_DIRECTION;
+  const sky = createSunsetSkyDome(scene, night ? 0x050b18 : 0x9a463d, { night });
   const surfaceTextures = createDesertSurfaceTextures();
-  const aerialFogUniforms = createAerialFogUniforms(SUN_DIRECTION);
+  const aerialFogUniforms = createAerialFogUniforms(celestialDir, { night });
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -321,16 +322,29 @@ varying vec3 vMvWorldNormal;`
   }
 
   return {
-    mapId: 'desert',
+    mapId: night ? 'desert_night' : 'desert',
+    isNight: Boolean(night),
     lair,
-    lighting: {
-      hemiSky: 0xffb884,
-      hemiGround: 0x3a1c2d,
-      fogColor: 0x9a463d,
-      fogDensity: 0.00132,
-      sunIntensity: 2.65,
-      rimIntensity: 0.88,
-    },
+    lighting: night
+      ? {
+          hemiSky: 0x1e3664,
+          hemiGround: 0x050912,
+          hemiIntensity: 0.34,
+          sunColor: 0x8bb6f2,
+          sunIntensity: 0.48,
+          rimColor: 0x2c4e82,
+          rimIntensity: 0.24,
+          fogColor: 0x050b18,
+          fogDensity: 0.00142,
+        }
+      : {
+          hemiSky: 0xffb884,
+          hemiGround: 0x3a1c2d,
+          fogColor: 0x9a463d,
+          fogDensity: 0.00132,
+          sunIntensity: 2.65,
+          rimIntensity: 0.88,
+        },
     spawn: {
       position: [0, 1.35, 0],
       yaw: 0,
@@ -347,6 +361,11 @@ varying vec3 vMvWorldNormal;`
     aerialFogUniforms,
     setAerialFogMix(mix) {
       aerialFogUniforms.uAerialMix.value = Math.max(0, Math.min(1, mix));
+    },
+    setSlasMix(mix) {
+      const m = Math.max(0, Math.min(1, mix));
+      aerialFogUniforms.uSlasMix.value = m;
+      sky.setSlasMix(m);
     },
     getGroundHeight,
     isWaterAt: () => false,
@@ -367,4 +386,8 @@ varying vec3 vMvWorldNormal;`
       surfaceTextures.dispose();
     },
   };
+}
+
+export function createNightDesertWorld(scene) {
+  return createDesertWorld(scene, { night: true });
 }

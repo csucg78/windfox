@@ -7,10 +7,10 @@ export const config = {
   title: 'CANYON RECON',
   sector: 'MONUMENT CANYON · OPEN AIRSPACE',
   summary:
-    'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 300 MPH turbojet runs, 360° loop-the-loops (Hold F + S), barrel rolls (Hold F + Q/E), Mouse-Cyclic (B), or full ACRO mode (H) with no enemy convoys.',
+    'Unrestricted tactical flight sortie from the Airwolf Lair. Test Mach-1 761 MPH turbojet runs, 360° loop-the-loops (Hold F + S), barrel rolls (Hold F + Q/E), Mouse-Cyclic (B), or full ACRO mode (H) with no enemy convoys.',
   goals: [
     'Climb out of the Airwolf Lair chimney (HOLD SPACE) & retract landing gear (G)',
-    'Hold F for 300 MPH level Turbo, F + S for a 360° loop-the-loop, or F + Q/E to barrel roll',
+    'Hold F for 761 MPH level Turbo, F + S for a 360° loop-the-loop, or F + Q/E to barrel roll',
     'Press H for full ACRO mode, or B to toggle Mouse-Cyclic virtual flight stick',
     'Toggle External / Cockpit view (TAB) & press ESC to return to Mission Console',
   ],

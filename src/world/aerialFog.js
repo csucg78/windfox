@@ -5,10 +5,12 @@ import * as THREE from 'three';
  * perspective fog. Updating `uAerialMix.value` (1 outside -> 0 inside Lair)
  * propagates automatically to every material using these uniforms.
  */
-export function createAerialFogUniforms(sunDir) {
+export function createAerialFogUniforms(sunDir, { night = false } = {}) {
   return {
     uSunDir: { value: sunDir.clone().normalize() },
     uAerialMix: { value: 1.0 },
+    uNightMix: { value: night ? 1.0 : 0.0 },
+    uSlasMix: { value: 0.0 },
   };
 }
 
@@ -38,19 +40,30 @@ export function buildAerialFogFragmentChunk(worldPosVar = 'vFogWorldPos') {
     float afFogDist = mix(vFogDepth, afDist, uAerialMix);
     float fogFactor = 1.0 - exp(-afEffDensity * afEffDensity * afFogDist * afFogDist);
 
-    // Directional Mie sun-inscattering (golden-amber) vs cool twilight purple-rose
+    // Directional Mie sun-inscattering (golden-amber) vs cool twilight purple-rose (blended to midnight blue at night)
     float afSunDot = dot(afViewDir, uSunDir);
     float afSunCos = max(afSunDot, 0.0);
     vec3 afTwilightFog = fogColor * vec3(0.68, 0.64, 1.08) + vec3(0.035, 0.020, 0.075);
     vec3 afSunwardFog = fogColor * vec3(1.28, 1.06, 0.72);
-    vec3 afAerialCol = mix(afTwilightFog, afSunwardFog, smoothstep(-0.55, 0.75, afSunDot));
-    afAerialCol += vec3(0.42, 0.21, 0.06) * pow(afSunCos, 3.0) + vec3(0.45, 0.26, 0.08) * pow(afSunCos, 10.0);
+    vec3 afAerialDay = mix(afTwilightFog, afSunwardFog, smoothstep(-0.55, 0.75, afSunDot));
+    afAerialDay += vec3(0.42, 0.21, 0.06) * pow(afSunCos, 3.0) + vec3(0.45, 0.26, 0.08) * pow(afSunCos, 10.0);
+    vec3 afAerialNight = fogColor * mix(0.92, 1.18, smoothstep(-0.4, 0.8, afSunDot));
+    vec3 afAerialCol = mix(afAerialDay, afAerialNight, clamp(uNightMix, 0.0, 1.0));
     vec3 afFinalFogColor = mix(fogColor, afAerialCol, uAerialMix);
   #else
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
     vec3 afFinalFogColor = fogColor;
   #endif
   gl_FragColor.rgb = mix(gl_FragColor.rgb, afFinalFogColor, clamp(fogFactor, 0.0, 1.0));
+  if (uSlasMix > 0.001) {
+    float slasLum = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+    float slasAmp = pow(clamp(slasLum * 3.8, 0.0, 1.0), 0.76);
+    vec3 slasCol = mix(vec3(0.010, 0.028, 0.014), vec3(0.42, 0.88, 0.40), slasAmp);
+    slasCol += vec3(0.18, 0.34, 0.22) * smoothstep(0.66, 1.0, slasAmp);
+    vec3 slasHaze = vec3(0.025, 0.085, 0.045);
+    slasCol = mix(slasCol, slasHaze, clamp(fogFactor * 0.55, 0.0, 0.65));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, slasCol, uSlasMix);
+  }
 #endif`;
 }
 
@@ -62,6 +75,8 @@ export function buildAerialFogFragmentChunk(worldPosVar = 'vFogWorldPos') {
 export function patchAerialFogShader(shader, sharedUniforms, { worldPosVar = null } = {}) {
   shader.uniforms.uSunDir = sharedUniforms.uSunDir;
   shader.uniforms.uAerialMix = sharedUniforms.uAerialMix;
+  shader.uniforms.uNightMix = sharedUniforms.uNightMix || { value: 0.0 };
+  shader.uniforms.uSlasMix = sharedUniforms.uSlasMix || { value: 0.0 };
 
   const posVar = worldPosVar || 'vFogWorldPos';
 
@@ -87,10 +102,14 @@ vFogWorldPos = afWp.xyz;`
   const fragHeader = worldPosVar
     ? `#include <common>
 uniform vec3 uSunDir;
-uniform float uAerialMix;`
+uniform float uAerialMix;
+uniform float uNightMix;
+uniform float uSlasMix;`
     : `#include <common>
 uniform vec3 uSunDir;
 uniform float uAerialMix;
+uniform float uNightMix;
+uniform float uSlasMix;
 varying vec3 vFogWorldPos;`;
 
   shader.fragmentShader = shader.fragmentShader
@@ -110,7 +129,7 @@ export function applyAerialPerspectiveFog(material, sharedUniforms, options = {}
   const prevCacheKey = hasPrevCacheKey ? material.customProgramCacheKey : null;
 
   material.customProgramCacheKey = () =>
-    `${prevCacheKey ? prevCacheKey.call(material) : 'std'}|aerial-fog-v2`;
+    `${prevCacheKey ? prevCacheKey.call(material) : 'std'}|aerial-fog-v3`;
 
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) {

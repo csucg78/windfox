@@ -189,9 +189,10 @@ function endLevelIntro({ restoreHeloView = true } = {}) {
       audio: airwolfAudio,
     });
     cameraController.snapDefaultFov();
-    worldManager.updateLighting(airwolf.state.position, airwolf.state.inLair, 0);
+    worldManager.updateLighting(airwolf.state.position, airwolf.state.inLair, 0, airwolf.state.slasActive);
     worldManager.update(0, airwolf.state.position);
     syncHudFrame();
+    hud.updateSlas(0, airwolf.state, Boolean(world?.isNight));
   }
 }
 
@@ -300,6 +301,7 @@ function openMissionMenu() {
     mission.reset();
     cameraController.resetChaseState(spawn);
     hud.updateAttitude(0, airwolf.state, cameraController.viewMode);
+    hud.updateSlas(0, airwolf.state, false);
   }
   cameraController.hideGunImpactProjection();
   menuController.open(viewportWidth, viewportHeight);
@@ -339,10 +341,28 @@ inputManager = new InputManager({
       }
     },
     onNextMissionShortcut: () => {
-      if (mission && airwolf && mission.state.complete && !mission.state.failed && !airwolf.state.crashed) {
+      if (!mission || !airwolf) return;
+      if (mission.state.complete && !mission.state.failed && !airwolf.state.crashed) {
         if (getNextPlayableMissionIndex(mission.state.mode) >= 0) {
           launchNextMission();
         }
+        return;
+      }
+      if (!airwolf.state.crashed && !mission.state.failed) {
+        const world = getWorld();
+        if (!world || !world.isNight) {
+          airwolf.state.slasActive = false;
+          mission.showToast('SLAS NIGHT MODE — ONLY AVAILABLE AT NIGHT', 2.8);
+          return;
+        }
+        airwolf.state.slasActive = !airwolf.state.slasActive;
+        airwolfAudio.playTypingChar('X', 0.14);
+        mission.showToast(
+          airwolf.state.slasActive
+            ? 'SLAS ENGAGED — STARLIGHT AMPLIFICATION SYSTEM ONLINE'
+            : 'SLAS STANDBY — DIRECT OPTICAL NIGHT VIEW',
+          3.2
+        );
       }
     },
     onGamepadConnectionChange: ({ connected, name }) => {
@@ -536,13 +556,14 @@ function animate(now) {
   prevHeloHull = airwolf.state.hull;
 
   worldManager.update(dt, airwolf.state.position);
-  worldManager.updateLighting(airwolf.state.position, airwolf.state.inLair, dt);
+  worldManager.updateLighting(airwolf.state.position, airwolf.state.inLair, dt, airwolf.state.slasActive);
 
   cameraController.update(dt, airwolf, world, mission.state.cameraShake);
   hud.updateRadar(dt, airwolf.state, mission);
   syncHudFrame();
   cameraController.updateGunImpactProjection(true, airwolf, world, mission);
   hud.updateAttitude(dt, airwolf.state, cameraController.viewMode);
+  hud.updateSlas(dt, airwolf.state, Boolean(world?.isNight));
 
   renderer.render(scene, camera);
 }

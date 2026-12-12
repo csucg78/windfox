@@ -2,6 +2,7 @@ import * as jensenMistake from './jensenMistake.js';
 import * as skyDrifter from './skyDrifter.js';
 import * as desertIntercept from './desertIntercept.js';
 import * as celloOnTheRun from './celloOnTheRun.js';
+import * as nightExploration from './nightExploration.js';
 import * as freeFlight from './freeFlight.js';
 
 /**
@@ -15,6 +16,7 @@ export const LEVEL_MODULES = [
   skyDrifter,
   desertIntercept,
   celloOnTheRun,
+  nightExploration,
   freeFlight,
 ];
 

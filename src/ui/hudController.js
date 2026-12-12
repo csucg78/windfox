@@ -4,6 +4,7 @@ import { MISSIONS, getNextPlayableMissionIndex } from '../missions/levels/index.
 import { SegmentDisplay } from './SegmentDisplay.js';
 import { TacticalRadar } from './TacticalRadar.js';
 import { AttitudeHud } from './AttitudeHud.js';
+import { SlasOverlay } from './SlasOverlay.js';
 
 const BOOST_BAR_COUNT = 16;
 const ALT_PTR_BOTTOM_Y = 90;
@@ -65,6 +66,7 @@ export class HudController {
     this.controlsCloseBtnEl = document.getElementById('hud-controls-close');
     this.controlsOpenBtnEl = document.getElementById('hud-controls-open');
     this.controlsModeBtnEl = document.getElementById('hud-controls-mode');
+    this.ctrlSlasEl = document.getElementById('hud-ctrl-slas');
     this.controlsKbGroupEl = document.getElementById('hud-controls-kb');
     this.controlsPsGroupEl = document.getElementById('hud-controls-ps');
     this.psCtrlLStickEl = document.getElementById('ps-ctrl-lstick');
@@ -79,6 +81,8 @@ export class HudController {
       document.getElementById('hud-radar-canvas')
     );
     this.attitudeHud = new AttitudeHud(document.getElementById('hud-attitude-canvas'));
+    this.slasCanvasEl = document.getElementById('hud-slas-canvas');
+    this.slasOverlay = new SlasOverlay(this.slasCanvasEl);
 
     // 16-segment turbo fuel bar
     this._boostBars = [];
@@ -216,6 +220,8 @@ export class HudController {
     this._lastAcroCls = false;
     this._lastHighGCls = false;
     this._lastMouseCyclicCls = false;
+    this._lastSlasCls = null;
+    this._lastNightCtrl = null;
     this._lastReticleStickTransform = '';
     this._lastBoostLockedCls = false;
     this._lastBoostLowCls = false;
@@ -282,6 +288,7 @@ export class HudController {
 
   resize(width, height) {
     this.attitudeHud.resize(width, height);
+    this.slasOverlay.resize(width, height);
     this.tacticalRadar.resize();
   }
 
@@ -487,6 +494,30 @@ export class HudController {
 
   updateAttitude(dt, heliState, viewMode) {
     this.attitudeHud.update(dt, heliState, viewMode);
+  }
+
+  updateSlas(dt, heliState, isNightWorld) {
+    const active = Boolean(isNightWorld && heliState?.slasActive && !heliState.crashed);
+    if (active !== this._lastSlasCls) {
+      this._lastSlasCls = active;
+      if (this.hudEl) {
+        this.hudEl.classList.toggle('slas-active', active);
+      }
+      if (this.slasCanvasEl) {
+        this.slasCanvasEl.classList.toggle('is-hidden', !active);
+      }
+      this.slasOverlay.setActive(active);
+    }
+    const nightFlag = Boolean(isNightWorld);
+    if (nightFlag !== this._lastNightCtrl) {
+      this._lastNightCtrl = nightFlag;
+      if (this.ctrlSlasEl) {
+        this.ctrlSlasEl.classList.toggle('is-hidden', !nightFlag);
+      }
+    }
+    if (active) {
+      this.slasOverlay.update(dt, heliState);
+    }
   }
 
   update({

@@ -320,6 +320,7 @@ export function createDamageSystem({
     wreckSmokeTimer = 0;
     state.engineRunning = false;
     state.turbo = false;
+    state.slasActive = false;
     state.turboBlockedByGear = false;
     state.gearSpinOut = false;
     state.landed = false;

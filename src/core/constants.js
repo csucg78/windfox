@@ -11,7 +11,7 @@ export const THIN_AIR_START_WORLD = 60000 / FEET_PER_WORLD_UNIT; // 5000 world u
 export const THIN_AIR_END_WORLD = 82000 / FEET_PER_WORLD_UNIT; // ~6833.33 world units (~82,000 ft)
 
 export const MPH_PER_MPS = 2.236936;
-export const TURBO_SPEED_MPS = 300 / MPH_PER_MPS; // ~134.112 m/s (300 mph)
+export const TURBO_SPEED_MPS = 761 / MPH_PER_MPS; // ~340.198 m/s (761 mph · Mach 1)
 export const CRUISE_MAX_SPEED_MPS = 190 / MPH_PER_MPS; // ~84.938 m/s (190 mph)
 export const NOMINAL_ROTOR_RPM = 348;
 export const TURBO_BURN_RATE = 0.1; // 10s total boost reserve

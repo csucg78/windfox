@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MOON_DIRECTION } from '../sky.js';
 
 export const DEFAULT_LANDSCAPE_ID = 'desert';
 
@@ -23,6 +24,23 @@ export const LANDSCAPES = {
       sunSpotRadius: 2.6,
     },
     load: async () => (await import('../terrain.js')).createDesertWorld,
+  },
+  desert_night: {
+    id: 'desert_night',
+    name: 'Monument Valley · Night',
+    isNight: true,
+    env: {
+      stops: [
+        [0.0, '#01030b'],
+        [0.4, '#050d22'],
+        [0.55, '#0b1936'],
+        [0.7, '#050811'],
+        [1.0, '#020308'],
+      ],
+      sunSpotColor: [0.9, 1.15, 1.65],
+      sunSpotRadius: 1.8,
+    },
+    load: async () => (await import('../terrain.js')).createNightDesertWorld,
   },
   lake: {
     id: 'lake',
@@ -151,9 +169,17 @@ function buildLairEnvRT(renderer) {
   return lairRT;
 }
 
+const SLAS_HEMI_SKY = new THREE.Color(0x70e07c);
+const SLAS_HEMI_GND = new THREE.Color(0x1a4220);
+const SLAS_SUN_COLOR = new THREE.Color(0xa8ffb4);
+const SLAS_RIM_COLOR = new THREE.Color(0x4cc46a);
+const SLAS_FOG_COLOR = new THREE.Color(0x0a2412);
+const DEFAULT_SUN_COLOR = 0xffd292;
+const DEFAULT_RIM_COLOR = 0x76b0ff;
+
 /**
  * Manages active landscape lifecycle, lazy PMREM environment caching,
- * outdoor-to-lair lighting blends, and ground height queries.
+ * outdoor-to-lair lighting blends, night SLAS lighting, and ground height queries.
  */
 export function createWorldManager({ scene, renderer, sunDirection }) {
   const hemiLight = new THREE.HemisphereLight(0xffb884, 0x3a1c2d, 0.95);
@@ -182,12 +208,17 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
 
   const _outHemiSky = new THREE.Color();
   const _outHemiGnd = new THREE.Color();
+  const _outSunColor = new THREE.Color();
+  const _outRimColor = new THREE.Color();
   const _outFogColor = new THREE.Color();
   let lightClock = 0;
+  let slasBlend = 0;
 
   async function loadLandscape(landscapeId = DEFAULT_LANDSCAPE_ID) {
     const desc = getLandscapeDescriptor(landscapeId);
     if (activeWorld && activeId === desc.id) {
+      slasBlend = 0;
+      activeWorld.setSlasMix?.(0);
       return { world: activeWorld, changed: false };
     }
 
@@ -205,7 +236,7 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
       }
     }
     if (!outdoorEnvRTs.has(desc.id)) {
-      outdoorEnvRTs.set(desc.id, buildOutdoorEnvRT(renderer, desc.env, sunDirection));
+      outdoorEnvRTs.set(desc.id, buildOutdoorEnvRT(renderer, desc.env, desc.isNight ? MOON_DIRECTION : sunDirection));
     }
 
     if (activeWorld) {
@@ -215,38 +246,70 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
 
     activeWorld = createWorld(scene);
     activeId = desc.id;
+    slasBlend = 0;
+    const lightDir = activeWorld.isNight ? MOON_DIRECTION : sunDirection;
+    sunLight.position.copy(lightDir).multiplyScalar(420);
+    sunLight.updateMatrix();
+    rimLight.position.set(-lightDir.x * 260, 110, -lightDir.z * 260);
+    rimLight.updateMatrix();
     return { world: activeWorld, changed: true };
   }
 
-  function updateLighting(pos, inLair, dt) {
+  function updateLighting(pos, inLair, dt, slasActive = false) {
     if (!activeWorld) return;
     lightClock += dt;
+
+    const targetSlas = activeWorld.isNight && slasActive ? 1.0 : 0.0;
+    if (dt > 0) {
+      slasBlend = THREE.MathUtils.lerp(slasBlend, targetSlas, 1 - Math.exp(-6.5 * dt));
+      if (Math.abs(slasBlend - targetSlas) < 0.002) slasBlend = targetSlas;
+    } else {
+      slasBlend = targetSlas;
+    }
 
     let lairDepth = 0;
     if (inLair) {
       const heightT = THREE.MathUtils.clamp((pos.y - 18) / 32, 0, 1);
       lairDepth = 1 - heightT * heightT * (3 - 2 * heightT);
     }
+    const effSlas = slasBlend * (1 - lairDepth);
 
     const lighting = activeWorld.lighting || DEFAULT_OUTDOOR_LIGHTING;
     _outHemiSky.setHex(lighting.hemiSky ?? DEFAULT_OUTDOOR_LIGHTING.hemiSky);
     _outHemiGnd.setHex(lighting.hemiGround ?? DEFAULT_OUTDOOR_LIGHTING.hemiGround);
+    _outSunColor.setHex(lighting.sunColor ?? DEFAULT_SUN_COLOR);
+    _outRimColor.setHex(lighting.rimColor ?? DEFAULT_RIM_COLOR);
     _outFogColor.setHex(lighting.fogColor ?? DEFAULT_OUTDOOR_LIGHTING.fogColor);
+    const baseHemiInt = lighting.hemiIntensity ?? 0.95;
     const baseFogDensity = lighting.fogDensity ?? DEFAULT_OUTDOOR_LIGHTING.fogDensity;
     const baseSunInt = lighting.sunIntensity ?? DEFAULT_OUTDOOR_LIGHTING.sunIntensity;
     const baseRimInt = lighting.rimIntensity ?? DEFAULT_OUTDOOR_LIGHTING.rimIntensity;
 
-    hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.06, lairDepth);
+    const outHemiInt = THREE.MathUtils.lerp(baseHemiInt, 1.85, effSlas);
+    const outSunInt = THREE.MathUtils.lerp(baseSunInt, 2.3, effSlas);
+    const outRimInt = THREE.MathUtils.lerp(baseRimInt, 1.0, effSlas);
+    const outFogDensity = THREE.MathUtils.lerp(baseFogDensity, 0.00074, effSlas);
+
+    _outHemiSky.lerp(SLAS_HEMI_SKY, effSlas);
+    _outHemiGnd.lerp(SLAS_HEMI_GND, effSlas);
+    _outSunColor.lerp(SLAS_SUN_COLOR, effSlas);
+    _outRimColor.lerp(SLAS_RIM_COLOR, effSlas);
+    _outFogColor.lerp(SLAS_FOG_COLOR, effSlas);
+
+    hemiLight.intensity = THREE.MathUtils.lerp(outHemiInt, 0.06, lairDepth);
     hemiLight.color.copy(_outHemiSky).lerp(LAIR_HEMI_SKY, lairDepth);
     hemiLight.groundColor.copy(_outHemiGnd).lerp(LAIR_HEMI_GND, lairDepth);
-    sunLight.intensity = THREE.MathUtils.lerp(baseSunInt, 0.0, lairDepth);
-    rimLight.intensity = THREE.MathUtils.lerp(baseRimInt, 0.0, lairDepth);
+    sunLight.color.copy(_outSunColor);
+    sunLight.intensity = THREE.MathUtils.lerp(outSunInt, 0.0, lairDepth);
+    rimLight.color.copy(_outRimColor);
+    rimLight.intensity = THREE.MathUtils.lerp(outRimInt, 0.0, lairDepth);
 
     if (scene.fog) {
       scene.fog.color.copy(_outFogColor).lerp(LAIR_FOG_COLOR, lairDepth);
-      scene.fog.density = THREE.MathUtils.lerp(baseFogDensity, LAIR_FOG_DENSITY, lairDepth);
+      scene.fog.density = THREE.MathUtils.lerp(outFogDensity, LAIR_FOG_DENSITY, lairDepth);
     }
     activeWorld.setAerialFogMix(1 - lairDepth);
+    activeWorld.setSlasMix?.(effSlas);
 
     const outdoorRT = outdoorEnvRTs.get(activeId);
     const useLairEnv = lairDepth > 0.45 || !outdoorRT;

@@ -556,6 +556,7 @@ export function createMissionManager(scene, getGroundHeight, audio) {
     getLockedTarget: weapons.getLockedTarget,
     getHudState,
     getRadarContacts,
+    showToast: controllerCtx.showToast,
     update,
     loadMission,
     reset,
