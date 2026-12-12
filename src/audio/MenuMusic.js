@@ -115,13 +115,59 @@ export class MenuMusic {
   }
 
   prime() {
-    if (this.muted || !this.audio || !this.audio.paused) return;
+    if (this.muted || !this.audio || !this.audio.paused || this._playPending) return;
+    const token = ++this._playToken;
+    this._playPending = true;
+    this.awaitingGesture = false;
+    this._cancelFade();
+    this.audio.preload = 'auto';
     this.audio.volume = 0;
+
+    let playResult;
     try {
-      const p = this.audio.play();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
+      playResult = this.audio.play();
     } catch {
-      // Ignore if blocked
+      playResult = Promise.reject();
+    }
+
+    if (playResult && typeof playResult.then === 'function') {
+      playResult
+        .then(() => {
+          if (token === this._playToken) this._playPending = false;
+          if (this.muted) {
+            this.audio.pause();
+            this.audio.volume = 0;
+            this.playing = false;
+            return;
+          }
+          if (token !== this._playToken) return;
+          if (this.active) {
+            this.awaitingGesture = false;
+            this._detachGestureListeners();
+            this.playing = true;
+            this._fadeTo(this.baseVolume, 220);
+            this._notify();
+          }
+        })
+        .catch(() => {
+          if (token !== this._playToken) return;
+          this._playPending = false;
+          if (this.active && !this.muted) {
+            this.playing = false;
+            this.awaitingGesture = true;
+            this._attachGestureListeners();
+            this._notify();
+          }
+        });
+    } else {
+      this._playPending = false;
+      if (this.active && !this.muted) {
+        this.awaitingGesture = false;
+        this._detachGestureListeners();
+        this.playing = true;
+        this._fadeTo(this.baseVolume, 220);
+        this._notify();
+      }
     }
   }
 
@@ -149,18 +195,24 @@ export class MenuMusic {
       return;
     }
 
+    if (this._playPending) {
+      this._notify();
+      return;
+    }
+
     if (!this.audio.paused) {
       this._playPending = false;
       this.awaitingGesture = false;
       this._detachGestureListeners();
       this.playing = true;
-      this._fadeTo(this.baseVolume, 260);
+      this._fadeTo(this.baseVolume, 220);
       this._notify();
       return;
     }
 
     const token = ++this._playToken;
     this._playPending = true;
+    this.awaitingGesture = false;
     this._cancelFade();
     this.audio.preload = 'auto';
     this.audio.volume = 0;

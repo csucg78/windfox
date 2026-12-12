@@ -121,6 +121,7 @@ export class MenuController {
     this.loadingPctEl = document.getElementById('loading-pct');
     this.loadingBarTrackEl = document.getElementById('loading-bar-track');
     this.loadingBarFillEl = document.getElementById('loading-bar-fill');
+    this.loadingAudioBtnEl = document.getElementById('loading-audio-btn');
     this.loadingStartPromptEl = document.getElementById('loading-start-prompt');
     this.dissolveCanvasEl = document.getElementById('mission-dissolve-canvas');
     this._dissolveCtx = this.dissolveCanvasEl ? this.dissolveCanvasEl.getContext('2d') : null;
@@ -239,6 +240,12 @@ export class MenuController {
     if (this.optFullscreenBtnEl) {
       this.optFullscreenBtnEl.style.display = fsSupported ? '' : 'none';
       this.optFullscreenBtnEl.textContent = fsActive ? 'FULLSCREEN: ON' : 'FULLSCREEN: OFF';
+    }
+    if (this.loadingAudioBtnEl) {
+      const showLoadingAudio = Boolean(
+        this._sm.isLoading && this._music.awaitingGesture && !this._audio.muted
+      );
+      this.loadingAudioBtnEl.classList.toggle('is-hidden', !showLoadingAudio);
     }
     this._onSyncFullscreen?.(fsSupported, fsActive);
   }
@@ -452,6 +459,7 @@ export class MenuController {
     this.menuShowcase.setLoadingMode(true);
     this.menuShowcase.setActive(true);
     this._music.start();
+    this.syncOptionButtons();
   }
 
   dismissLoadingScreen() {
@@ -514,6 +522,31 @@ export class MenuController {
     if (!this.isAuthenticated) return;
 
     if (this._sm.isLoading) {
+      if (event.code === 'KeyM') {
+        event.preventDefault();
+        if (!event.repeat) {
+          this._audio.unlock();
+          this._audio.toggleMute();
+          this._music.setMuted(this._audio.muted);
+          this.syncOptionButtons();
+        }
+        return;
+      }
+      if (
+        !this.loadingReady &&
+        !event.repeat &&
+        this._music.awaitingGesture &&
+        !this._audio.muted &&
+        event.key !== 'Shift' &&
+        event.key !== 'Control' &&
+        event.key !== 'Alt' &&
+        event.key !== 'Meta'
+      ) {
+        this._audio.unlock();
+        this._music.start();
+        this.syncOptionButtons();
+        return;
+      }
       if (
         this.loadingReady &&
         !event.repeat &&
@@ -692,6 +725,13 @@ export class MenuController {
 
     on(document, 'fullscreenchange', () => this.syncOptionButtons());
     on(document, 'webkitfullscreenchange', () => this.syncOptionButtons());
+
+    on(this.loadingAudioBtnEl, 'click', (event) => {
+      event.stopPropagation();
+      this._audio.unlock();
+      this._music.start();
+      this.syncOptionButtons();
+    });
 
     on(this.loadingStartPromptEl, 'click', (event) => {
       event.stopPropagation();

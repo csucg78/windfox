@@ -42,6 +42,7 @@ function getWorld() {
 }
 
 // Audio subsystems
+let menuController = null;
 const airwolfAudio = new AirwolfAudio();
 const menuMusic = new MenuMusic({
   src: ASSETS.AIRWOLF_THEME,
@@ -49,7 +50,11 @@ const menuMusic = new MenuMusic({
   ignoreGesture: (event) => {
     if (event.type === 'keydown' && event.code === 'KeyM') return true;
     const audioBtn = menuController?.optAudioBtnEl;
-    return Boolean(audioBtn && event.target && audioBtn.contains(event.target));
+    const loadAudioBtn = menuController?.loadingAudioBtnEl;
+    return Boolean(
+      (audioBtn && event.target && audioBtn.contains(event.target)) ||
+        (loadAudioBtn && event.target && loadAudioBtn.contains(event.target))
+    );
   },
   onStateChange: () => menuController?.syncOptionButtons(),
 });
@@ -149,7 +154,7 @@ async function handleLoadStage(stage) {
 let inputManager = null;
 
 // Menu & Pre-Flight Controller
-const menuController = new MenuController({
+menuController = new MenuController({
   stateMachine,
   airwolfAudio,
   menuMusic,

@@ -522,6 +522,31 @@
   }
 }
 
+.loading-audio-btn {
+  margin-top: 4px;
+  padding: 6px 14px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.18em;
+  color: rgba(154, 232, 250, 0.95);
+  background: rgba(7, 22, 34, 0.72);
+  border: 1px solid rgba(94, 198, 224, 0.48);
+  border-radius: 3px;
+  pointer-events: auto;
+  cursor: pointer;
+  text-shadow: 0 0 10px rgba(88, 186, 212, 0.45);
+  transition: opacity 200ms ease, border-color 180ms ease, background 180ms ease;
+}
+
+.loading-audio-btn:hover {
+  border-color: rgba(154, 232, 250, 0.85);
+  background: rgba(14, 40, 58, 0.86);
+}
+
+.loading-audio-btn.is-hidden {
+  display: none;
+}
+
 .level-screen.auth-locked .loading-screen,
 .level-screen.auth-locked .menu-stage,
 .level-screen.auth-locked .menu-intro-skip,
