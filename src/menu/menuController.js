@@ -1,30 +1,11 @@
 import { ASSETS } from '../core/constants.js';
 import { ScreenState } from '../core/stateMachine.js';
 import { MISSIONS } from '../missions/levels/index.js';
+import { clearAccessCookie, hasAccessCookie, setAccessCookie, verifyPasscode } from './authGate.js';
 import { MenuGrid } from './MenuGrid.js';
 import { MenuShowcase } from './MenuShowcase.js';
 
-const ACCESS_COOKIE_NAME = 'airwolf_access';
-const ACCESS_HASH_HEX = '82a1930bd1eea4d1d608e59e027c2d5c69ed633b87b94c2ede3325d6b7f3e431';
 const LOADING_DURATION_SEC = 4.0;
-
-async function sha256Hex(text) {
-  const bytes = new TextEncoder().encode(text);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-function hasAccessCookie() {
-  return document.cookie.split(';').some((c) => c.trim() === `${ACCESS_COOKIE_NAME}=1`);
-}
-
-function setAccessCookie() {
-  document.cookie = `${ACCESS_COOKIE_NAME}=1; max-age=31536000; path=/; SameSite=Lax`;
-}
-
-function clearAccessCookie() {
-  document.cookie = `${ACCESS_COOKIE_NAME}=; max-age=0; path=/; SameSite=Lax`;
-}
 
 export function isFullscreenSupported() {
   if (typeof document === 'undefined') return false;
@@ -148,6 +129,7 @@ export class MenuController {
     this.worldReady = false;
     this._lastLoadingPctInt = -1;
     this._lastLoadingStatusText = '';
+    this._lastLoadingReady = false;
     this._lastLoadPctStr = '';
 
     this.menuGrid = new MenuGrid(document.getElementById('menu-grid-canvas'), {
@@ -347,11 +329,14 @@ export class MenuController {
         `<div class="mission-item-title">${m.title}</div>` +
         `<div class="mission-item-sub">${m.sub}</div>`;
 
-      btn.addEventListener('click', () => this.selectMission(i));
-      btn.addEventListener('dblclick', () => {
+      const onClick = () => this.selectMission(i);
+      const onDblClick = () => {
         this.selectMission(i);
         if (m.playable) this.requestLaunchSelectedMission();
-      });
+      };
+      btn.addEventListener('click', onClick);
+      btn.addEventListener('dblclick', onDblClick);
+      this._listeners.push([btn, 'click', onClick], [btn, 'dblclick', onDblClick]);
 
       this.missionListEl.appendChild(btn);
       this._missionCardButtons.push(btn);
@@ -436,8 +421,12 @@ export class MenuController {
         this.loadingStatusEl.textContent = statusText;
       }
     }
-    if (this.levelScreenEl) {
-      this.levelScreenEl.classList.toggle('loading-ready', Boolean(isReady));
+    const readyBool = Boolean(isReady);
+    if (readyBool !== this._lastLoadingReady) {
+      this._lastLoadingReady = readyBool;
+      if (this.levelScreenEl) {
+        this.levelScreenEl.classList.toggle('loading-ready', readyBool);
+      }
     }
   }
 
@@ -448,6 +437,7 @@ export class MenuController {
     this.lazyLoadFailed = false;
     this._lastLoadingPctInt = -1;
     this._lastLoadingStatusText = '';
+    this._lastLoadingReady = false;
     if (this.levelScreenEl) {
       this.levelScreenEl.classList.add('loading-active');
       this.levelScreenEl.classList.remove('loading-ready');
@@ -742,13 +732,7 @@ export class MenuController {
       event.preventDefault();
       this._audio.unlock();
       this._music.prime();
-      const entered = (this.authInputEl ? this.authInputEl.value : '').trim().toLowerCase();
-      let matched = false;
-      try {
-        matched = (await sha256Hex(entered)) === ACCESS_HASH_HEX;
-      } catch {
-        matched = false;
-      }
+      const matched = await verifyPasscode(this.authInputEl ? this.authInputEl.value : '');
       if (this.isAuthenticated) return;
       if (matched) {
         setAccessCookie();

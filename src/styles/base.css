@@ -35,13 +35,6 @@ body {
   user-select: none;
 }
 
-.airwolf-type {
-  font-family: var(--font-display);
-  font-weight: normal;
-  color: var(--font-display-color);
-  text-shadow: var(--font-display-shadow);
-}
-
 #game-canvas {
   display: block;
   width: 100%;

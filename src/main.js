@@ -25,8 +25,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(viewportWidth, viewportHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.enabled = false;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, viewportWidth / viewportHeight, 0.5, 7200);
@@ -86,19 +85,29 @@ let prevHeloHull = 100;
 let rafId = null;
 let disposed = false;
 
+const _hudFramePayload = {
+  airwolfState: null,
+  mission: null,
+  camera,
+  viewportWidth,
+  viewportHeight,
+  viewMode: 'external',
+  mouseCyclicEnabled: false,
+  mouseStickX: 0,
+  mouseStickY: 0,
+};
+
 function syncHudFrame() {
   if (!airwolf || !mission) return;
-  hud.update({
-    airwolfState: airwolf.state,
-    mission,
-    camera,
-    viewportWidth,
-    viewportHeight,
-    viewMode: cameraController.viewMode,
-    mouseCyclicEnabled: inputManager.mouseCyclicEnabled,
-    mouseStickX: inputManager.mouseStickX,
-    mouseStickY: inputManager.mouseStickY,
-  });
+  _hudFramePayload.airwolfState = airwolf.state;
+  _hudFramePayload.mission = mission;
+  _hudFramePayload.viewportWidth = viewportWidth;
+  _hudFramePayload.viewportHeight = viewportHeight;
+  _hudFramePayload.viewMode = cameraController.viewMode;
+  _hudFramePayload.mouseCyclicEnabled = inputManager.mouseCyclicEnabled;
+  _hudFramePayload.mouseStickX = inputManager.mouseStickX;
+  _hudFramePayload.mouseStickY = inputManager.mouseStickY;
+  hud.update(_hudFramePayload);
 }
 
 // 4-stage lazy-loader executed during the 4s rotating-helicopter loading screen
@@ -560,10 +569,16 @@ function animate(now) {
   }
   prevHeloHull = airwolf.state.hull;
 
-  worldManager.update(dt, airwolf.state.position);
-  worldManager.updateLighting(airwolf.state.position, airwolf.state.inLair, dt, airwolf.state.slasActive);
-
   cameraController.update(dt, airwolf, world, mission.state.cameraShake);
+  worldManager.update(dt, airwolf.state.position);
+  worldManager.updateLighting(
+    airwolf.state.position,
+    airwolf.state.inLair,
+    dt,
+    airwolf.state.slasActive,
+    camera.position.y
+  );
+
   hud.updateRadar(dt, airwolf.state, mission);
   syncHudFrame();
   cameraController.updateGunImpactProjection(true, airwolf, world, mission);

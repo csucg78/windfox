@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import { MAX_TERRAIN_OBSTACLE_Y } from '../core/constants.js';
 
 function spriteHash(ix, iy, seed) {
-  const n = Math.sin(ix * 127.1 + iy * 311.7 + seed * 74.7) * 43758.5453123;
-  return n - Math.floor(n);
+  let h =
+    Math.imul(ix | 0, 374761393) +
+    Math.imul(iy | 0, 668265263) +
+    Math.imul(Math.round(seed * 100), 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
 function spriteNoise(x, y, seed) {
@@ -134,6 +138,22 @@ function createCloudSpriteTexture(mode = 'smoke', seed = 1.0) {
   return tex;
 }
 
+let _cachedVfxTextures = null;
+
+function getVfxCloudTextures() {
+  if (_cachedVfxTextures) return _cachedVfxTextures;
+  _cachedVfxTextures = {
+    fireCloudTex: createCloudSpriteTexture('fire', 3.7),
+    smokeCloudTextures: [
+      createCloudSpriteTexture('smoke', 1.3),
+      createCloudSpriteTexture('smoke', 7.9),
+      createCloudSpriteTexture('smoke', 15.4),
+    ],
+    blastGlowTex: createCloudSpriteTexture('glow', 1.0),
+  };
+  return _cachedVfxTextures;
+}
+
 /**
  * Self-contained pooled combat & crash VFX engine:
  * explosions, blackbody fireballs, billowing smoke, sand geysers, sparks,
@@ -143,13 +163,7 @@ export function createCombatVfx(scene, getGroundHeight, onExplosionAudio = null)
   const vfxRoot = new THREE.Group();
   scene.add(vfxRoot);
 
-  const fireCloudTex = createCloudSpriteTexture('fire', 3.7);
-  const smokeCloudTextures = [
-    createCloudSpriteTexture('smoke', 1.3),
-    createCloudSpriteTexture('smoke', 7.9),
-    createCloudSpriteTexture('smoke', 15.4),
-  ];
-  const blastGlowTex = createCloudSpriteTexture('glow', 1.0);
+  const { fireCloudTex, smokeCloudTextures, blastGlowTex } = getVfxCloudTextures();
 
   const fireballGeo = new THREE.SphereGeometry(1, 14, 10);
   const shockRingGeo = new THREE.RingGeometry(0.72, 1.0, 32);
@@ -1268,11 +1282,9 @@ export function createCombatVfx(scene, getGroundHeight, onExplosionAudio = null)
   function dispose() {
     reset();
     scene.remove(vfxRoot);
+    for (let i = 0; i < blastLights.length; i++) blastLights[i].light.dispose();
     for (let i = 0; i < allGeos.length; i++) allGeos[i].dispose();
     for (let i = 0; i < allMaterials.length; i++) allMaterials[i].dispose();
-    fireCloudTex.dispose();
-    blastGlowTex.dispose();
-    for (let i = 0; i < smokeCloudTextures.length; i++) smokeCloudTextures[i].dispose();
   }
 
   return {

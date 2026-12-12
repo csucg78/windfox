@@ -5,6 +5,7 @@ import { SegmentDisplay } from './SegmentDisplay.js';
 import { TacticalRadar } from './TacticalRadar.js';
 import { AttitudeHud } from './AttitudeHud.js';
 import { SlasOverlay } from './SlasOverlay.js';
+import { HudTargetMarkers } from './hudTargetMarkers.js';
 
 const BOOST_BAR_COUNT = 16;
 const ALT_PTR_BOTTOM_Y = 90;
@@ -82,6 +83,7 @@ export class HudController {
     );
     this.attitudeHud = new AttitudeHud(document.getElementById('hud-attitude-canvas'));
     this.slasCanvasEl = document.getElementById('hud-slas-canvas');
+    this._targetMarkers = new HudTargetMarkers(this.hudTargetsEl);
     this.slasOverlay = new SlasOverlay(this.slasCanvasEl);
 
     // 16-segment turbo fuel bar
@@ -191,12 +193,13 @@ export class HudController {
       this._gloadDisplay,
     ];
 
-    // Pooled 2D target brackets
-    this._markerNodes = new Map();
-    this._markerNodeList = [];
-    this._activeMarkerIds = new Set();
-
     // Dirty-checked DOM state caches
+    this._lastMissionTitle = '';
+    this._lastTargetLabel = '';
+    this._lastTrucksTotal = '';
+    this._lastCrashTitle = '';
+    this._lastCrashSub = null;
+    this._lastCrashRetry = '';
     this._controlsVisible = true;
     this._controlsLegendMode = 'kb';
     this._gamepadBannerTimer = null;
@@ -448,39 +451,6 @@ export class HudController {
     }, msPerChar);
   }
 
-  _getMarkerNode(id) {
-    let entry = this._markerNodes.get(id);
-    if (entry) return entry;
-    const el = document.createElement('div');
-    el.className = 'target-marker';
-    el.innerHTML =
-      '<div class="target-diamond"></div>' +
-      '<div class="target-chevron"></div>' +
-      '<div class="target-tag"></div>' +
-      '<div class="target-hp"><div class="target-hp-fill"></div></div>';
-    if (this.hudTargetsEl) {
-      this.hudTargetsEl.appendChild(el);
-    }
-    entry = {
-      id,
-      el,
-      chevron: el.querySelector('.target-chevron'),
-      tag: el.querySelector('.target-tag'),
-      hpFill: el.querySelector('.target-hp-fill'),
-      lastDisplay: '',
-      lastTransform: '',
-      lastTag: '',
-      lastHpWidth: '',
-      lastLocked: false,
-      lastAA: false,
-      lastOffscreen: false,
-      lastChevronRot: '',
-    };
-    this._markerNodes.set(id, entry);
-    this._markerNodeList.push(entry);
-    return entry;
-  }
-
   updateRadar(dt, heliState, mission) {
     const emerged = Boolean(heliState.hasExitedLair);
     this.tacticalRadar.update(
@@ -574,7 +544,6 @@ export class HudController {
     }
 
     this._spdDisplay.setText(String(mph).padStart(3, '0'));
-    this._spdUnitDisplay.setText('MPH ');
     this._hdgDisplay.setText(`${String(headingDeg).padStart(3, '0')}°`);
     this._modeDisplay.setText(
       crashed ? 'CRASH ' : gearSpinOut ? 'SPIN! ' : turbo ? 'TURBO ' : 'CRUISE'
@@ -717,13 +686,16 @@ export class HudController {
     const targetLabelText = hudMission.targetLabel;
     const trucksTotalText = hudMission.targetTotalText;
 
-    if (this.hudMissionTitleEl && this.hudMissionTitleEl.textContent !== missionTitleText) {
+    if (this.hudMissionTitleEl && missionTitleText !== this._lastMissionTitle) {
+      this._lastMissionTitle = missionTitleText;
       this.hudMissionTitleEl.textContent = missionTitleText;
     }
-    if (this.hudMissionTargetLabelEl && this.hudMissionTargetLabelEl.textContent !== targetLabelText) {
+    if (this.hudMissionTargetLabelEl && targetLabelText !== this._lastTargetLabel) {
+      this._lastTargetLabel = targetLabelText;
       this.hudMissionTargetLabelEl.textContent = targetLabelText;
     }
-    if (this.hudTrucksTotalEl && this.hudTrucksTotalEl.textContent !== trucksTotalText) {
+    if (this.hudTrucksTotalEl && trucksTotalText !== this._lastTrucksTotal) {
+      this._lastTrucksTotal = trucksTotalText;
       this.hudTrucksTotalEl.textContent = trucksTotalText;
     }
     this._trucksRemDisplay.setText(hudMission.targetCountText);
@@ -845,7 +817,8 @@ export class HudController {
         const showFailReason = missionFailed && !crashed;
         if (this.hudCrashTitleEl) {
           const titleStr = showFailReason ? 'MISSION FAILED' : 'AIRWOLF DESTROYED';
-          if (this.hudCrashTitleEl.textContent !== titleStr) {
+          if (titleStr !== this._lastCrashTitle) {
+            this._lastCrashTitle = titleStr;
             this.hudCrashTitleEl.textContent = titleStr;
           }
         }
@@ -855,79 +828,28 @@ export class HudController {
             : crashReason === 'GEAR-DOWN TURBO SPIN-OUT'
               ? 'AFTERBURNERS ENGAGED WITH LANDING GEAR DOWN — RETRACT GEAR (G) BEFORE TURBO'
               : crashReason || '';
-          if (subReasonStr) {
-            if (this.hudCrashSubEl.textContent !== subReasonStr) {
+          if (subReasonStr !== this._lastCrashSub) {
+            this._lastCrashSub = subReasonStr;
+            if (subReasonStr) {
               this.hudCrashSubEl.textContent = subReasonStr;
+              this.hudCrashSubEl.classList.remove('is-hidden');
+            } else {
+              this.hudCrashSubEl.classList.add('is-hidden');
             }
-            this.hudCrashSubEl.classList.remove('is-hidden');
-          } else {
-            this.hudCrashSubEl.classList.add('is-hidden');
           }
         }
         if (this.hudCrashRetryBtnEl) {
           const retryLabel =
             showFailReason ? 'RETRY MISSION (P)' : hudMission.retryLabel || 'RELAUNCH FROM LAIR (P)';
-          if (this.hudCrashRetryBtnEl.textContent !== retryLabel) {
+          if (retryLabel !== this._lastCrashRetry) {
+            this._lastCrashRetry = retryLabel;
             this.hudCrashRetryBtnEl.textContent = retryLabel;
           }
         }
       }
     }
 
-    this._activeMarkerIds.clear();
-    for (let i = 0; i < hudMission.markers.length; i++) {
-      const m = hudMission.markers[i];
-      this._activeMarkerIds.add(m.id);
-      const node = this._getMarkerNode(m.id);
-      if (node.lastDisplay !== 'block') {
-        node.lastDisplay = 'block';
-        node.el.style.display = 'block';
-      }
-      const transformStr = `translate3d(${m.sx.toFixed(1)}px, ${m.sy.toFixed(1)}px, 0)`;
-      if (transformStr !== node.lastTransform) {
-        node.lastTransform = transformStr;
-        node.el.style.transform = transformStr;
-      }
-      if (m.isLocked !== node.lastLocked) {
-        node.lastLocked = m.isLocked;
-        node.el.classList.toggle('is-locked', m.isLocked);
-      }
-      const isAA = Boolean(m.isAA);
-      if (isAA !== node.lastAA) {
-        node.lastAA = isAA;
-        node.el.classList.toggle('is-aa', isAA);
-      }
-      const offscreen = !m.onScreen;
-      if (offscreen !== node.lastOffscreen) {
-        node.lastOffscreen = offscreen;
-        node.el.classList.toggle('is-offscreen', offscreen);
-      }
-      if (offscreen) {
-        const deg = ((m.edgeAngle * 180) / Math.PI + 45).toFixed(1);
-        const rotStr = `rotate(${deg}deg)`;
-        if (rotStr !== node.lastChevronRot) {
-          node.lastChevronRot = rotStr;
-          node.chevron.style.transform = rotStr;
-        }
-      }
-      const tagStr = m.label || (m.isLocked ? `LOCK ${m.distMeters}M` : `${m.distMeters}M`);
-      if (tagStr !== node.lastTag) {
-        node.lastTag = tagStr;
-        node.tag.textContent = tagStr;
-      }
-      const hpStr = `${Math.round(m.hpRatio * 100)}%`;
-      if (hpStr !== node.lastHpWidth) {
-        node.lastHpWidth = hpStr;
-        node.hpFill.style.width = hpStr;
-      }
-    }
-    for (let i = 0; i < this._markerNodeList.length; i++) {
-      const node = this._markerNodeList[i];
-      if (!this._activeMarkerIds.has(node.id) && node.lastDisplay !== 'none') {
-        node.lastDisplay = 'none';
-        node.el.style.display = 'none';
-      }
-    }
+    this._targetMarkers.update(hudMission.markers);
   }
 
   dispose() {
@@ -944,10 +866,8 @@ export class HudController {
     for (let i = 0; i < this._segmentDisplays.length; i++) {
       this._segmentDisplays[i].dispose();
     }
-    this._markerNodes.clear();
-    this._markerNodeList.length = 0;
-    if (this.hudTargetsEl) {
-      this.hudTargetsEl.innerHTML = '';
-    }
+    this.slasOverlay.clear();
+    this.attitudeHud.clear?.();
+    this._targetMarkers.dispose();
   }
 }

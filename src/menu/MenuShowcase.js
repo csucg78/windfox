@@ -65,6 +65,7 @@ export class MenuShowcase {
     this._holoRing = null;
 
     this._callouts = [];
+    this._candidates = [];
     this._activeCallout = null;
     this._recentCalloutIds = [];
     this._typingCallout = null;
@@ -519,9 +520,16 @@ export class MenuShowcase {
       const c = this._callouts[i];
       c.alpha = 0;
       c.selected = false;
+      c.isHidden = true;
       c.holdTime = 0;
       c.doneTime = 0;
       c.cardY = null;
+      c.lastD = '';
+      c.lastAx = '';
+      c.lastAy = '';
+      c.lastAlpha = '0';
+      c.lastTransform = '';
+      c.lastSide = '';
       this._resetCalloutTyping(c);
       c.g.style.opacity = '0';
       c.card.style.opacity = '0';
@@ -607,7 +615,8 @@ export class MenuShowcase {
     const centerCamZ = this._tmpCenterCamPos.z;
     const depthScale = Math.max(2.5, this.baseDistance * 0.28);
 
-    const candidates = [];
+    const candidates = this._candidates;
+    candidates.length = 0;
 
     for (let i = 0; i < this._callouts.length; i++) {
       const c = this._callouts[i];
@@ -676,15 +685,20 @@ export class MenuShowcase {
       const targetAlpha = c.selected ? 1 : 0;
       c.alpha += (targetAlpha - c.alpha) * fadeRate;
       if (c.alpha < 0.01 && targetAlpha === 0) {
-        c.alpha = 0;
-        c.holdTime = 0;
-        c.doneTime = 0;
-        c.cardY = null;
-        this._resetCalloutTyping(c);
-        c.g.style.opacity = '0';
-        c.card.style.opacity = '0';
+        if (!c.isHidden) {
+          c.isHidden = true;
+          c.alpha = 0;
+          c.holdTime = 0;
+          c.doneTime = 0;
+          c.cardY = null;
+          c.lastAlpha = '0';
+          this._resetCalloutTyping(c);
+          c.g.style.opacity = '0';
+          c.card.style.opacity = '0';
+        }
         continue;
       }
+      c.isHidden = false;
 
       const isLeft = c.side === 'left';
       const targetY = Math.max(topBound, Math.min(bottomBound, c.ay));
@@ -699,20 +713,41 @@ export class MenuShowcase {
         ? Math.max(edgeX + 14, Math.min(c.ax, c.ax - diag))
         : Math.min(edgeX - 14, Math.max(c.ax, c.ax + diag));
 
-      const d = `M ${c.ax.toFixed(1)} ${c.ay.toFixed(1)} L ${ex.toFixed(1)} ${ey.toFixed(1)} L ${edgeX.toFixed(1)} ${ey.toFixed(1)}`;
-      c.glowPath.setAttribute('d', d);
-      c.linePath.setAttribute('d', d);
-      c.ring.setAttribute('cx', c.ax.toFixed(1));
-      c.ring.setAttribute('cy', c.ay.toFixed(1));
-      c.dot.setAttribute('cx', c.ax.toFixed(1));
-      c.dot.setAttribute('cy', c.ay.toFixed(1));
+      const axStr = c.ax.toFixed(1);
+      const ayStr = c.ay.toFixed(1);
+      const d = `M ${axStr} ${ayStr} L ${ex.toFixed(1)} ${ey.toFixed(1)} L ${edgeX.toFixed(1)} ${ey.toFixed(1)}`;
+      if (d !== c.lastD) {
+        c.lastD = d;
+        c.glowPath.setAttribute('d', d);
+        c.linePath.setAttribute('d', d);
+      }
+      if (axStr !== c.lastAx) {
+        c.lastAx = axStr;
+        c.ring.setAttribute('cx', axStr);
+        c.dot.setAttribute('cx', axStr);
+      }
+      if (ayStr !== c.lastAy) {
+        c.lastAy = ayStr;
+        c.ring.setAttribute('cy', ayStr);
+        c.dot.setAttribute('cy', ayStr);
+      }
 
       const alphaStr = c.alpha.toFixed(3);
-      c.g.style.opacity = alphaStr;
-      c.card.classList.toggle('is-left', isLeft);
-      c.card.classList.toggle('is-right', !isLeft);
-      c.card.style.opacity = alphaStr;
-      c.card.style.transform = `translate3d(${cardLeft.toFixed(1)}px, ${(ey - 28).toFixed(1)}px, 0)`;
+      if (alphaStr !== c.lastAlpha) {
+        c.lastAlpha = alphaStr;
+        c.g.style.opacity = alphaStr;
+        c.card.style.opacity = alphaStr;
+      }
+      if (c.side !== c.lastSide) {
+        c.lastSide = c.side;
+        c.card.classList.toggle('is-left', isLeft);
+        c.card.classList.toggle('is-right', !isLeft);
+      }
+      const xform = `translate3d(${cardLeft.toFixed(1)}px, ${(ey - 28).toFixed(1)}px, 0)`;
+      if (xform !== c.lastTransform) {
+        c.lastTransform = xform;
+        c.card.style.transform = xform;
+      }
     }
 
     this._stepCalloutTypewriter(dt);
@@ -821,6 +856,11 @@ export class MenuShowcase {
     this.camera = null;
 
     if (this.renderer) {
+      try {
+        this.renderer.forceContextLoss();
+      } catch {
+        // Ignore if context already lost
+      }
       this.renderer.dispose();
       this.renderer = null;
     }

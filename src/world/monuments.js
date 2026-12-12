@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { disposeObject3D } from '../core/assets.js';
+import { createSpatialHash, testYawEllipsoid } from './collisionUtils.js';
 import {
   MV_PALETTE,
   applyMonumentAtmosphericShader,
@@ -570,7 +571,7 @@ export function createMonumentValleyScenery(
 
   const ROCK_MAX = 190;
   const BOULDER_CELL = 20;
-  const boulderHash = new Map();
+  const boulderHash = createSpatialHash(BOULDER_CELL);
   const rockMatrices = [];
   const rockColors = [];
   for (let i = 0; i < 600 && rockMatrices.length < ROCK_MAX; i++) {
@@ -599,19 +600,14 @@ export function createMonumentValleyScenery(
     tmpMat.compose(tmpPos, tmpQuat, tmpScale);
     rockMatrices.push(tmpMat.clone());
 
-    const bKey = `${Math.floor(x / BOULDER_CELL)},${Math.floor(z / BOULDER_CELL)}`;
-    let bucket = boulderHash.get(bKey);
-    if (!bucket) {
-      bucket = [];
-      boulderHash.set(bKey, bucket);
-    }
-    bucket.push({
+    boulderHash.insertPoint(x, z, {
       x,
       y: bY,
       z,
       rx: tmpScale.x * 1.7,
       ry: tmpScale.y * 1.15,
       rz: tmpScale.z * 1.55,
+      label: 'BOULDER IMPACT',
     });
 
     const blend = hash1D(i * 43.9);
@@ -659,39 +655,16 @@ export function createMonumentValleyScenery(
   }
 
   function checkCollision(x, y, z, radius, outHit) {
-    const cx = Math.floor(x / BOULDER_CELL);
-    const cz = Math.floor(z / BOULDER_CELL);
+    const cx = Math.floor(x * boulderHash.invCell);
+    const cz = Math.floor(z * boulderHash.invCell);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const bucket = boulderHash.get(`${cx + dx},${cz + dz}`);
+        const bucket = boulderHash.getCell(cx + dx, cz + dz);
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
-          const b = bucket[i];
-          const rx = b.rx + radius;
-          const ry = b.ry + radius;
-          const rz = b.rz + radius;
-          const bx = x - b.x;
-          const by = y - b.y;
-          const bz = z - b.z;
-          const nx = bx / rx;
-          const ny = by / ry;
-          const nz = bz / rz;
-          if (nx * nx + ny * ny + nz * nz < 1.0) {
-            const gx = bx / (rx * rx);
-            const gy = by / (ry * ry);
-            const gz = bz / (rz * rz);
-            const gLen = Math.hypot(gx, gy, gz);
+          if (testYawEllipsoid(bucket[i], x, y, z, radius, outHit)) {
             outHit.hit = true;
             outHit.reason = 'BOULDER IMPACT';
-            if (gLen > 1e-4) {
-              outHit.nx = gx / gLen;
-              outHit.ny = gy / gLen;
-              outHit.nz = gz / gLen;
-            } else {
-              outHit.nx = 0;
-              outHit.ny = 1;
-              outHit.nz = 0;
-            }
             return true;
           }
         }

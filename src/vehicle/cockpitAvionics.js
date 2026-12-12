@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { TURBO_SPEED_MPS } from '../core/constants.js';
 import { AIRWOLF_MODEL_SPEC } from './airwolfModelSpec.js';
 
-function createCrtTexture(width, height, drawFn) {
+const PITCH_DASH_PATTERN = [4, 3];
+const EMPTY_DASH_PATTERN = [];
+const POD_BAR_VALS = new Float32Array(6);
+
+function createCrtTexture(width, height, drawFn, { dynamic = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -10,6 +14,10 @@ function createCrtTexture(width, height, drawFn) {
   drawFn(ctx, width, height);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  if (dynamic) {
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+  }
   return tex;
 }
 
@@ -67,12 +75,12 @@ function drawPodCrt(ctx, w, h, state) {
     ctx.stroke();
 
     ctx.strokeStyle = '#ffb84d';
-    ctx.setLineDash([4, 3]);
+    ctx.setLineDash(PITCH_DASH_PATTERN);
     ctx.beginPath();
     ctx.moveTo(-rw, py);
     ctx.lineTo(rw, py);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.setLineDash(EMPTY_DASH_PATTERN);
   }
   ctx.restore();
 
@@ -122,11 +130,16 @@ function drawPodCrt(ctx, w, h, state) {
   const fuelNorm = THREE.MathUtils.clamp(state.turboFuel, 0.04, 1);
   const vsiNorm = THREE.MathUtils.clamp(0.5 + state.vsiMps / 45, 0.06, 1);
   const acroNorm = state.acroActive ? 1.0 : 0.35;
-  const barVals = [gNorm, spdNorm, fuelNorm, rpmNorm, vsiNorm, acroNorm];
+  POD_BAR_VALS[0] = gNorm;
+  POD_BAR_VALS[1] = spdNorm;
+  POD_BAR_VALS[2] = fuelNorm;
+  POD_BAR_VALS[3] = rpmNorm;
+  POD_BAR_VALS[4] = vsiNorm;
+  POD_BAR_VALS[5] = acroNorm;
   for (let i = 0; i < 6; i++) {
     const bx = 368 + i * 20;
     const maxH = 72;
-    const barH = Math.round(maxH * barVals[i]);
+    const barH = Math.round(maxH * POD_BAR_VALS[i]);
     ctx.fillStyle = 'rgba(77, 255, 145, 0.14)';
     ctx.fillRect(bx, 28, 12, maxH);
     ctx.fillStyle = i === 0 && highG ? '#ff6b57' : i < 4 ? primaryCol : '#ffb84d';
@@ -301,10 +314,15 @@ export function createCockpitAvionics(modelContainer, initialState, modelSpec = 
     mainDashMesh.rotation.set(dashRot[0], dashRot[1], dashRot[2]);
     overlay.add(mainDashMesh);
 
-    const podTex = createCrtTexture(512, 128, (ctx, w, h) => {
-      podCtx = ctx;
-      drawPodCrt(ctx, w, h, initialState);
-    });
+    const podTex = createCrtTexture(
+      512,
+      128,
+      (ctx, w, h) => {
+        podCtx = ctx;
+        drawPodCrt(ctx, w, h, initialState);
+      },
+      { dynamic: true }
+    );
 
     const podSize = panelsCfg.podCrt || { width: 0.52, height: 0.115 };
     const podGeo = new THREE.PlaneGeometry(podSize.width, podSize.height);
@@ -402,6 +420,16 @@ export function createCockpitAvionics(modelContainer, initialState, modelSpec = 
     }
   }
 
+  let lastPodKey = '';
+  function computePodKey(s) {
+    return (
+      `${s.flightMode}|${s.acroActive ? 1 : 0}|${s.turbo ? 1 : 0}|${s.inverted ? 1 : 0}|` +
+      `${Math.round(s.roll * 50)}|${Math.round(s.pitch * 50)}|` +
+      `${Math.round(s.gLoad * 10)}|${Math.round(s.rotorRpm)}|` +
+      `${Math.round(s.speed * 0.5)}|${Math.round(s.turboFuel * 50)}|${Math.round(s.vsiMps)}`
+    );
+  }
+
   return {
     eyeAnchor: cockpitEyeAnchor,
     applySockets,
@@ -412,6 +440,7 @@ export function createCockpitAvionics(modelContainer, initialState, modelSpec = 
       podCrtTimer = 0;
       const podTex = overlay.userData.podTex;
       if (podCtx && podTex) {
+        lastPodKey = computePodKey(state);
         drawPodCrt(podCtx, 512, 128, state);
         podTex.needsUpdate = true;
       }
@@ -422,8 +451,12 @@ export function createCockpitAvionics(modelContainer, initialState, modelSpec = 
       podCrtTimer += dt;
       if (podCrtTimer >= 0.05) {
         podCrtTimer %= 0.05;
-        drawPodCrt(podCtx, 512, 128, state);
-        podTex.needsUpdate = true;
+        const key = computePodKey(state);
+        if (key !== lastPodKey) {
+          lastPodKey = key;
+          drawPodCrt(podCtx, 512, 128, state);
+          podTex.needsUpdate = true;
+        }
       }
     },
     dispose() {

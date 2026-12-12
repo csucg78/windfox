@@ -53,6 +53,12 @@ export function fbm(x, z, octaves = 4) {
   return value;
 }
 
+function fastHashInt(ix, iy) {
+  let h = Math.imul(ix | 0, 374761393) + Math.imul(iy | 0, 668265263);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 export function tileNoise(u, v, freqU, freqV, seed = 0) {
   const x = u * freqU;
   const y = v * freqV;
@@ -63,13 +69,15 @@ export function tileNoise(u, v, freqU, freqV, seed = 0) {
   const ux = fx * fx * (3 - 2 * fx);
   const uy = fy * fy * (3 - 2 * fy);
   const x0 = ((ix % freqU) + freqU) % freqU;
-  const x1 = (x0 + 1) % freqU;
+  const x1 = x0 + 1 === freqU ? 0 : x0 + 1;
   const y0 = ((iy % freqV) + freqV) % freqV;
-  const y1 = (y0 + 1) % freqV;
-  const a = hash2D(x0 + seed * 17, y0 + seed * 31);
-  const b = hash2D(x1 + seed * 17, y0 + seed * 31);
-  const c = hash2D(x0 + seed * 17, y1 + seed * 31);
-  const d = hash2D(x1 + seed * 17, y1 + seed * 31);
+  const y1 = y0 + 1 === freqV ? 0 : y0 + 1;
+  const sx = seed * 17;
+  const sy = seed * 31;
+  const a = fastHashInt(x0 + sx, y0 + sy);
+  const b = fastHashInt(x1 + sx, y0 + sy);
+  const c = fastHashInt(x0 + sx, y1 + sy);
+  const d = fastHashInt(x1 + sx, y1 + sy);
   return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 }
 
@@ -148,22 +156,26 @@ export function buildNormalMapFromHeightfield(heights, size, strength = 2.6) {
   const img = ctx.createImageData(size, size);
   const data = img.data;
 
-  const sample = (x, y) => {
-    const wx = ((x % size) + size) % size;
-    const wy = ((y % size) + size) % size;
-    return heights[wy * size + wx];
-  };
+  const isPow2 = (size & (size - 1)) === 0;
+  const mask = size - 1;
 
   for (let py = 0; py < size; py++) {
+    const ym1 = isPow2 ? (py - 1) & mask : (py - 1 + size) % size;
+    const yp1 = isPow2 ? (py + 1) & mask : (py + 1) % size;
+    const rowM1 = ym1 * size;
+    const row0 = py * size;
+    const rowP1 = yp1 * size;
     for (let px = 0; px < size; px++) {
-      const tl = sample(px - 1, py - 1);
-      const t = sample(px, py - 1);
-      const tr = sample(px + 1, py - 1);
-      const l = sample(px - 1, py);
-      const r = sample(px + 1, py);
-      const bl = sample(px - 1, py + 1);
-      const b = sample(px, py + 1);
-      const br = sample(px + 1, py + 1);
+      const xm1 = isPow2 ? (px - 1) & mask : (px - 1 + size) % size;
+      const xp1 = isPow2 ? (px + 1) & mask : (px + 1) % size;
+      const tl = heights[rowM1 + xm1];
+      const t = heights[rowM1 + px];
+      const tr = heights[rowM1 + xp1];
+      const l = heights[row0 + xm1];
+      const r = heights[row0 + xp1];
+      const bl = heights[rowP1 + xm1];
+      const b = heights[rowP1 + px];
+      const br = heights[rowP1 + xp1];
 
       const dX = tr + 2 * r + br - (tl + 2 * l + bl);
       const dY = bl + 2 * b + br - (tl + 2 * t + tr);
@@ -171,12 +183,12 @@ export function buildNormalMapFromHeightfield(heights, size, strength = 2.6) {
       let nx = -dX * strength;
       let ny = -dY * strength;
       let nz = 1.0;
-      const invLen = 1 / Math.hypot(nx, ny, nz);
+      const invLen = 1 / Math.sqrt(nx * nx + ny * ny + 1.0);
       nx *= invLen;
       ny *= invLen;
       nz *= invLen;
 
-      const idx = (py * size + px) * 4;
+      const idx = (row0 + px) * 4;
       data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
       data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
       data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
@@ -236,11 +248,16 @@ export function applyMonumentAtmosphericShader(
   };
 }
 
+let _cachedDesertSurfaceTextures = null;
+
 /**
- * Generates shared tileable procedural detail albedo + Sobel tangent-space RGB
- * normal maps for realistic Navajo sandstone cliffs and wind-rippled desert sand.
+ * Generates (and caches across landscape switches) shared tileable procedural
+ * detail albedo + Sobel tangent-space RGB normal maps for Monument Valley.
  */
 export function createDesertSurfaceTextures() {
+  if (_cachedDesertSurfaceTextures) {
+    return _cachedDesertSurfaceTextures;
+  }
   const makePair = (mode) => {
     const size = 512;
     const albedoCanvas = document.createElement('canvas');
@@ -311,14 +328,12 @@ export function createDesertSurfaceTextures() {
   const sand = makePair('sand');
   const cliff = makePair('cliff');
 
-  return {
+  _cachedDesertSurfaceTextures = {
     sand,
     cliff,
     dispose() {
-      sand.map.dispose();
-      sand.normalMap.dispose();
-      cliff.map.dispose();
-      cliff.normalMap.dispose();
+      // Textures are module-cached across desert <-> desert_night switches
     },
   };
+  return _cachedDesertSurfaceTextures;
 }

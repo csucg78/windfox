@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { patchAerialFogShader } from './aerialFog.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { applyAerialPerspectiveFog } from './aerialFog.js';
 import { hash2D, smoothstep } from './worldUtils.js';
+
+let _cachedChevronTex = null;
+let _cachedDrivewayTex = null;
+let _cachedReedTex = null;
 
 function createChevronSignTexture() {
   const size = 64;
@@ -74,6 +79,46 @@ function createDirtDrivewayTexture() {
   return tex;
 }
 
+function getChevronSignTexture() {
+  if (_cachedChevronTex) return _cachedChevronTex;
+  _cachedChevronTex = createChevronSignTexture();
+  return _cachedChevronTex;
+}
+
+function getDirtDrivewayTexture() {
+  if (_cachedDrivewayTex) return _cachedDrivewayTex;
+  _cachedDrivewayTex = createDirtDrivewayTexture();
+  return _cachedDrivewayTex;
+}
+
+function getReedTexture() {
+  if (_cachedReedTex) return _cachedReedTex;
+  const reedCanvas = document.createElement('canvas');
+  reedCanvas.width = 64;
+  reedCanvas.height = 64;
+  const rCtx = reedCanvas.getContext('2d');
+  rCtx.clearRect(0, 0, 64, 64);
+  for (let b = 0; b < 9; b++) {
+    const bx = 8 + b * 5.8 + (hash2D(b, 7) - 0.5) * 3;
+    const topY = 8 + hash2D(b, 13) * 18;
+    const lean = (hash2D(b, 21) - 0.5) * 8;
+    rCtx.strokeStyle = b % 2 === 0 ? '#5c6b32' : '#7a7536';
+    rCtx.lineWidth = 2.4;
+    rCtx.beginPath();
+    rCtx.moveTo(bx, 64);
+    rCtx.quadraticCurveTo(bx + lean * 0.4, 38, bx + lean, topY);
+    rCtx.stroke();
+    if (b % 3 === 1) {
+      rCtx.fillStyle = '#4e331e';
+      rCtx.fillRect(bx + lean - 1.5, topY + 2, 3.2, 8);
+    }
+  }
+  const reedTex = new THREE.CanvasTexture(reedCanvas);
+  reedTex.colorSpace = THREE.SRGBColorSpace;
+  _cachedReedTex = reedTex;
+  return _cachedReedTex;
+}
+
 /**
  * Builds environmental storytelling details for Lake Hemet:
  * - Scenic highway guardrails, timber mileposts, and yellow curve chevrons
@@ -105,13 +150,7 @@ export function buildLakeDetails(
     disposables.push(item);
     return item;
   };
-  const patchMat = (mat, key) => {
-    mat.customProgramCacheKey = () => key;
-    mat.onBeforeCompile = (shader) => {
-      patchAerialFogShader(shader, aerialFogUniforms);
-    };
-    return mat;
-  };
+  const patchMat = (mat) => applyAerialPerspectiveFog(mat, aerialFogUniforms);
 
   const dummy = new THREE.Object3D();
 
@@ -200,7 +239,7 @@ export function buildLakeDetails(
   driveGeo.setIndex(dIndices);
   driveGeo.computeVertexNormals();
 
-  const driveTex = track(createDirtDrivewayTexture());
+  const driveTex = getDirtDrivewayTexture();
   const driveMat = patchMat(
     track(
       new THREE.MeshStandardMaterial({
@@ -213,11 +252,9 @@ export function buildLakeDetails(
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1,
       })
-    ),
-    'lake-driveway-v1'
+    )
   );
   const driveMesh = new THREE.Mesh(driveGeo, driveMat);
-  driveMesh.receiveShadow = true;
   driveMesh.matrixAutoUpdate = false;
   driveMesh.updateMatrix();
   detailsRoot.add(driveMesh);
@@ -320,18 +357,15 @@ export function buildLakeDetails(
   }
 
   const steelMat = patchMat(
-    track(new THREE.MeshStandardMaterial({ color: 0x7b838a, roughness: 0.55, metalness: 0.62 })),
-    'lake-guardsteel-v1'
+    track(new THREE.MeshStandardMaterial({ color: 0x7b838a, roughness: 0.55, metalness: 0.62 }))
   );
   const darkWoodMat = patchMat(
-    track(new THREE.MeshStandardMaterial({ color: 0x4b3826, roughness: 0.9, metalness: 0.04 })),
-    'lake-guardwood-v1'
+    track(new THREE.MeshStandardMaterial({ color: 0x4b3826, roughness: 0.9, metalness: 0.04 }))
   );
   const milepostMat = patchMat(
-    track(new THREE.MeshStandardMaterial({ color: 0xd4d6d0, roughness: 0.8, metalness: 0.08 })),
-    'lake-milepost-v1'
+    track(new THREE.MeshStandardMaterial({ color: 0xd4d6d0, roughness: 0.8, metalness: 0.08 }))
   );
-  const chevronTex = track(createChevronSignTexture());
+  const chevronTex = getChevronSignTexture();
   const chevronMat = patchMat(
     track(
       new THREE.MeshStandardMaterial({
@@ -339,11 +373,10 @@ export function buildLakeDetails(
         roughness: 0.62,
         metalness: 0.12,
       })
-    ),
-    'lake-chevron-v1'
+    )
   );
 
-  const addInstanced = (geo, mat, matrices, colors = null, castShadow = true) => {
+  const addInstanced = (geo, mat, matrices, colors = null) => {
     if (matrices.length === 0) return null;
     const inst = track(new THREE.InstancedMesh(geo, mat, matrices.length));
     for (let i = 0; i < matrices.length; i++) {
@@ -352,8 +385,6 @@ export function buildLakeDetails(
     }
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.castShadow = castShadow;
-    inst.receiveShadow = true;
     inst.matrixAutoUpdate = false;
     inst.updateMatrix();
     detailsRoot.add(inst);
@@ -381,56 +412,11 @@ export function buildLakeDetails(
   bladeA.translate(0, 0.72, 0);
   const bladeB = bladeA.clone();
   bladeB.rotateY(Math.PI * 0.5);
-
-  const mergedReedPos = [];
-  const mergedReedNorm = [];
-  const mergedReedUv = [];
-  const mergedReedIdx = [];
-  const appendPlane = (g, offset) => {
-    const p = g.attributes.position.array;
-    const n = g.attributes.normal.array;
-    const uv = g.attributes.uv.array;
-    const idx = g.index.array;
-    for (let k = 0; k < p.length; k++) mergedReedPos.push(p[k]);
-    for (let k = 0; k < n.length; k++) mergedReedNorm.push(n[k]);
-    for (let k = 0; k < uv.length; k++) mergedReedUv.push(uv[k]);
-    for (let k = 0; k < idx.length; k++) mergedReedIdx.push(idx[k] + offset);
-  };
-  appendPlane(bladeA, 0);
-  appendPlane(bladeB, bladeA.attributes.position.count);
+  const reedGeo = track(mergeGeometries([bladeA, bladeB], false));
   bladeA.dispose();
   bladeB.dispose();
 
-  const reedGeo = track(new THREE.BufferGeometry());
-  reedGeo.setAttribute('position', new THREE.Float32BufferAttribute(mergedReedPos, 3));
-  reedGeo.setAttribute('normal', new THREE.Float32BufferAttribute(mergedReedNorm, 3));
-  reedGeo.setAttribute('uv', new THREE.Float32BufferAttribute(mergedReedUv, 2));
-  reedGeo.setIndex(mergedReedIdx);
-
-  // Painted cattail / reed clump alpha texture
-  const reedCanvas = document.createElement('canvas');
-  reedCanvas.width = 64;
-  reedCanvas.height = 64;
-  const rCtx = reedCanvas.getContext('2d');
-  rCtx.clearRect(0, 0, 64, 64);
-  for (let b = 0; b < 9; b++) {
-    const bx = 8 + b * 5.8 + (hash2D(b, 7) - 0.5) * 3;
-    const topY = 8 + hash2D(b, 13) * 18;
-    const lean = (hash2D(b, 21) - 0.5) * 8;
-    rCtx.strokeStyle = b % 2 === 0 ? '#5c6b32' : '#7a7536';
-    rCtx.lineWidth = 2.4;
-    rCtx.beginPath();
-    rCtx.moveTo(bx, 64);
-    rCtx.quadraticCurveTo(bx + lean * 0.4, 38, bx + lean, topY);
-    rCtx.stroke();
-    if (b % 3 === 1) {
-      rCtx.fillStyle = '#4e331e';
-      rCtx.fillRect(bx + lean - 1.5, topY + 2, 3.2, 8);
-    }
-  }
-  const reedTex = track(new THREE.CanvasTexture(reedCanvas));
-  reedTex.colorSpace = THREE.SRGBColorSpace;
-
+  const reedTex = getReedTexture();
   const reedMat = patchMat(
     track(
       new THREE.MeshStandardMaterial({
@@ -440,8 +426,7 @@ export function buildLakeDetails(
         roughness: 0.9,
         metalness: 0.02,
       })
-    ),
-    'lake-reed-v1'
+    )
   );
 
   // Sightline clearance from cabin to pier
@@ -480,14 +465,13 @@ export function buildLakeDetails(
     const shade = 0.72 + hash2D(i, 89) * 0.42;
     reedColors.push(new THREE.Color(shade, shade * 1.02, shade * 0.88));
   }
-  addInstanced(reedGeo, reedMat, reedMatrices, reedColors, false);
+  addInstanced(reedGeo, reedMat, reedMatrices, reedColors);
 
   // Sun-bleached shoreline driftwood logs
   const driftwoodGeo = track(new THREE.CylinderGeometry(0.16, 0.25, 3.6, 6));
   driftwoodGeo.rotateZ(Math.PI * 0.5);
   const driftwoodMat = patchMat(
-    track(new THREE.MeshStandardMaterial({ color: 0x9b907f, roughness: 0.94, metalness: 0.02 })),
-    'lake-driftwood-v1'
+    track(new THREE.MeshStandardMaterial({ color: 0x9b907f, roughness: 0.94, metalness: 0.02 }))
   );
   const driftwoodMatrices = [];
   for (let i = 0; i < 900 && driftwoodMatrices.length < 34; i++) {

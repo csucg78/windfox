@@ -81,12 +81,22 @@ export class AudioEngine {
     this.noiseBuffers = null;
 
     this._bytesCache = new Map();
+    this._decodedCache = new Map();
     this._onInitCallbacks = [];
+    this._onFlightActiveCallbacks = [];
+    this._flightNotified = false;
     this._lastTypeTime = 0;
   }
 
   onGraphBuilt(fn) {
     this._onInitCallbacks.push(fn);
+  }
+
+  onFlightActivated(fn) {
+    this._onFlightActiveCallbacks.push(fn);
+    if (this.ready && this.flightActive && this._flightNotified) {
+      fn(this.ctx, this.buses, this.noiseBuffers);
+    }
   }
 
   fetchBytes(url) {
@@ -102,6 +112,58 @@ export class AudioEngine {
       this._bytesCache.set(url, promise);
     }
     return promise;
+  }
+
+  /**
+   * Fetches and decodes an audio URL once per AudioContext, caching the decoded
+   * AudioBuffer and evicting raw compressed bytes immediately after decode.
+   */
+  decodeSample(url, targetCtx = this.ctx) {
+    if (!targetCtx) return Promise.resolve(null);
+    let cached = this._decodedCache.get(url);
+    if (cached && cached.ctx === targetCtx) {
+      return cached.promise;
+    }
+    const promise = this.fetchBytes(url)
+      .then((buf) => {
+        if (!buf || this.ctx !== targetCtx) return null;
+        this._bytesCache.delete(url);
+        return targetCtx.decodeAudioData(buf);
+      })
+      .catch(() => null);
+    this._decodedCache.set(url, { ctx: targetCtx, promise });
+    return promise;
+  }
+
+  /**
+   * Plays a decoded AudioBuffer as a self-disconnecting one-shot on the target bus.
+   */
+  playOneShot(buffer, { gainPeak = 0.75, playbackRate = 1.0, bus = null, fadeIn = 0 } = {}) {
+    if (!buffer || !this.isRunning || this.muted) return null;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.002;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = playbackRate;
+    const gain = ctx.createGain();
+    if (fadeIn > 0) {
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + fadeIn);
+    } else {
+      gain.gain.value = gainPeak;
+    }
+    src.connect(gain);
+    gain.connect(bus || this.buses.sfxBus);
+    src.onended = () => {
+      try {
+        src.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already disconnected
+      }
+    };
+    src.start(now);
+    return { src, gain, startTime: now };
   }
 
   get isRunning() {
@@ -213,6 +275,12 @@ export class AudioEngine {
     for (let i = 0; i < this._onInitCallbacks.length; i++) {
       this._onInitCallbacks[i](ctx, this.buses, this.noiseBuffers);
     }
+    if (this.flightActive && !this._flightNotified) {
+      this._flightNotified = true;
+      for (let i = 0; i < this._onFlightActiveCallbacks.length; i++) {
+        this._onFlightActiveCallbacks[i](ctx, this.buses, this.noiseBuffers);
+      }
+    }
   }
 
   applyMasterGains() {
@@ -239,6 +307,12 @@ export class AudioEngine {
 
   setFlightActive(active) {
     this.flightActive = Boolean(active);
+    if (this.flightActive && this.ready && !this._flightNotified) {
+      this._flightNotified = true;
+      for (let i = 0; i < this._onFlightActiveCallbacks.length; i++) {
+        this._onFlightActiveCallbacks[i](this.ctx, this.buses, this.noiseBuffers);
+      }
+    }
     this.applyMasterGains();
   }
 
@@ -360,6 +434,8 @@ export class AudioEngine {
 
   dispose() {
     this._bytesCache.clear();
+    this._decodedCache.clear();
+    this._flightNotified = false;
     this._lastTypeTime = 0;
     this.buses = null;
     this.noiseBuffers = null;

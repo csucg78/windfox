@@ -114,9 +114,11 @@ export class InputManager {
 
   setMouseCyclic(enabled) {
     const next = Boolean(enabled) && this._sm.acceptsFlightInput;
-    if (this._mouseCyclicEnabled === next && !enabled) {
-      this._mouseStickX = 0;
-      this._mouseStickY = 0;
+    if (this._mouseCyclicEnabled === next && (!next || document.pointerLockElement === this._canvas)) {
+      if (!next) {
+        this._mouseStickX = 0;
+        this._mouseStickY = 0;
+      }
       return;
     }
     this._mouseCyclicEnabled = next;

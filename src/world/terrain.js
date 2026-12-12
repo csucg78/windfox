@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_SIZE } from '../core/constants.js';
-import { createAerialFogUniforms, patchAerialFogShader } from './aerialFog.js';
+import { createAerialFogUniforms } from './aerialFog.js';
+import { patchTriplanarTerrainMaterial } from './terrainShader.js';
 import { createChunkStreamer } from './chunkStreamer.js';
 import { createAirwolfLair } from './lair.js';
 import { createMonumentValleyScenery } from './monuments.js';
@@ -118,109 +119,20 @@ export function createDesertWorld(scene, { night = false } = {}) {
     metalness: 0.03,
     flatShading: false,
   });
-  terrainMat.customProgramCacheKey = () => 'mv-terrain-triplanar-v2';
-  terrainMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uCliffMap = { value: surfaceTextures.cliff.map };
-    shader.uniforms.uCliffNormalMap = { value: surfaceTextures.cliff.normalMap };
-
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-varying vec3 vMvWorldPos;
-varying vec3 vMvWorldNormal;`
-      )
-      .replace(
-        '#include <project_vertex>',
-        `#include <project_vertex>
-vec4 mvWp = modelMatrix * vec4( transformed, 1.0 );
-vMvWorldPos = mvWp.xyz;
-vMvWorldNormal = normalize( mat3( modelMatrix ) * objectNormal );`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform sampler2D uCliffMap;
-uniform sampler2D uCliffNormalMap;
-varying vec3 vMvWorldPos;
-varying vec3 vMvWorldNormal;`
-      )
-      .replace(
-        '#include <map_fragment>',
-        `#ifdef USE_MAP
-  vec3 mvWN = normalize( vMvWorldNormal );
-  float mvCliffBlend = 1.0 - smoothstep( 0.64, 0.80, abs( mvWN.y ) );
-
-  vec2 mvSandMicroUv = vMvWorldPos.xz * 0.028;
-  vec2 mvSandMacroUv = mvSandMicroUv * 0.17 + vec2( 0.37, 0.21 );
-  vec4 mvSandCol = mix( texture2D( map, mvSandMicroUv ), texture2D( map, mvSandMacroUv ), 0.42 );
-
-  vec2 mvWallXMicro = vec2( vMvWorldPos.z, vMvWorldPos.y ) * 0.030;
-  vec2 mvWallZMicro = vec2( vMvWorldPos.x, vMvWorldPos.y ) * 0.030;
-  float mvWX = pow( abs( mvWN.x ), 3.0 );
-  float mvWZ = pow( abs( mvWN.z ), 3.0 );
-  float mvWSum = max( mvWX + mvWZ, 0.0001 );
-  mvWX /= mvWSum;
-  mvWZ /= mvWSum;
-
-  vec4 mvCliffX = mix(
-    texture2D( uCliffMap, mvWallXMicro ),
-    texture2D( uCliffMap, mvWallXMicro * 0.17 + vec2( 0.29, 0.13 ) ),
-    0.40
-  );
-  vec4 mvCliffZ = mix(
-    texture2D( uCliffMap, mvWallZMicro ),
-    texture2D( uCliffMap, mvWallZMicro * 0.17 + vec2( 0.53, 0.19 ) ),
-    0.40
-  );
-  vec4 mvCliffCol = mvCliffX * mvWX + mvCliffZ * mvWZ;
-
-  diffuseColor *= mix( mvSandCol, mvCliffCol, mvCliffBlend );
-#endif`
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#if defined( USE_NORMALMAP_TANGENTSPACE )
-  vec3 mvNWorld = normalize( vMvWorldNormal );
-  float mvNCliffBlend = 1.0 - smoothstep( 0.64, 0.80, abs( mvNWorld.y ) );
-
-  vec2 mvSNMicroUv = vMvWorldPos.xz * 0.028;
-  vec3 mvSNMicro = texture2D( normalMap, mvSNMicroUv ).xyz * 2.0 - 1.0;
-  vec3 mvSNMacro = texture2D( normalMap, mvSNMicroUv * 0.17 + vec2( 0.37, 0.21 ) ).xyz * 2.0 - 1.0;
-  vec2 mvSNXY = ( mvSNMicro.xy * 0.68 + mvSNMacro.xy * 0.32 ) * normalScale;
-  vec3 mvSandWorldN = normalize( mvNWorld + vec3( mvSNXY.x, 0.0, mvSNXY.y ) * 0.55 );
-
-  vec2 mvCNXUv = vec2( vMvWorldPos.z, vMvWorldPos.y ) * 0.030;
-  vec2 mvCNZUv = vec2( vMvWorldPos.x, vMvWorldPos.y ) * 0.030;
-  float mvNWX = pow( abs( mvNWorld.x ), 3.0 );
-  float mvNWZ = pow( abs( mvNWorld.z ), 3.0 );
-  float mvNWSum = max( mvNWX + mvNWZ, 0.0001 );
-  mvNWX /= mvNWSum;
-  mvNWZ /= mvNWSum;
-
-  vec3 mvCNX = mix(
-    texture2D( uCliffNormalMap, mvCNXUv ).xyz * 2.0 - 1.0,
-    texture2D( uCliffNormalMap, mvCNXUv * 0.17 + vec2( 0.29, 0.13 ) ).xyz * 2.0 - 1.0,
-    0.34
-  );
-  vec3 mvCNZ = mix(
-    texture2D( uCliffNormalMap, mvCNZUv ).xyz * 2.0 - 1.0,
-    texture2D( uCliffNormalMap, mvCNZUv * 0.17 + vec2( 0.53, 0.19 ) ).xyz * 2.0 - 1.0,
-    0.34
-  );
-  vec3 mvCliffWorldNX = normalize( mvNWorld + vec3( 0.0, mvCNX.y, -mvCNX.x * sign( mvNWorld.x + 0.0001 ) ) * normalScale.x * 0.65 );
-  vec3 mvCliffWorldNZ = normalize( mvNWorld + vec3( mvCNZ.x * sign( mvNWorld.z + 0.0001 ), mvCNZ.y, 0.0 ) * normalScale.x * 0.65 );
-  vec3 mvCliffWorldN = normalize( mvCliffWorldNX * mvNWX + mvCliffWorldNZ * mvNWZ );
-
-  vec3 mvBlendedWorldN = normalize( mix( mvSandWorldN, mvCliffWorldN, mvNCliffBlend ) );
-  normal = normalize( ( viewMatrix * vec4( mvBlendedWorldN, 0.0 ) ).xyz );
-#endif`
-      );
-
-    patchAerialFogShader(shader, aerialFogUniforms, { worldPosVar: 'vMvWorldPos' });
-  };
+  patchTriplanarTerrainMaterial(terrainMat, {
+    cliffMap: surfaceTextures.cliff.map,
+    cliffNormalMap: surfaceTextures.cliff.normalMap,
+    aerialFogUniforms,
+    cacheKey: 'mv-terrain-triplanar-v3',
+    floorUvScale: 0.028,
+    cliffUvScale: 0.030,
+    cliffBlendMin: 0.64,
+    cliffBlendMax: 0.80,
+    floorMacroOffset: [0.37, 0.21],
+    cliffXMacroOffset: [0.29, 0.13],
+    cliffZMacroOffset: [0.53, 0.19],
+    wetShoreline: false,
+  });
 
   const scratch = new THREE.Color();
 

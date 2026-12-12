@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { smoothstep } from './worldUtils.js';
+import {
+  GLSL_DAY_HORIZON_MIE,
+  GLSL_HASH12,
+  GLSL_HASH13,
+  GLSL_VNOISE,
+} from './shaderChunks.js';
 
 export const SUN_DIRECTION = new THREE.Vector3(240, 175, -1250).normalize();
 export const MOON_DIRECTION = new THREE.Vector3(-210, 420, -1080).normalize();
@@ -10,7 +16,12 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
   const sunUp = new THREE.Vector3().crossVectors(celestialDir, sunRight);
   const sunXZ = new THREE.Vector2(celestialDir.x, celestialDir.z).normalize();
 
+  const defines = {};
+  if (night) defines.IS_NIGHT = 1;
+  if (alpine && !night) defines.IS_ALPINE = 1;
+
   return new THREE.ShaderMaterial({
+    defines,
     uniforms: {
       uSunDir: { value: celestialDir.clone() },
       uSunRight: { value: sunRight },
@@ -19,15 +30,15 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
       uTime: { value: 0 },
       uFogColor: { value: new THREE.Color(fogHex) },
       uStratosphere: { value: 0 },
-      uAlpine: { value: alpine ? 1.0 : 0.0 },
-      uNight: { value: night ? 1.0 : 0.0 },
       uSlas: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
-        vDir = normalize(position);
-        vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vDir = position;
+        // Strip camera translation so the 12-triangle skybox is always centered on
+        // the camera at zero parallax up to 89,000 ft.
+        vec4 clipPos = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
         gl_Position = clipPos.xyww;
       }
     `,
@@ -39,39 +50,19 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
       uniform float uTime;
       uniform vec3 uFogColor;
       uniform float uStratosphere;
-      uniform float uAlpine;
-      uniform float uNight;
       uniform float uSlas;
       varying vec3 vDir;
 
-      float hash12(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-      }
-
-      float hash13(vec3 p3) {
-        p3 = fract(p3 * 0.1031);
-        p3 += dot(p3, p3.zyx + 31.32);
-        return fract((p3.x + p3.y) * p3.z);
-      }
-
-      float valueNoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        float a = hash12(i);
-        float b = hash12(i + vec2(1.0, 0.0));
-        float c = hash12(i + vec2(0.0, 1.0));
-        float d = hash12(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
+      ${GLSL_HASH12}
+      ${GLSL_HASH13}
+      ${GLSL_VNOISE}
+      ${GLSL_DAY_HORIZON_MIE}
 
       float fbm2(vec2 p) {
         mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-        float v = 0.52 * valueNoise(p);
+        float v = 0.52 * vnoise(p);
         p = rot * p * 2.07 + vec2(17.3, 9.2);
-        return v + 0.26 * valueNoise(p);
+        return v + 0.26 * vnoise(p);
       }
 
       float fbm3(vec2 p) {
@@ -79,24 +70,26 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
         float amp = 0.52;
         mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
         for (int i = 0; i < 3; i++) {
-          val += amp * valueNoise(p);
+          val += amp * vnoise(p);
           p = rot * p * 2.07 + vec2(17.3, 9.2);
           amp *= 0.5;
         }
         return val;
       }
 
+      #ifndef IS_NIGHT
       float fbm4(vec2 p) {
         float val = 0.0;
         float amp = 0.52;
         mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
         for (int i = 0; i < 4; i++) {
-          val += amp * valueNoise(p);
+          val += amp * vnoise(p);
           p = rot * p * 2.07 + vec2(17.3, 9.2);
           amp *= 0.5;
         }
         return val;
       }
+      #endif
 
       void main() {
         vec3 dir = normalize(vDir);
@@ -104,16 +97,7 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
         float sunDot = clamp(dot(dir, uSunDir), -1.0, 1.0);
         float sunCos = max(sunDot, 0.0);
 
-        vec2 dirXZ = length(dir.xz) > 0.0001 ? normalize(dir.xz) : vec2(0.0, -1.0);
-        float sunHoriz = max(dot(dirXZ, uSunXZ), 0.0);
-        float sunHorizBroad = pow(0.5 + 0.5 * dot(dirXZ, uSunXZ), 1.8);
-
-        // 1. Rayleigh & directional sunset sky dome (or midnight moonlit night dome)
         float strat = clamp(uStratosphere, 0.0, 1.0);
-        float nightMask = clamp(uNight, 0.0, 1.0);
-        float slasMask = clamp(uSlas, 0.0, 1.0);
-        float alp = clamp(uAlpine, 0.0, 1.0) * (1.0 - strat) * (1.0 - nightMask);
-
         vec3 dome;
         float discMask = 0.0;
         vec3 sunDiscCol = vec3(0.0);
@@ -123,7 +107,7 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
         float sx = dot(dir, uSunRight);
         float sy = dot(dir, uSunUp);
 
-        if (nightMask > 0.5) {
+        #ifdef IS_NIGHT
           vec3 nZenith = mix(vec3(0.0012, 0.0028, 0.010), vec3(0.0005, 0.0012, 0.005), strat);
           vec3 nMid = vec3(0.004, 0.010, 0.028);
           vec3 nHorizon = vec3(0.010, 0.020, 0.044);
@@ -154,8 +138,8 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
             vec3(0.14, 0.22, 0.42) * moonHalo +
             vec3(0.035, 0.060, 0.125) * moonWash;
 
-          // Subtle silver-lit night clouds
-          if (y > 0.012) {
+          // Subtle silver-lit night clouds (skipped above stratosphere)
+          if (y > 0.012 && strat < 0.56) {
             vec2 cUv = (dir.xz / (y + 0.16)) * 0.42 + vec2(uTime * 0.004, uTime * 0.0018);
             float cNoise = fbm3(cUv * vec2(1.0, 1.45));
             float cDens = smoothstep(0.54, 0.80, cNoise) * 0.58 * smoothstep(0.012, 0.16, y);
@@ -163,37 +147,27 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
             cloudColor = mix(vec3(0.008, 0.015, 0.036), vec3(0.08, 0.12, 0.22), silverRim);
             cloudAlpha = cDens * 0.65 * (1.0 - smoothstep(0.14, 0.55, strat));
           }
-        } else {
-          vec3 zenithCol = mix(
-            mix(vec3(0.008, 0.010, 0.048), vec3(0.0008, 0.0014, 0.006), strat),
-            vec3(0.014, 0.045, 0.14),
-            alp
-          );
-          vec3 upperDuskCol = mix(
-            mix(vec3(0.042, 0.020, 0.110), vec3(0.003, 0.006, 0.028), strat),
-            vec3(0.045, 0.125, 0.28),
-            alp
-          );
-          vec3 midRoseCol = mix(
-            mix(vec3(0.24, 0.055, 0.16), vec3(0.016, 0.028, 0.088), strat),
-            vec3(0.08, 0.19, 0.36),
-            alp
-          );
-          vec3 horizonAnti = mix(
-            mix(vec3(0.42, 0.12, 0.14), vec3(0.055, 0.095, 0.22), strat),
-            vec3(0.22, 0.29, 0.38),
-            alp
-          );
-          vec3 horizonSun = mix(
-            mix(vec3(1.18, 0.42, 0.14), vec3(0.72, 0.34, 0.16), strat),
-            vec3(0.92, 0.54, 0.24),
-            alp
-          );
-          vec3 groundCol = mix(
-            mix(vec3(0.14, 0.05, 0.04), vec3(0.032, 0.038, 0.068), strat),
-            vec3(0.06, 0.11, 0.09),
-            alp
-          );
+        #else
+          vec2 dirXZ = length(dir.xz) > 0.0001 ? normalize(dir.xz) : vec2(0.0, -1.0);
+          float sunHoriz = max(dot(dirXZ, uSunXZ), 0.0);
+          float sunHorizBroad = pow(0.5 + 0.5 * dot(dirXZ, uSunXZ), 1.8);
+
+          #ifdef IS_ALPINE
+            float alp = 1.0 - strat;
+            vec3 zenithCol = mix(vec3(0.0008, 0.0014, 0.006), vec3(0.014, 0.045, 0.14), alp);
+            vec3 upperDuskCol = mix(vec3(0.003, 0.006, 0.028), vec3(0.045, 0.125, 0.28), alp);
+            vec3 midRoseCol = mix(vec3(0.016, 0.028, 0.088), vec3(0.08, 0.19, 0.36), alp);
+            vec3 horizonAnti = mix(vec3(0.055, 0.095, 0.22), vec3(0.22, 0.29, 0.38), alp);
+            vec3 horizonSun = mix(vec3(0.72, 0.34, 0.16), vec3(0.92, 0.54, 0.24), alp);
+            vec3 groundCol = mix(vec3(0.032, 0.038, 0.068), vec3(0.06, 0.11, 0.09), alp);
+          #else
+            vec3 zenithCol = mix(vec3(0.008, 0.010, 0.048), vec3(0.0008, 0.0014, 0.006), strat);
+            vec3 upperDuskCol = mix(vec3(0.042, 0.020, 0.110), vec3(0.003, 0.006, 0.028), strat);
+            vec3 midRoseCol = mix(vec3(0.24, 0.055, 0.16), vec3(0.016, 0.028, 0.088), strat);
+            vec3 horizonAnti = mix(vec3(0.42, 0.12, 0.14), vec3(0.055, 0.095, 0.22), strat);
+            vec3 horizonSun = mix(vec3(1.18, 0.42, 0.14), vec3(0.72, 0.34, 0.16), strat);
+            vec3 groundCol = mix(vec3(0.14, 0.05, 0.04), vec3(0.032, 0.038, 0.068), strat);
+          #endif
 
           float skyPos = clamp(y, 0.0, 1.0);
           dome = mix(horizonAnti, midRoseCol, smoothstep(0.0, mix(0.16, 0.08, strat), skyPos));
@@ -241,8 +215,8 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
             sunGlow += vec3(0.85, 0.34, 0.11) * streakY * streakX;
           }
 
-          // 3. 2-Layer Drifting Backlit Desert Clouds
-          if (y > 0.008) {
+          // 3. 2-Layer Drifting Backlit Desert/Alpine Clouds (skipped above stratosphere)
+          if (y > 0.008 && strat < 0.56) {
             vec2 cirrusUv = (dir.xz / (y + 0.18)) * 0.55;
             vec2 cirrusDrift = cirrusUv + vec2(uTime * 0.0075, uTime * 0.003);
             float warp = fbm2(cirrusDrift * 1.4);
@@ -265,21 +239,26 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
             float totalDens = clamp(cirrusDens * 0.65 + altoDens, 0.0, 1.0) * horizonFade;
 
             float silverLining = pow(sunCos, 6.0) * (1.0 - totalDens * 0.55);
-            vec3 cloudShadow = mix(
-              mix(vec3(0.10, 0.05, 0.13), vec3(0.24, 0.09, 0.16), horizonFade),
-              mix(vec3(0.16, 0.22, 0.34), vec3(0.32, 0.36, 0.46), horizonFade),
-              alp
-            );
-            vec3 cloudLit = mix(
-              mix(vec3(0.86, 0.36, 0.22), vec3(1.55, 0.78, 0.32), pow(sunCos, 2.5)),
-              mix(vec3(0.95, 0.84, 0.68), vec3(1.48, 1.18, 0.72), pow(sunCos, 2.5)),
-              alp
-            );
+            #ifdef IS_ALPINE
+              vec3 cloudShadow = mix(
+                mix(vec3(0.10, 0.05, 0.13), vec3(0.24, 0.09, 0.16), horizonFade),
+                mix(vec3(0.16, 0.22, 0.34), vec3(0.32, 0.36, 0.46), horizonFade),
+                alp
+              );
+              vec3 cloudLit = mix(
+                mix(vec3(0.86, 0.36, 0.22), vec3(1.55, 0.78, 0.32), pow(sunCos, 2.5)),
+                mix(vec3(0.95, 0.84, 0.68), vec3(1.48, 1.18, 0.72), pow(sunCos, 2.5)),
+                alp
+              );
+            #else
+              vec3 cloudShadow = mix(vec3(0.10, 0.05, 0.13), vec3(0.24, 0.09, 0.16), horizonFade);
+              vec3 cloudLit = mix(vec3(0.86, 0.36, 0.22), vec3(1.55, 0.78, 0.32), pow(sunCos, 2.5));
+            #endif
             cloudColor = mix(cloudShadow, cloudLit, sunExposure * (0.45 + 0.55 * horizonFade));
             cloudColor += vec3(2.4, 1.25, 0.48) * silverLining * 0.75;
             cloudAlpha = totalDens * 0.82 * (1.0 - smoothstep(0.10, 0.55, strat));
           }
-        }
+        #endif
 
         vec3 col = dome + sunGlow * (1.0 - cloudAlpha * 0.55);
         col = mix(col, cloudColor, cloudAlpha);
@@ -288,13 +267,21 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
         col = mix(col, sunDiscCol, discMask * sunTransmit);
 
         // 4. High-Altitude Twilight, Night & Stratospheric Stars
-        float starMinY = nightMask > 0.5 ? 0.012 : mix(0.18, 0.015, strat);
+        #ifdef IS_NIGHT
+          float starMinY = 0.012;
+        #else
+          float starMinY = mix(0.18, 0.015, strat);
+        #endif
         if (y > starMinY) {
           vec3 starGrid = dir * 190.0;
           vec3 cell = floor(starGrid);
           vec3 local = fract(starGrid) - 0.5;
           float rnd = hash13(cell);
-          float starThreshold = nightMask > 0.5 ? 0.968 : mix(0.991, 0.982, strat);
+          #ifdef IS_NIGHT
+            float starThreshold = 0.968;
+          #else
+            float starThreshold = mix(0.991, 0.982, strat);
+          #endif
           if (rnd > starThreshold) {
             vec3 jitter = vec3(
               hash13(cell + 11.3),
@@ -304,34 +291,38 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
             float dist = length(local - jitter * 0.45);
             float starShape = smoothstep(0.16, 0.03, dist);
             float twinkle = 0.72 + 0.28 * sin(uTime * 2.4 + rnd * 120.0);
-            float zenithMask = smoothstep(starMinY, nightMask > 0.5 ? 0.14 : mix(0.62, 0.16, strat), y);
-            float skyClearMask = (1.0 - cloudAlpha) * (nightMask > 0.5 ? (1.0 - pow(sunCos, 4.0) * 0.75) : (1.0 - pow(sunCos, 1.5)));
+            #ifdef IS_NIGHT
+              float zenithMask = smoothstep(starMinY, 0.14, y);
+              float skyClearMask = (1.0 - cloudAlpha) * (1.0 - pow(sunCos, 4.0) * 0.75);
+              float starGain = 1.65;
+            #else
+              float zenithMask = smoothstep(starMinY, mix(0.62, 0.16, strat), y);
+              float skyClearMask = (1.0 - cloudAlpha) * (1.0 - pow(sunCos, 1.5));
+              float starGain = mix(0.95, 1.45, strat);
+            #endif
             vec3 starCol = mix(vec3(0.85, 0.92, 1.15), vec3(1.15, 0.96, 0.80), fract(rnd * 73.1));
-            float starGain = nightMask > 0.5 ? 1.65 : mix(0.95, 1.45, strat);
             col += starCol * starShape * twinkle * zenithMask * skyClearMask * starGain;
           }
         }
 
         // 5. Seamless Horizon Haze + 1984 SLAS Midnight-Cobalt Sky / Emerald Seam
         float fogBand = exp(-abs(y) * mix(13.5, 28.0, strat));
-        if (nightMask > 0.5) {
+        #ifdef IS_NIGHT
           vec3 nightHoriz = mix(uFogColor * 0.92, uFogColor * 1.18, smoothstep(-0.4, 0.8, sunDot));
           col = mix(col, nightHoriz, fogBand * 0.72);
+          float slasMask = clamp(uSlas, 0.0, 1.0);
           if (slasMask > 0.001) {
             vec3 slasSkyCol = vec3(0.030, 0.085, 0.24) + col * 0.65;
             col = mix(col, slasSkyCol, slasMask * 0.55);
             float slasSeam = exp(-abs(y) * 14.0);
             col = mix(col, vec3(0.035, 0.115, 0.065), slasSeam * slasMask * 0.78);
           }
-        } else {
-          vec3 horizonTwilight = uFogColor * vec3(0.68, 0.64, 1.08) + vec3(0.035, 0.020, 0.075);
-          vec3 horizonSunward = uFogColor * vec3(1.28, 1.06, 0.72);
-          vec3 horizonFogCol = mix(horizonTwilight, horizonSunward, smoothstep(-0.55, 0.75, sunDot));
-          horizonFogCol += vec3(0.42, 0.21, 0.06) * pow(sunCos, 3.0) + vec3(0.45, 0.26, 0.08) * pow(sunCos, 10.0);
+        #else
+          vec3 horizonFogCol = computeDayHorizonFog(uFogColor, sunDot, sunCos);
           vec3 stratLimbCol = mix(vec3(0.09, 0.22, 0.52), vec3(0.55, 0.34, 0.22), smoothstep(-0.2, 0.8, sunDot));
           horizonFogCol = mix(horizonFogCol, stratLimbCol, strat);
           col = mix(col, horizonFogCol, fogBand * mix(0.82, 0.65, strat));
-        }
+        #endif
 
         float dither = (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
         gl_FragColor = vec4(max(col, 0.0) + dither, 1.0);
@@ -347,44 +338,35 @@ function createSunsetSkyMaterial(fogHex, alpine = false, night = false) {
 }
 
 /**
- * Creates the horizon-locked procedural sunset sky dome and stratospheric
- * fog transition controller. Always keeps `skyGroup.position` centered on the
- * player vertically and horizontally up to the 89,000 ft service ceiling.
+ * Creates the view-rotation-locked 12-triangle procedural sky dome.
+ * Fog color/density (including stratospheric altitude falloff) is owned by
+ * `worldManager.updateLighting()` so terrain, water, and sky never diverge.
  */
 export function createSunsetSkyDome(scene, fogHex = 0x9a463d, { alpine = false, night = false } = {}) {
-  const baseFogColor = new THREE.Color(fogHex);
-  const stratFogColor = new THREE.Color(night ? 0x030714 : 0x0c1632);
-  const baseFogDensity = night ? 0.00142 : alpine ? 0.00092 : 0.00132;
+  const baseFogDensity = night ? 0.00142 : alpine ? 0.00084 : 0.00132;
   scene.fog = new THREE.FogExp2(fogHex, baseFogDensity);
 
-  const skyGroup = new THREE.Group();
-  scene.add(skyGroup);
-
-  const skyGeo = new THREE.SphereGeometry(1600, 48, 32);
+  const skyGeo = new THREE.BoxGeometry(2, 2, 2);
   const skyMat = createSunsetSkyMaterial(fogHex, alpine, night);
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.name = 'Procedural_Sky_Dome';
   skyDome.frustumCulled = false;
   skyDome.renderOrder = 100;
-  skyGroup.add(skyDome);
+  skyDome.matrixAutoUpdate = false;
+  skyDome.updateMatrix();
+  scene.add(skyDome);
 
   return {
-    group: skyGroup,
+    group: skyDome,
     setSlasMix(mix) {
       skyMat.uniforms.uSlas.value = Math.max(0, Math.min(1, mix));
     },
     update(dt, playerPos) {
       skyMat.uniforms.uTime.value += dt;
-      const stratNorm = smoothstep(900, 5100, playerPos.y);
-      skyMat.uniforms.uStratosphere.value = stratNorm;
-      if (scene.fog && skyMat.uniforms.uSlas.value < 0.001) {
-        scene.fog.density = baseFogDensity * (1 - stratNorm) + 0.00009 * stratNorm;
-        scene.fog.color.copy(baseFogColor).lerp(stratFogColor, stratNorm);
-      }
-      // Keep sky dome vertically centered on player up to 89,000 ft pressurized ceiling
-      skyGroup.position.set(playerPos.x, playerPos.y, playerPos.z);
+      skyMat.uniforms.uStratosphere.value = smoothstep(900, 5100, playerPos.y);
     },
     dispose() {
-      scene.remove(skyGroup);
+      scene.remove(skyDome);
       skyGeo.dispose();
       skyMat.dispose();
     },

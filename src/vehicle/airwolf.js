@@ -166,11 +166,14 @@ export function createAirwolf(options = {}) {
         if (!node.isMesh || !node.material) return;
         const mats = Array.isArray(node.material) ? node.material : [node.material];
         for (const mat of mats) {
+          const wasTransparent = mat.transparent;
           mat.transparent = true;
           mat.depthWrite = false;
           mat.opacity = canopyOpacity;
           mat.side = isCockpit ? THREE.DoubleSide : THREE.FrontSide;
-          mat.needsUpdate = true;
+          if (!wasTransparent) {
+            mat.needsUpdate = true;
+          }
         }
       });
     }
@@ -368,7 +371,6 @@ export function createAirwolf(options = {}) {
     group.position.copy(state.position);
     group.rotation.set(0, 0, 0);
     hullPivot.quaternion.copy(state.orientation);
-    hullPivot.rotation.set(0, 0, 0);
     rotorMastPivot.rotation.set(0, 0, 0);
     cockpit.forceRedraw(state);
 
@@ -418,7 +420,6 @@ export function createAirwolf(options = {}) {
     }
 
     group.position.copy(state.position);
-    group.rotation.set(0, 0, 0);
     hullPivot.quaternion.copy(state.orientation);
 
     const tiltLerp = 1 - Math.exp(-8.0 * clampedDt);

@@ -1,11 +1,7 @@
 import * as THREE from 'three';
 import { ENEMY_FLAK_SPEED } from '../../combat/weapons.js';
 import { createRadialShadowTexture } from '../../core/assets.js';
-import {
-  sampleCanyonCenterX,
-  sampleEastCanyonZ,
-  sampleWestCanyonZ,
-} from '../../world/terrain.js';
+import { sampleCanyonCenterX } from '../../world/terrain.js';
 
 export const CHIPS_PER_TRUCK = 8000;
 export const HAULER_MAX_HP = 160;
@@ -46,16 +42,8 @@ export const RECOVERY_CONVOY_CFG = {
 };
 
 export function sampleConvoyXZ(convoy, progress, laneOffset, outVec) {
-  if (convoy.axis === 'z') {
-    outVec.x = sampleCanyonCenterX(progress) + laneOffset;
-    outVec.z = progress;
-  } else if (convoy.id === 'BRAVO') {
-    outVec.x = progress;
-    outVec.z = sampleEastCanyonZ(progress) + laneOffset;
-  } else {
-    outVec.x = progress;
-    outVec.z = sampleWestCanyonZ(progress) + laneOffset;
-  }
+  outVec.x = sampleCanyonCenterX(progress) + laneOffset;
+  outVec.z = progress;
 }
 
 function createGpuCrateTexture() {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GunProjection } from './gunProjection.js';
 
 const DEFAULT_ORBIT_YAW = 0;
 const DEFAULT_ORBIT_PITCH = 0.34;
@@ -7,9 +8,6 @@ const DEFAULT_ORBIT_DIST = 18;
 const LEVEL_INTRO_DURATION_SEC = 3.0;
 const LEVEL_INTRO_START_ANGLE = 0.52;
 const LEVEL_INTRO_SWEEP_RAD = 0.92;
-
-const GUN_CONVERGENCE_DIST = 520;
-const GUN_MAX_RANGE = 760;
 
 /**
  * Manages the Three.js camera rig for Airwolf:
@@ -83,41 +81,12 @@ export class CameraController {
     this._cockpitCamPos = new THREE.Vector3();
     this._cockpitCamQuat = new THREE.Quaternion();
 
-    // Shared muzzle / aiming scratch vectors
-    this.leftMuzzlePos = new THREE.Vector3();
-    this.rightMuzzlePos = new THREE.Vector3();
-    this.ventralMuzzlePos = new THREE.Vector3();
-    this.heliForwardVec = new THREE.Vector3();
-    this._camAimDir = new THREE.Vector3();
-    this._aimTargetPoint = new THREE.Vector3();
-    this._raySamplePos = new THREE.Vector3();
-    this._gunOriginPos = new THREE.Vector3();
-    this._gunImpactWorldPos = new THREE.Vector3();
-    this._gunBoreAimPoint = new THREE.Vector3();
-    this._gunProjScreenPos = new THREE.Vector3();
-
-    this._gunImpactDist = GUN_CONVERGENCE_DIST;
-    this._gunImpactOnGround = false;
-    this._gunImpactOnTarget = false;
-    this._lastGunRangeText = '';
-
-    // 3D ground impact ring showing where 30mm rounds strike the desert floor
-    const ringGeo = new THREE.RingGeometry(2.4, 3.3, 28);
-    ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0xffcf5c,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this._gunImpactRingGeo = ringGeo;
-    this._gunImpactRingMat = ringMat;
-    this._gunImpactRingMesh = new THREE.Mesh(ringGeo, ringMat);
-    this._gunImpactRingMesh.visible = false;
-    this._gunImpactRingMesh.renderOrder = 10;
-    this._scene.add(this._gunImpactRingMesh);
+    // Delegated fixed-bore 30mm CCIP gun projection & crosshair aiming helper
+    this._gunProj = new GunProjection({ camera, scene, gunPipperEl, gunRangeEl });
+    this.leftMuzzlePos = this._gunProj.leftMuzzlePos;
+    this.rightMuzzlePos = this._gunProj.rightMuzzlePos;
+    this.ventralMuzzlePos = this._gunProj.ventralMuzzlePos;
+    this.heliForwardVec = this._gunProj.heliForwardVec;
   }
 
   resize(width, height) {
@@ -125,6 +94,7 @@ export class CameraController {
     this._viewportHeight = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this._gunProj.resize(width, height);
   }
 
   setCrashCamYaw(yaw) {
@@ -582,163 +552,26 @@ export class CameraController {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, 1 - Math.exp(-5 * dt));
       this.camera.updateProjectionMatrix();
     }
+    this.camera.updateMatrixWorld();
   }
 
-  /**
-   * Traces the fixed forward 30mm gun bore (no auto-lock) to compute the exact
-   * 3D impact point on terrain or targets plus the converged aim point.
-   */
   computeGunBoreProjection(airwolf, world, mission) {
-    airwolf.getWeaponMuzzles(
-      this.leftMuzzlePos,
-      this.rightMuzzlePos,
-      this.ventralMuzzlePos,
-      this.heliForwardVec
-    );
-    this._gunOriginPos.copy(this.leftMuzzlePos).add(this.rightMuzzlePos).multiplyScalar(0.5);
-
-    let terrainDist = -1;
-    let prevD = 0;
-    for (let d = 18; d <= GUN_MAX_RANGE; d += 18) {
-      this._raySamplePos.copy(this._gunOriginPos).addScaledVector(this.heliForwardVec, d);
-      const groundY = world.getGroundHeight(this._raySamplePos.x, this._raySamplePos.z);
-      if (this._raySamplePos.y <= groundY + 0.5) {
-        let lo = prevD;
-        let hi = d;
-        for (let k = 0; k < 4; k++) {
-          const mid = (lo + hi) * 0.5;
-          this._raySamplePos.copy(this._gunOriginPos).addScaledVector(this.heliForwardVec, mid);
-          if (this._raySamplePos.y <= world.getGroundHeight(this._raySamplePos.x, this._raySamplePos.z) + 0.5) {
-            hi = mid;
-          } else {
-            lo = mid;
-          }
-        }
-        terrainDist = hi;
-        break;
-      }
-      prevD = d;
-    }
-
-    const maxTargetCheck = terrainDist > 0 ? terrainDist : GUN_MAX_RANGE;
-    const targetDist = mission.raycastTargets(
-      this._gunOriginPos,
-      this.heliForwardVec,
-      maxTargetCheck,
-      5.0
-    );
-
-    if (targetDist > 0) {
-      this._gunImpactDist = targetDist;
-      this._gunImpactOnTarget = true;
-      this._gunImpactOnGround = true;
-    } else if (terrainDist > 0) {
-      this._gunImpactDist = terrainDist;
-      this._gunImpactOnTarget = false;
-      this._gunImpactOnGround = true;
-    } else {
-      this._gunImpactDist = GUN_CONVERGENCE_DIST;
-      this._gunImpactOnTarget = false;
-      this._gunImpactOnGround = false;
-    }
-
-    this._gunImpactWorldPos
-      .copy(this._gunOriginPos)
-      .addScaledVector(this.heliForwardVec, this._gunImpactDist);
-    const convergeDist = THREE.MathUtils.clamp(this._gunImpactDist, 140, GUN_CONVERGENCE_DIST);
-    this._gunBoreAimPoint.copy(this._gunOriginPos).addScaledVector(this.heliForwardVec, convergeDist);
-    return this._gunBoreAimPoint;
+    return this._gunProj.computeGunBoreProjection(airwolf, world, mission);
   }
 
   hideGunImpactProjection() {
-    this._gunImpactRingMesh.visible = false;
-    if (this._gunPipperEl && !this._gunPipperEl.classList.contains('is-hidden')) {
-      this._gunPipperEl.classList.add('is-hidden');
-    }
+    this._gunProj.hide();
   }
 
   updateGunImpactProjection(isActive, airwolf, world, mission) {
-    if (!isActive || airwolf.state.crashed || airwolf.state.inLair) {
-      this.hideGunImpactProjection();
-      return;
-    }
-
-    this.computeGunBoreProjection(airwolf, world, mission);
-
-    if (this._gunImpactOnGround) {
-      const gy = world.getGroundHeight(this._gunImpactWorldPos.x, this._gunImpactWorldPos.z);
-      this._gunImpactRingMesh.position.set(
-        this._gunImpactWorldPos.x,
-        Math.max(this._gunImpactWorldPos.y, gy + 0.35),
-        this._gunImpactWorldPos.z
-      );
-      const ringScale = THREE.MathUtils.clamp(0.7 + this._gunImpactDist / 260, 0.75, 2.8);
-      this._gunImpactRingMesh.scale.setScalar(ringScale);
-      this._gunImpactRingMat.color.setHex(this._gunImpactOnTarget ? 0xff4f42 : 0xffcf5c);
-      this._gunImpactRingMat.opacity = this._gunImpactOnTarget ? 0.92 : 0.68;
-      this._gunImpactRingMesh.visible = true;
-    } else {
-      this._gunImpactRingMesh.visible = false;
-    }
-
-    if (this._gunPipperEl) {
-      this.camera.updateMatrixWorld();
-      this._gunProjScreenPos.copy(this._gunImpactWorldPos).project(this.camera);
-      const inFront = this._gunProjScreenPos.z >= -1 && this._gunProjScreenPos.z <= 1;
-      const sx = (this._gunProjScreenPos.x * 0.5 + 0.5) * this._viewportWidth;
-      const sy = (-this._gunProjScreenPos.y * 0.5 + 0.5) * this._viewportHeight;
-      const onScreen =
-        inFront &&
-        sx >= 16 &&
-        sx <= this._viewportWidth - 16 &&
-        sy >= 16 &&
-        sy <= this._viewportHeight - 16;
-
-      if (onScreen) {
-        this._gunPipperEl.classList.remove('is-hidden');
-        this._gunPipperEl.classList.toggle('is-on-target', this._gunImpactOnTarget);
-        this._gunPipperEl.classList.toggle('is-airborne', !this._gunImpactOnGround);
-        this._gunPipperEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
-        if (this._gunRangeEl) {
-          const rangeText = this._gunImpactOnTarget
-            ? `TGT ${Math.round(this._gunImpactDist)}M`
-            : `${Math.round(this._gunImpactDist)}M`;
-          if (rangeText !== this._lastGunRangeText) {
-            this._lastGunRangeText = rangeText;
-            this._gunRangeEl.textContent = rangeText;
-          }
-        }
-      } else {
-        this._gunPipperEl.classList.add('is-hidden');
-      }
-    }
+    this._gunProj.update(isActive, airwolf, world, mission);
   }
 
   computeCrosshairAimPoint(lockedTarget, world) {
-    if (lockedTarget && !lockedTarget.destroyed) {
-      const aimY = lockedTarget.aimOffsetY ?? 2.0;
-      this._aimTargetPoint.set(
-        lockedTarget.position.x,
-        lockedTarget.position.y + aimY,
-        lockedTarget.position.z
-      );
-      return this._aimTargetPoint;
-    }
-    this.camera.getWorldDirection(this._camAimDir);
-    for (let d = 140; d <= 680; d += 20) {
-      this._raySamplePos.copy(this.camera.position).addScaledVector(this._camAimDir, d);
-      if (this._raySamplePos.y <= world.getGroundHeight(this._raySamplePos.x, this._raySamplePos.z) + 1.0) {
-        this._aimTargetPoint.copy(this._raySamplePos);
-        return this._aimTargetPoint;
-      }
-    }
-    this._aimTargetPoint.copy(this.camera.position).addScaledVector(this._camAimDir, 520);
-    return this._aimTargetPoint;
+    return this._gunProj.computeCrosshairAimPoint(lockedTarget, world);
   }
 
   dispose() {
-    this._scene.remove(this._gunImpactRingMesh);
-    this._gunImpactRingGeo.dispose();
-    this._gunImpactRingMat.dispose();
+    this._gunProj.dispose();
   }
 }

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { updateAerialFogCamera } from '../aerialFog.js';
 import { MOON_DIRECTION } from '../sky.js';
+import { smoothstep } from '../worldUtils.js';
 
 export const DEFAULT_LANDSCAPE_ID = 'desert';
 
@@ -12,6 +14,7 @@ export const LANDSCAPES = {
   desert: {
     id: 'desert',
     name: 'Monument Valley',
+    hasLair: true,
     env: {
       stops: [
         [0.0, '#1e1138'],
@@ -29,6 +32,7 @@ export const LANDSCAPES = {
     id: 'desert_night',
     name: 'Monument Valley · Night',
     isNight: true,
+    hasLair: true,
     env: {
       stops: [
         [0.0, '#01030b'],
@@ -45,6 +49,7 @@ export const LANDSCAPES = {
   lake: {
     id: 'lake',
     name: 'Lake Hemet',
+    hasLair: false,
     env: {
       stops: [
         [0.0, '#143264'],
@@ -78,7 +83,23 @@ const LAIR_HEMI_GND = new THREE.Color(0x020408);
 const LAIR_FOG_COLOR = new THREE.Color(0x040914);
 const LAIR_FOG_DENSITY = 0.0115;
 
-function buildOutdoorEnvRT(renderer, envDesc, sunDirection) {
+const STRAT_FOG_DAY = new THREE.Color(0x0c1632);
+const STRAT_FOG_NIGHT = new THREE.Color(0x030714);
+const STRAT_FOG_DENSITY = 0.00009;
+
+const LAIR_ENV_STOPS = [
+  [0.0, '#183760'],
+  [0.28, '#0b1c36'],
+  [0.52, '#03060c'],
+  [0.82, '#040303'],
+  [1.0, '#120d08'],
+];
+
+/**
+ * Unified PMREM gradient-dome + highlight-spot environment generator used for
+ * both outdoor landscapes and the Airwolf volcano lair.
+ */
+function buildGradientEnvRT(renderer, stops, spots) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
 
@@ -88,9 +109,8 @@ function buildOutdoorEnvRT(renderer, envDesc, sunDirection) {
   skyCanvas.height = 128;
   const ctx = skyCanvas.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, skyCanvas.height);
-  for (let i = 0; i < envDesc.stops.length; i++) {
-    const [offset, color] = envDesc.stops[i];
-    grad.addColorStop(offset, color);
+  for (let i = 0; i < stops.length; i++) {
+    grad.addColorStop(stops[i][0], stops[i][1]);
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, skyCanvas.width, skyCanvas.height);
@@ -100,73 +120,49 @@ function buildOutdoorEnvRT(renderer, envDesc, sunDirection) {
   const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide });
   envScene.add(new THREE.Mesh(skyGeo, skyMat));
 
-  const spotRadius = envDesc.sunSpotRadius || 2.6;
-  const [sr, sg, sb] = envDesc.sunSpotColor || [4.5, 2.3, 0.95];
-  const sunSpotGeo = new THREE.SphereGeometry(spotRadius, 16, 12);
-  const sunSpotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(sr, sg, sb) });
-  const sunSpot = new THREE.Mesh(sunSpotGeo, sunSpotMat);
-  sunSpot.position.copy(sunDirection).multiplyScalar(18);
-  envScene.add(sunSpot);
+  const spotDisposables = [];
+  for (let i = 0; i < spots.length; i++) {
+    const s = spots[i];
+    const geo = new THREE.SphereGeometry(s.radius, s.wSegs || 16, s.hSegs || 12);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(s.color[0], s.color[1], s.color[2]),
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(s.pos[0], s.pos[1], s.pos[2]);
+    envScene.add(mesh);
+    spotDisposables.push(geo, mat);
+  }
 
   const rt = pmrem.fromScene(envScene, 0.04);
 
   skyGeo.dispose();
   skyMat.dispose();
   skyTex.dispose();
-  sunSpotGeo.dispose();
-  sunSpotMat.dispose();
+  for (let i = 0; i < spotDisposables.length; i++) {
+    spotDisposables[i].dispose();
+  }
   pmrem.dispose();
 
   return rt;
 }
 
+function buildOutdoorEnvRT(renderer, envDesc, sunDirection) {
+  const spotRadius = envDesc.sunSpotRadius || 2.6;
+  const spotColor = envDesc.sunSpotColor || [4.5, 2.3, 0.95];
+  return buildGradientEnvRT(renderer, envDesc.stops, [
+    {
+      radius: spotRadius,
+      color: spotColor,
+      pos: [sunDirection.x * 18, sunDirection.y * 18, sunDirection.z * 18],
+    },
+  ]);
+}
+
 function buildLairEnvRT(renderer) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const lairScene = new THREE.Scene();
-
-  const skyGeo = new THREE.SphereGeometry(20, 24, 16);
-  const lairCanvas = document.createElement('canvas');
-  lairCanvas.width = 16;
-  lairCanvas.height = 128;
-  const lCtx = lairCanvas.getContext('2d');
-  const lGrad = lCtx.createLinearGradient(0, 0, 0, lairCanvas.height);
-  lGrad.addColorStop(0.0, '#183760');
-  lGrad.addColorStop(0.28, '#0b1c36');
-  lGrad.addColorStop(0.52, '#03060c');
-  lGrad.addColorStop(0.82, '#040303');
-  lGrad.addColorStop(1.0, '#120d08');
-  lCtx.fillStyle = lGrad;
-  lCtx.fillRect(0, 0, lairCanvas.width, lairCanvas.height);
-
-  const lairTex = new THREE.CanvasTexture(lairCanvas);
-  lairTex.colorSpace = THREE.SRGBColorSpace;
-  const lairMat = new THREE.MeshBasicMaterial({ map: lairTex, side: THREE.BackSide });
-  lairScene.add(new THREE.Mesh(skyGeo, lairMat));
-
-  const lairSpotGeo = new THREE.SphereGeometry(3.2, 16, 12);
-  const lairSpotMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(6.2, 6.8, 7.6) });
-  const lairSpot = new THREE.Mesh(lairSpotGeo, lairSpotMat);
-  lairSpot.position.set(0, 18, 0);
-  lairScene.add(lairSpot);
-
-  const floorBounceGeo = new THREE.SphereGeometry(3.8, 12, 10);
-  const floorBounceMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.65, 0.48, 0.3) });
-  const floorBounce = new THREE.Mesh(floorBounceGeo, floorBounceMat);
-  floorBounce.position.set(0, -18, 0);
-  lairScene.add(floorBounce);
-
-  const lairRT = pmrem.fromScene(lairScene, 0.04);
-
-  skyGeo.dispose();
-  lairMat.dispose();
-  lairTex.dispose();
-  lairSpotGeo.dispose();
-  lairSpotMat.dispose();
-  floorBounceGeo.dispose();
-  floorBounceMat.dispose();
-  pmrem.dispose();
-
-  return lairRT;
+  return buildGradientEnvRT(renderer, LAIR_ENV_STOPS, [
+    { radius: 3.2, color: [6.2, 6.8, 7.6], pos: [0, 18, 0] },
+    { radius: 3.8, wSegs: 12, hSegs: 10, color: [0.65, 0.48, 0.3], pos: [0, -18, 0] },
+  ]);
 }
 
 const SLAS_HEMI_SKY = new THREE.Color(0x70e07c);
@@ -179,7 +175,8 @@ const DEFAULT_RIM_COLOR = 0x76b0ff;
 
 /**
  * Manages active landscape lifecycle, lazy PMREM environment caching,
- * outdoor-to-lair lighting blends, night SLAS lighting, and ground height queries.
+ * outdoor-to-lair & stratospheric lighting/fog blends, night SLAS lighting,
+ * and ground height queries.
  */
 export function createWorldManager({ scene, renderer, sunDirection }) {
   const hemiLight = new THREE.HemisphereLight(0xffb884, 0x3a1c2d, 0.95);
@@ -228,7 +225,7 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
       return { world: activeWorld, changed: false };
     }
 
-    if (!lairRT) {
+    if (desc.hasLair !== false && !lairRT) {
       lairRT = buildLairEnvRT(renderer);
       if (!scene.environment) {
         scene.environment = lairRT.texture;
@@ -236,7 +233,10 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
       }
     }
     if (!outdoorEnvRTs.has(desc.id)) {
-      outdoorEnvRTs.set(desc.id, buildOutdoorEnvRT(renderer, desc.env, desc.isNight ? MOON_DIRECTION : sunDirection));
+      outdoorEnvRTs.set(
+        desc.id,
+        buildOutdoorEnvRT(renderer, desc.env, desc.isNight ? MOON_DIRECTION : sunDirection)
+      );
     }
 
     if (activeWorld) {
@@ -255,7 +255,7 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
     return { world: activeWorld, changed: true };
   }
 
-  function updateLighting(pos, inLair, dt, slasActive = false) {
+  function updateLighting(pos, inLair, dt, slasActive = false, cameraY = pos.y) {
     if (!activeWorld) return;
     lightClock += dt;
 
@@ -288,13 +288,20 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
     const outHemiInt = THREE.MathUtils.lerp(baseHemiInt, 1.85, effSlas);
     const outSunInt = THREE.MathUtils.lerp(baseSunInt, 2.3, effSlas);
     const outRimInt = THREE.MathUtils.lerp(baseRimInt, 1.0, effSlas);
-    const outFogDensity = THREE.MathUtils.lerp(baseFogDensity, 0.00074, effSlas);
+    let outFogDensity = THREE.MathUtils.lerp(baseFogDensity, 0.00074, effSlas);
 
     _outHemiSky.lerp(SLAS_HEMI_SKY, effSlas);
     _outHemiGnd.lerp(SLAS_HEMI_GND, effSlas);
     _outSunColor.lerp(SLAS_SUN_COLOR, effSlas);
     _outRimColor.lerp(SLAS_RIM_COLOR, effSlas);
     _outFogColor.lerp(SLAS_FOG_COLOR, effSlas);
+
+    // Stratospheric thinning & deep-blue shift (unified single owner of scene.fog)
+    const stratNorm = effSlas < 0.001 ? smoothstep(900, 5100, pos.y) : 0;
+    if (stratNorm > 0) {
+      outFogDensity = outFogDensity * (1 - stratNorm) + STRAT_FOG_DENSITY * stratNorm;
+      _outFogColor.lerp(activeWorld.isNight ? STRAT_FOG_NIGHT : STRAT_FOG_DAY, stratNorm);
+    }
 
     hemiLight.intensity = THREE.MathUtils.lerp(outHemiInt, 0.06, lairDepth);
     hemiLight.color.copy(_outHemiSky).lerp(LAIR_HEMI_SKY, lairDepth);
@@ -310,9 +317,10 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
     }
     activeWorld.setAerialFogMix(1 - lairDepth);
     activeWorld.setSlasMix?.(effSlas);
+    updateAerialFogCamera(activeWorld.aerialFogUniforms, cameraY);
 
     const outdoorRT = outdoorEnvRTs.get(activeId);
-    const useLairEnv = lairDepth > 0.45 || !outdoorRT;
+    const useLairEnv = (lairDepth > 0.45 && Boolean(lairRT)) || !outdoorRT;
     const targetEnv = useLairEnv ? lairRT?.texture : outdoorRT.texture;
     if (targetEnv && scene.environment !== targetEnv) {
       scene.environment = targetEnv;
@@ -350,9 +358,14 @@ export function createWorldManager({ scene, renderer, sunDirection }) {
       activeWorld = null;
     }
     activeId = null;
+    scene.environment = null;
+    scene.fog = null;
     scene.remove(hemiLight);
     scene.remove(sunLight);
     scene.remove(rimLight);
+    hemiLight.dispose();
+    sunLight.dispose();
+    rimLight.dispose();
     if (lairRT) {
       lairRT.dispose();
       lairRT = null;

@@ -26,37 +26,8 @@ export const config = {
   emergePrompt: 'FREE FLIGHT // CANYON RECON — WEAPONS HOT · PRESS ESC FOR MENU',
 };
 
-const EMPTY_TARGETS = [];
+import { createReconController } from './reconBase.js';
 
 export async function createController(ctx) {
-  return {
-    reset() {
-      ctx.state.totalTargets = 0;
-      ctx.state.remainingTargets = 0;
-      ctx.state.targetLabel = config.targetLabel;
-    },
-    getTargets() {
-      return EMPTY_TARGETS;
-    },
-    isCombatActive() {
-      return false;
-    },
-    update() {},
-    onTargetDamage() {},
-    formatOnScreenLabel(_target, distM) {
-      return `${distM}M`;
-    },
-    formatOffScreenLabel(groupKey, _target, distM) {
-      return `${groupKey} ${distM}M`;
-    },
-    fillHudMetrics(out) {
-      out.targetCountText = '--';
-      out.targetTotalText = 'RECON';
-      out.statusText = 'RECON  ';
-      out.completeSubtitle = '';
-      out.completeStats = '';
-      out.retryLabel = config.retryLabel;
-    },
-    dispose() {},
-  };
+  return createReconController(ctx, config);
 }

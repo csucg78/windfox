@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { MAX_TERRAIN_OBSTACLE_Y } from '../core/constants.js';
+import { createTargetLockTracker } from './targetLock.js';
 
-export const CANNON_COOLDOWN = 0.1035; // ~9.66 rounds/sec (580 RPM)
-export const MISSILE_COOLDOWN = 1.25;
-export const SALVO_COOLDOWN = 1.05;
-export const CANNON_SPEED = 360;
-export const MISSILE_SPEED = 230;
-export const ROCKET_SPEED = 195;
+const CANNON_COOLDOWN = 0.1035; // ~9.66 rounds/sec (580 RPM)
+const MISSILE_COOLDOWN = 1.25;
+const SALVO_COOLDOWN = 1.05;
+const CANNON_SPEED = 360;
+const MISSILE_SPEED = 230;
+const ROCKET_SPEED = 195;
 export const ENEMY_FLAK_SPEED = 290;
+
+const UNIT_SCALE = new THREE.Vector3(1, 1, 1);
 
 function closestDistSqSegmentToPoint(a, b, p, scratchAB, scratchAP) {
   scratchAB.subVectors(b, a);
@@ -72,40 +75,52 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
   const rocketConeMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
 
   const activeProjectiles = [];
+  const CANNON_POOL_SIZE = 42;
+  const FLAK_POOL_SIZE = 36;
 
-  const cannonPool = Array.from({ length: 42 }, () => {
-    const mesh = new THREE.Mesh(tracerGeo, tracerMat);
-    mesh.visible = false;
-    weaponsRoot.add(mesh);
-    return {
-      type: 'cannon',
-      mesh,
-      prevPos: new THREE.Vector3(),
-      velocity: new THREE.Vector3(),
-      age: 0,
-      maxAge: 1.8,
-      target: null,
-      smokeTimer: 0,
-      active: false,
-    };
-  });
+  // Batch all 42 chain-gun tracers + 36 AA flak tracers into 2 InstancedMeshes (78 draw calls -> 0..2)
+  const cannonInstMesh = new THREE.InstancedMesh(tracerGeo, tracerMat, CANNON_POOL_SIZE);
+  cannonInstMesh.count = 0;
+  cannonInstMesh.frustumCulled = false;
+  weaponsRoot.add(cannonInstMesh);
 
-  const enemyFlakPool = Array.from({ length: 36 }, () => {
-    const mesh = new THREE.Mesh(flakGeo, flakMat);
-    mesh.visible = false;
-    weaponsRoot.add(mesh);
-    return {
-      type: 'enemy',
-      mesh,
-      prevPos: new THREE.Vector3(),
-      velocity: new THREE.Vector3(),
-      age: 0,
-      maxAge: 2.8,
-      target: null,
-      smokeTimer: 0,
-      active: false,
-    };
-  });
+  const flakInstMesh = new THREE.InstancedMesh(flakGeo, flakMat, FLAK_POOL_SIZE);
+  flakInstMesh.count = 0;
+  flakInstMesh.frustumCulled = false;
+  weaponsRoot.add(flakInstMesh);
+
+  const _instDummy = new THREE.Object3D();
+  const _instMat = new THREE.Matrix4();
+
+  const cannonPool = Array.from({ length: CANNON_POOL_SIZE }, () => ({
+    type: 'cannon',
+    instanced: true,
+    mesh: null,
+    pos: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+    prevPos: new THREE.Vector3(),
+    velocity: new THREE.Vector3(),
+    age: 0,
+    maxAge: 1.8,
+    target: null,
+    smokeTimer: 0,
+    active: false,
+  }));
+
+  const enemyFlakPool = Array.from({ length: FLAK_POOL_SIZE }, () => ({
+    type: 'enemy',
+    instanced: true,
+    mesh: null,
+    pos: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+    prevPos: new THREE.Vector3(),
+    velocity: new THREE.Vector3(),
+    age: 0,
+    maxAge: 2.8,
+    target: null,
+    smokeTimer: 0,
+    active: false,
+  }));
 
   const rocketPool = Array.from({ length: 20 }, () => {
     const rocketGroup = new THREE.Group();
@@ -180,19 +195,16 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
     return proj;
   }
 
+  const lockTracker = createTargetLockTracker(audio);
   let gunHeat = 0;
   let gunOverheated = false;
-  let lockProgress = 0;
   let cannonCooldown = 0;
   let missileCooldown = 0;
   let salvoCooldown = 0;
   let salvoRemaining = 0;
   let salvoTimer = 0;
   let salvoTubeIdx = 0;
-  let lockToneTimer = 0;
   let barrelToggle = false;
-  let lockingTarget = null;
-  let currentLockedTarget = null;
 
   const salvoAimPoint = new THREE.Vector3();
   const salvoForward = new THREE.Vector3();
@@ -201,7 +213,6 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
   const _tmpAB = new THREE.Vector3();
   const _tmpAP = new THREE.Vector3();
   const _tmpNext = new THREE.Vector3();
-  const _camForward = new THREE.Vector3();
   const _salvoLeft = new THREE.Vector3();
   const _salvoRight = new THREE.Vector3();
   const _salvoVentral = new THREE.Vector3();
@@ -227,9 +238,10 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
     dir.normalize();
 
     const proj = acquireProjectile(cannonPool);
-    proj.mesh.position.copy(muzzlePos);
-    proj.mesh.lookAt(muzzlePos.x + dir.x * 10, muzzlePos.y + dir.y * 10, muzzlePos.z + dir.z * 10);
-    proj.mesh.visible = true;
+    proj.pos.copy(muzzlePos);
+    _instDummy.position.copy(muzzlePos);
+    _instDummy.lookAt(muzzlePos.x + dir.x * 10, muzzlePos.y + dir.y * 10, muzzlePos.z + dir.z * 10);
+    proj.quat.copy(_instDummy.quaternion);
     proj.prevPos.copy(muzzlePos);
     proj.velocity.copy(dir).multiplyScalar(CANNON_SPEED);
     proj.age = 0;
@@ -275,11 +287,12 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
   }
 
   function fireMissile(ventralPos, aimPoint, lockedTarget, forwardDir) {
+    const activeLock = lockTracker.getLockedTarget();
     const chosenTarget =
       lockedTarget && !lockedTarget.destroyed
         ? lockedTarget
-        : currentLockedTarget && !currentLockedTarget.destroyed
-          ? currentLockedTarget
+        : activeLock && !activeLock.destroyed
+          ? activeLock
           : null;
 
     if (chosenTarget) {
@@ -330,85 +343,16 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
 
   function fireEnemyFlak(muzzleX, muzzleY, muzzleZ, dirX, dirY, dirZ) {
     const flak = acquireProjectile(enemyFlakPool);
-    flak.mesh.position.set(muzzleX, muzzleY, muzzleZ);
-    flak.mesh.lookAt(muzzleX + dirX * 10, muzzleY + dirY * 10, muzzleZ + dirZ * 10);
-    flak.mesh.visible = true;
+    flak.pos.set(muzzleX, muzzleY, muzzleZ);
+    _instDummy.position.set(muzzleX, muzzleY, muzzleZ);
+    _instDummy.lookAt(muzzleX + dirX * 10, muzzleY + dirY * 10, muzzleZ + dirZ * 10);
+    flak.quat.copy(_instDummy.quaternion);
     flak.prevPos.set(muzzleX, muzzleY, muzzleZ);
     flak.velocity.set(dirX, dirY, dirZ).multiplyScalar(ENEMY_FLAK_SPEED);
     flak.age = 0;
     flak.maxAge = 2.9;
     flak.target = null;
-    vfx.spawnMuzzleFlash(flak.mesh.position);
-  }
-
-  function updateTargetLock(camera, dt, targets, lockAllowed) {
-    if (!lockAllowed || !camera || !targets || targets.length === 0) {
-      lockingTarget = null;
-      currentLockedTarget = null;
-      lockProgress = 0;
-      return;
-    }
-
-    camera.getWorldDirection(_camForward);
-    let bestTarget = null;
-    let bestScore = Infinity;
-    const minCos = Math.cos((11 * Math.PI) / 180);
-
-    for (let i = 0; i < targets.length; i++) {
-      const target = targets[i];
-      if (target.destroyed || target.nonLockable) continue;
-      const yOff = target.targetYOffset || 2.0;
-      _tmpTarget
-        .set(target.position.x, target.position.y + yOff, target.position.z)
-        .sub(camera.position);
-      const dist = _tmpTarget.length();
-      const maxLockDist = target.isBalloon ? 2400 : 1350;
-      if (dist > maxLockDist || dist < 1) continue;
-      _tmpTarget.divideScalar(dist);
-      const cosAngle = _tmpTarget.dot(_camForward);
-      const targetMinCos = target.isBalloon ? Math.cos((16 * Math.PI) / 180) : minCos;
-      if (cosAngle >= targetMinCos) {
-        const anglePenalty = (1 - cosAngle) * 3000;
-        const score = dist + anglePenalty;
-        if (score < bestScore) {
-          bestScore = score;
-          bestTarget = target;
-        }
-      }
-    }
-
-    if (!bestTarget) {
-      lockingTarget = null;
-      currentLockedTarget = null;
-      lockProgress = 0;
-      return;
-    }
-
-    if (bestTarget !== lockingTarget) {
-      lockingTarget = bestTarget;
-      currentLockedTarget = null;
-      lockProgress = 0.05;
-    } else {
-      const prevLocked = lockProgress >= 1;
-      lockProgress = Math.min(1, lockProgress + dt / 0.55);
-      if (lockProgress >= 1) {
-        currentLockedTarget = lockingTarget;
-        if (!prevLocked && audio && typeof audio.playLockTone === 'function') {
-          audio.playLockTone(true);
-        }
-      } else if (lockToneTimer <= 0) {
-        lockToneTimer = 0.22;
-        if (audio && typeof audio.playLockTone === 'function') {
-          audio.playLockTone(false);
-        }
-      }
-    }
-  }
-
-  function clearLock() {
-    lockingTarget = null;
-    currentLockedTarget = null;
-    lockProgress = 0;
+    vfx.spawnMuzzleFlash(flak.pos);
   }
 
   function update(
@@ -430,7 +374,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
     }
     if (missileCooldown > 0) missileCooldown = Math.max(0, missileCooldown - dt);
     if (salvoCooldown > 0) salvoCooldown = Math.max(0, salvoCooldown - dt);
-    if (lockToneTimer > 0) lockToneTimer = Math.max(0, lockToneTimer - dt);
+    lockTracker.tickCooldown(dt);
 
     if (gunHeat > 0) {
       gunHeat = Math.max(0, gunHeat - 0.42 * dt);
@@ -460,10 +404,14 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
 
     const playerPos = heliState.position;
 
+    let cannonInstCount = 0;
+    let flakInstCount = 0;
+
     for (let i = activeProjectiles.length - 1; i >= 0; i--) {
       const proj = activeProjectiles[i];
+      const curPos = proj.instanced ? proj.pos : proj.mesh.position;
       proj.age += dt;
-      proj.prevPos.copy(proj.mesh.position);
+      proj.prevPos.copy(curPos);
 
       if (proj.type === 'missile') {
         if (proj.age >= 0.15) {
@@ -526,7 +474,7 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
         }
       }
 
-      _tmpNext.copy(proj.mesh.position).addScaledVector(proj.velocity, dt);
+      _tmpNext.copy(curPos).addScaledVector(proj.velocity, dt);
       let hit = false;
 
       if (proj.type === 'enemy') {
@@ -635,65 +583,62 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
 
       if (hit || proj.age >= proj.maxAge) {
         proj.active = false;
-        proj.mesh.visible = false;
+        if (proj.mesh) proj.mesh.visible = false;
         const lastProj = activeProjectiles.pop();
         if (i < activeProjectiles.length) {
           activeProjectiles[i] = lastProj;
         }
       } else {
-        proj.mesh.position.copy(_tmpNext);
+        curPos.copy(_tmpNext);
+        if (proj.instanced) {
+          _instMat.compose(proj.pos, proj.quat, UNIT_SCALE);
+          if (proj.type === 'cannon') {
+            cannonInstMesh.setMatrixAt(cannonInstCount++, _instMat);
+          } else {
+            flakInstMesh.setMatrixAt(flakInstCount++, _instMat);
+          }
+        }
       }
     }
 
-    updateTargetLock(camera, dt, targets, combatActive);
-  }
-
-  function raycastTargets(origin, dir, targets, maxDist = 760, hitRadius = 5.0) {
-    if (!targets || targets.length === 0) return -1;
-    let bestT = Infinity;
-    for (let i = 0; i < targets.length; i++) {
-      const target = targets[i];
-      if (target.destroyed || target.nonLockable) continue;
-      const yOff = target.targetYOffset || 1.8;
-      const effR = target.hitRadius ? Math.max(hitRadius, target.hitRadius) : hitRadius;
-      const ocX = target.position.x - origin.x;
-      const ocY = target.position.y + yOff - origin.y;
-      const ocZ = target.position.z - origin.z;
-      const proj = ocX * dir.x + ocY * dir.y + ocZ * dir.z;
-      if (proj < 12 || proj > maxDist || proj >= bestT) continue;
-      const dSq = ocX * ocX + ocY * ocY + ocZ * ocZ - proj * proj;
-      if (dSq <= effR * effR) {
-        bestT = proj;
-      }
+    if (cannonInstCount > 0) {
+      cannonInstMesh.instanceMatrix.needsUpdate = true;
     }
-    return bestT < Infinity ? bestT : -1;
+    cannonInstMesh.count = cannonInstCount;
+    if (flakInstCount > 0) {
+      flakInstMesh.instanceMatrix.needsUpdate = true;
+    }
+    flakInstMesh.count = flakInstCount;
+
+    lockTracker.update(camera, dt, targets, combatActive);
   }
 
   function reset() {
     for (let i = 0; i < activeProjectiles.length; i++) {
       const proj = activeProjectiles[i];
       proj.active = false;
-      proj.mesh.visible = false;
+      if (proj.mesh) proj.mesh.visible = false;
     }
     activeProjectiles.length = 0;
-    lockingTarget = null;
-    currentLockedTarget = null;
+    cannonInstMesh.count = 0;
+    flakInstMesh.count = 0;
+    lockTracker.clear();
     cannonCooldown = 0;
     missileCooldown = 0;
     salvoCooldown = 0;
     salvoRemaining = 0;
     salvoTimer = 0;
     salvoTubeIdx = 0;
-    lockToneTimer = 0;
     barrelToggle = false;
     gunHeat = 0;
     gunOverheated = false;
-    lockProgress = 0;
   }
 
   function dispose() {
     reset();
     scene.remove(weaponsRoot);
+    cannonInstMesh.dispose();
+    flakInstMesh.dispose();
     tracerGeo.dispose();
     tracerMat.dispose();
     flakGeo.dispose();
@@ -720,11 +665,12 @@ export function createWeaponSystem({ scene, getGroundHeight, vfx, audio }) {
       if (cannonCooldown < 0) cannonCooldown = 0;
     },
     getGunHeat: () => gunHeat,
-    getLockProgress: () => lockProgress,
-    getLockedTarget: () => currentLockedTarget,
-    getLockingTarget: () => lockingTarget,
-    clearLock,
-    raycastTargets,
+    getLockProgress: () => lockTracker.getLockProgress(),
+    getLockedTarget: () => lockTracker.getLockedTarget(),
+    getLockingTarget: () => lockTracker.getLockingTarget(),
+    clearLock: () => lockTracker.clear(),
+    raycastTargets: (origin, dir, targets, maxDist, hitRadius) =>
+      lockTracker.raycastTargets(origin, dir, targets, maxDist, hitRadius),
     update,
     reset,
     dispose,

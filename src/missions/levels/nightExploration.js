@@ -26,42 +26,27 @@ export const config = {
   emergePrompt: 'NIGHT CANYON AIRSPACE — PRESS [N] TO ENGAGE SLAS STARLIGHT NIGHT MODE',
 };
 
-const EMPTY_TARGETS = [];
+import { createReconController } from './reconBase.js';
 
 export async function createController(ctx) {
   let slasOn = false;
+  const hudTexts = { targetTotalText: 'DARK', statusText: 'NIGHT  ' };
 
-  return {
-    reset() {
-      slasOn = false;
-      ctx.state.totalTargets = 0;
-      ctx.state.remainingTargets = 0;
-      ctx.state.targetLabel = config.targetLabel;
-    },
-    getTargets() {
-      return EMPTY_TARGETS;
-    },
-    isCombatActive() {
-      return false;
-    },
-    update(_dt, heliState) {
+  const base = createReconController(ctx, config, {
+    onUpdate(_dt, heliState) {
       slasOn = Boolean(heliState?.slasActive);
     },
-    onTargetDamage() {},
-    formatOnScreenLabel(_target, distM) {
-      return `${distM}M`;
+    getHudTexts() {
+      hudTexts.targetTotalText = slasOn ? 'SLAS' : 'DARK';
+      hudTexts.statusText = slasOn ? 'SLAS ON' : 'NIGHT  ';
+      return hudTexts;
     },
-    formatOffScreenLabel(groupKey, _target, distM) {
-      return `${groupKey} ${distM}M`;
-    },
-    fillHudMetrics(out) {
-      out.targetCountText = '--';
-      out.targetTotalText = slasOn ? 'SLAS' : 'DARK';
-      out.statusText = slasOn ? 'SLAS ON' : 'NIGHT  ';
-      out.completeSubtitle = '';
-      out.completeStats = '';
-      out.retryLabel = config.retryLabel;
-    },
-    dispose() {},
+  });
+
+  const baseReset = base.reset;
+  base.reset = () => {
+    slasOn = false;
+    baseReset();
   };
+  return base;
 }

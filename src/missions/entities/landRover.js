@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { ASSETS } from '../../core/constants.js';
 import {
   cloneGltfSceneWithMaterials,
-  createRadialShadowTexture,
   disposeObject3D,
   loadGltfCached,
 } from '../../core/assets.js';
 import { sampleCanyonCenterX } from '../../world/terrain.js';
+import { createGroundContactShadow } from './groundVehicleUtils.js';
 
 const WHEEL_RADIUS = 0.445;
 const CRUISE_SPEED = 5.5;
@@ -57,27 +57,11 @@ export function createLandRoverEnemy(parentGroup, getGroundHeight) {
   root.visible = false;
   parentGroup.add(root);
 
-  const shadowGeo = new THREE.PlaneGeometry(3.1, 5.4);
-  shadowGeo.rotateX(-Math.PI / 2);
-  const shadowTex = createRadialShadowTexture({
-    size: 128,
-    innerRadius: 14,
-    outerRadius: 60,
-    stops: [
-      [0, 'rgba(10, 7, 5, 0.72)'],
-      [0.6, 'rgba(10, 7, 5, 0.42)'],
-      [1, 'rgba(10, 7, 5, 0.0)'],
-    ],
-  });
-  const shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  const contactShadow = new THREE.Mesh(shadowGeo, shadowMat);
+  const { mesh: contactShadow, geo: shadowGeo, mat: shadowMat } = createGroundContactShadow(
+    3.1,
+    5.4,
+    0.72
+  );
   contactShadow.position.y = 0.06;
   root.add(contactShadow);
 
@@ -276,7 +260,6 @@ export function createLandRoverEnemy(parentGroup, getGroundHeight) {
     parentGroup.remove(root);
     shadowGeo.dispose();
     shadowMat.dispose();
-    shadowTex.dispose();
     if (loadedModel) {
       disposeObject3D(loadedModel, {
         disposeGeometries: false,

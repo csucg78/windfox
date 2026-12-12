@@ -48,11 +48,7 @@ export class CombatSfx {
   _decodeChaingunSamples(ctx) {
     for (let i = 0; i < CHAINGUN_SAMPLE_URLS.length; i++) {
       this.engine
-        .fetchBytes(CHAINGUN_SAMPLE_URLS[i])
-        .then((buf) => {
-          if (!buf || this.engine.ctx !== ctx) return null;
-          return ctx.decodeAudioData(buf.slice(0));
-        })
+        .decodeSample(CHAINGUN_SAMPLE_URLS[i], ctx)
         .then((decoded) => {
           if (!decoded || this.engine.ctx !== ctx) return;
           const ch = decoded.getChannelData(0);
@@ -72,11 +68,7 @@ export class CombatSfx {
   _decodeRocketSamples(ctx) {
     for (let i = 0; i < ROCKET_SAMPLE_URLS.length; i++) {
       this.engine
-        .fetchBytes(ROCKET_SAMPLE_URLS[i])
-        .then((buf) => {
-          if (!buf || this.engine.ctx !== ctx) return null;
-          return ctx.decodeAudioData(buf.slice(0));
-        })
+        .decodeSample(ROCKET_SAMPLE_URLS[i], ctx)
         .then((decoded) => {
           if (decoded && this.engine.ctx === ctx) {
             this._rocketBuffers[i] = decoded;
@@ -192,25 +184,13 @@ export class CombatSfx {
     if (pickedIdx < 0) return false;
 
     this._rocketIndex = (pickedIdx + 1) % len;
-    const ctx = this.engine.ctx;
-    const now = ctx.currentTime + 0.002;
-    const src = ctx.createBufferSource();
-    src.buffer = this._rocketBuffers[pickedIdx];
-    src.playbackRate.value = playbackRate;
-    const gain = ctx.createGain();
-    gain.gain.value = gainPeak;
-    src.connect(gain);
-    gain.connect(this.engine.buses.sfxBus);
-    src.onended = () => {
-      try {
-        src.disconnect();
-        gain.disconnect();
-      } catch {
-        // Ignore
-      }
-    };
-    src.start(now);
-    return true;
+    return Boolean(
+      this.engine.playOneShot(this._rocketBuffers[pickedIdx], {
+        gainPeak,
+        playbackRate,
+        bus: this.engine.buses.sfxBus,
+      })
+    );
   }
 
   playCannonShot() {

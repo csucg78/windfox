@@ -92,14 +92,21 @@ export function createChunkStreamer({
       }
 
       if (!immediate && pendingQueue.length > 1) {
-        pendingQueue.sort((a, b) => a.distSq - b.distSq);
+        for (let i = 0; i < pendingQueue.length; i++) {
+          const item = pendingQueue[i];
+          const ddx = item.cx - pcx;
+          const ddz = item.cz - pcz;
+          item.distSq = ddx * ddx + ddz * ddz;
+        }
+        // Sort descending so nearest chunk sits at tail for O(1) pop()
+        pendingQueue.sort((a, b) => b.distSq - a.distSq);
       }
     }
 
     if (!immediate && pendingQueue.length > 0) {
       const budget = Math.min(MAX_CHUNKS_PER_FRAME, pendingQueue.length);
       for (let i = 0; i < budget; i++) {
-        const next = pendingQueue.shift();
+        const next = pendingQueue.pop();
         pendingKeys.delete(next.key);
         const mesh = acquireChunkMesh();
         populateChunk(mesh, next.cx, next.cz);

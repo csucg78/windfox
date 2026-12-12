@@ -49,10 +49,15 @@ export class HeliSynth {
     this._lastExtRate = -1;
     this._lastExtShelfGain = -999;
     this._lastExtLpfFreq = -1;
+    this._lastBladeHz = -1;
+    this._lastExtSlapMod = -1;
+    this._lastJetLevel = -1;
+    this._fallbackSynth = null;
+    this._fallbackLoading = false;
     this._paramAccum = 0;
     this._forceParamSync = true;
 
-    engine.onGraphBuilt((ctx, buses, noiseBuffers) => {
+    engine.onFlightActivated((ctx, buses, noiseBuffers) => {
       this._buildSynthGraph(ctx, buses, noiseBuffers);
     });
   }
@@ -71,15 +76,33 @@ export class HeliSynth {
     this._lastExtRate = -1;
     this._lastExtShelfGain = -999;
     this._lastExtLpfFreq = -1;
+    this._lastBladeHz = -1;
+    this._lastExtSlapMod = -1;
+    this._lastJetLevel = -1;
     this._forceParamSync = true;
   }
 
-  _buildSynthGraph(ctx, buses, { brownBuffer, pinkBuffer }) {
-    const now = ctx.currentTime;
+  _loadFallbackCabinBed(ctx, buses, noiseBuffers) {
+    if (this._fallbackSynth || this._fallbackLoading || !this._nodes || this._sampleLoaded) return;
+    this._fallbackLoading = true;
+    import('./heliFallbackSynth.js')
+      .then(({ buildFallbackCabinBed }) => {
+        this._fallbackLoading = false;
+        if (this.engine.ctx !== ctx || !this._nodes || this._sampleLoaded) return;
+        this._fallbackSynth = buildFallbackCabinBed(ctx, buses, noiseBuffers, this._nodes);
+        for (let i = 0; i < this._fallbackSynth.sources.length; i++) {
+          this._sources.push(this._fallbackSynth.sources[i]);
+        }
+      })
+      .catch(() => {
+        this._fallbackLoading = false;
+      });
+  }
 
-    const synthCabinBedGain = ctx.createGain();
-    synthCabinBedGain.gain.setValueAtTime(1.0, now);
-    synthCabinBedGain.connect(buses.cabinSum);
+  _buildSynthGraph(ctx, buses, noiseBuffers) {
+    if (this._nodes) return;
+    const { brownBuffer, pinkBuffer } = noiseBuffers;
+    const now = ctx.currentTime;
 
     const cockpitSampleGain = ctx.createGain();
     cockpitSampleGain.gain.setValueAtTime(0, now);
@@ -115,10 +138,6 @@ export class HeliSynth {
     externalHoverLowShelf.connect(externalHoverLPF);
     externalHoverLPF.connect(buses.flightMasterGain);
 
-    const brownSrcRotor = ctx.createBufferSource();
-    brownSrcRotor.buffer = brownBuffer;
-    brownSrcRotor.loop = true;
-
     const brownSrcJet = ctx.createBufferSource();
     brownSrcJet.buffer = brownBuffer;
     brownSrcJet.loop = true;
@@ -131,14 +150,6 @@ export class HeliSynth {
     pinkSrcJet.buffer = pinkBuffer;
     pinkSrcJet.loop = true;
 
-    const rotorLPF = ctx.createBiquadFilter();
-    rotorLPF.type = 'lowpass';
-    rotorLPF.frequency.value = 210;
-    rotorLPF.Q.value = 2.2;
-
-    const rotorThumpVca = ctx.createGain();
-    rotorThumpVca.gain.setValueAtTime(0.26, now);
-
     const bladeLfo1 = ctx.createOscillator();
     bladeLfo1.type = 'sine';
     bladeLfo1.frequency.setValueAtTime(11.6, now);
@@ -146,15 +157,6 @@ export class HeliSynth {
     const bladeLfo2 = ctx.createOscillator();
     bladeLfo2.type = 'sine';
     bladeLfo2.frequency.setValueAtTime(23.2, now);
-
-    const bladeModGain1 = ctx.createGain();
-    bladeModGain1.gain.setValueAtTime(0.18, now);
-    const bladeModGain2 = ctx.createGain();
-    bladeModGain2.gain.setValueAtTime(0.063, now);
-
-    brownSrcRotor.connect(rotorLPF);
-    rotorLPF.connect(rotorThumpVca);
-    rotorThumpVca.connect(synthCabinBedGain);
 
     const sampleBladeModGain1 = ctx.createGain();
     sampleBladeModGain1.gain.setValueAtTime(0, now);
@@ -164,11 +166,6 @@ export class HeliSynth {
     extBladeModGain1.gain.setValueAtTime(0, now);
     const extBladeModGain2 = ctx.createGain();
     extBladeModGain2.gain.setValueAtTime(0, now);
-
-    bladeLfo1.connect(bladeModGain1);
-    bladeLfo2.connect(bladeModGain2);
-    bladeModGain1.connect(rotorThumpVca.gain);
-    bladeModGain2.connect(rotorThumpVca.gain);
 
     bladeLfo1.connect(sampleBladeModGain1);
     bladeLfo2.connect(sampleBladeModGain2);
@@ -180,72 +177,6 @@ export class HeliSynth {
     extBladeModGain1.connect(externalHoverVca.gain);
     extBladeModGain2.connect(externalHoverVca.gain);
 
-    const drumOsc = ctx.createOscillator();
-    drumOsc.type = 'sine';
-    drumOsc.frequency.setValueAtTime(58.6, now);
-    const drumVca = ctx.createGain();
-    drumVca.gain.setValueAtTime(0.2, now);
-    const drumModGain = ctx.createGain();
-    drumModGain.gain.setValueAtTime(0.05, now);
-
-    drumOsc.connect(drumVca);
-    drumVca.connect(synthCabinBedGain);
-    bladeLfo1.connect(drumModGain);
-    drumModGain.connect(drumVca.gain);
-
-    const mode145Osc = ctx.createOscillator();
-    mode145Osc.type = 'triangle';
-    mode145Osc.frequency.setValueAtTime(145, now);
-    const mode179Osc = ctx.createOscillator();
-    mode179Osc.type = 'sine';
-    mode179Osc.frequency.setValueAtTime(179, now);
-    const mode249Osc = ctx.createOscillator();
-    mode249Osc.type = 'sine';
-    mode249Osc.frequency.setValueAtTime(249, now);
-    const modesLPF = ctx.createBiquadFilter();
-    modesLPF.type = 'lowpass';
-    modesLPF.frequency.value = 380;
-    modesLPF.Q.value = 0.8;
-    const modesGain = ctx.createGain();
-    modesGain.gain.setValueAtTime(0.085, now);
-
-    mode145Osc.connect(modesLPF);
-    mode179Osc.connect(modesLPF);
-    mode249Osc.connect(modesLPF);
-    modesLPF.connect(modesGain);
-    modesGain.connect(synthCabinBedGain);
-
-    const gearboxOscA = ctx.createOscillator();
-    gearboxOscA.type = 'triangle';
-    gearboxOscA.frequency.setValueAtTime(519, now);
-    const gearboxOscB = ctx.createOscillator();
-    gearboxOscB.type = 'sine';
-    gearboxOscB.frequency.setValueAtTime(523, now);
-    const gearboxBPF = ctx.createBiquadFilter();
-    gearboxBPF.type = 'bandpass';
-    gearboxBPF.frequency.value = 520;
-    gearboxBPF.Q.value = 3.2;
-    const gearboxGain = ctx.createGain();
-    gearboxGain.gain.setValueAtTime(0.065, now);
-
-    gearboxOscA.connect(gearboxBPF);
-    gearboxOscB.connect(gearboxBPF);
-    gearboxBPF.connect(gearboxGain);
-    gearboxGain.connect(synthCabinBedGain);
-
-    const invOscA = ctx.createOscillator();
-    invOscA.type = 'sine';
-    invOscA.frequency.setValueAtTime(2775, now);
-    const invOscB = ctx.createOscillator();
-    invOscB.type = 'sine';
-    invOscB.frequency.setValueAtTime(2783, now);
-    const invGain = ctx.createGain();
-    invGain.gain.setValueAtTime(0.012, now);
-
-    invOscA.connect(invGain);
-    invOscB.connect(invGain);
-    invGain.connect(synthCabinBedGain);
-
     const airflowBPF = ctx.createBiquadFilter();
     airflowBPF.type = 'bandpass';
     airflowBPF.frequency.value = 260;
@@ -256,7 +187,7 @@ export class HeliSynth {
     airflowBPF.connect(airflowGain);
     airflowGain.connect(buses.cabinSum);
 
-    // Layer 3: 300 MPH supersonic turbojet
+    // Layer 3: Mach-1 supersonic turbojet
     const jetOscA = ctx.createOscillator();
     jetOscA.type = 'sine';
     jetOscA.frequency.setValueAtTime(620, now);
@@ -295,20 +226,7 @@ export class HeliSynth {
     jetSubLPF.connect(jetSubGain);
     jetSubGain.connect(buses.cabinSum);
 
-    // Track procedural fallback cabin bed oscillators separately so we can stop them once FLAC attaches
-    this._cabinBedSources = [
-      brownSrcRotor,
-      drumOsc,
-      mode145Osc,
-      mode179Osc,
-      mode249Osc,
-      gearboxOscA,
-      gearboxOscB,
-      invOscA,
-      invOscB,
-    ];
     this._sources = [
-      ...this._cabinBedSources,
       brownSrcJet,
       pinkSrcAirflow,
       pinkSrcJet,
@@ -322,7 +240,6 @@ export class HeliSynth {
     }
 
     this._nodes = {
-      synthCabinBedGain,
       cockpitSampleGain,
       cockpitSampleVca,
       cockpitSampleLowShelf,
@@ -334,26 +251,8 @@ export class HeliSynth {
       externalHoverLPF,
       extBladeModGain1,
       extBladeModGain2,
-      rotorLPF,
-      rotorThumpVca,
       bladeLfo1,
       bladeLfo2,
-      bladeModGain1,
-      bladeModGain2,
-      drumOsc,
-      drumVca,
-      drumModGain,
-      mode145Osc,
-      mode179Osc,
-      mode249Osc,
-      modesGain,
-      gearboxOscA,
-      gearboxOscB,
-      gearboxBPF,
-      gearboxGain,
-      invOscA,
-      invOscB,
-      invGain,
       airflowBPF,
       airflowGain,
       jetOscA,
@@ -365,23 +264,21 @@ export class HeliSynth {
       jetSubGain,
     };
 
-    this._attachLoopingSample(ctx, COCKPIT_LOOP_URL, cockpitSampleGain, (src, tNow) => {
-      this._sampleSource = src;
-      this._sampleLoaded = true;
-      this._forceParamSync = true;
-      synthCabinBedGain.gain.setTargetAtTime(0, tNow, 0.08);
-      cockpitSampleGain.gain.setTargetAtTime(0.92, tNow, 0.08);
-      // Stop unused procedural cabin-bed oscillators after crossfade to save CPU
-      const stopTime = tNow + 0.45;
-      for (let i = 0; i < this._cabinBedSources.length; i++) {
-        try {
-          this._cabinBedSources[i].stop(stopTime);
-        } catch {
-          // Ignore already stopped
-        }
+    this._attachLoopingSample(
+      ctx,
+      COCKPIT_LOOP_URL,
+      cockpitSampleGain,
+      (src, tNow) => {
+        this._sampleSource = src;
+        this._sampleLoaded = true;
+        this._forceParamSync = true;
+        cockpitSampleGain.gain.setTargetAtTime(0.92, tNow, 0.08);
+      },
+      () => {
+        // Dynamically load & build the 9-source procedural cabin bed ONLY if FLAC fails
+        this._loadFallbackCabinBed(ctx, buses, noiseBuffers);
       }
-      this._cabinBedSources = [];
-    });
+    );
 
     this._attachLoopingSample(ctx, LAIR_LOOP_URL, buses.lairAmbienceGain, (src) => {
       this._lairSource = src;
@@ -403,12 +300,13 @@ export class HeliSynth {
     });
   }
 
-  async _attachLoopingSample(ctx, url, targetGainNode, onAttached) {
+  async _attachLoopingSample(ctx, url, targetGainNode, onAttached, onFailed = null) {
     try {
-      const arrayBuf = await this.engine.fetchBytes(url);
-      if (!arrayBuf || this.engine.ctx !== ctx || !this._nodes) return;
-      const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
-      if (this.engine.ctx !== ctx || !this._nodes) return;
+      const audioBuf = await this.engine.decodeSample(url, ctx);
+      if (!audioBuf || this.engine.ctx !== ctx || !this._nodes) {
+        if (onFailed && this.engine.ctx === ctx && this._nodes) onFailed();
+        return;
+      }
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.loop = true;
@@ -417,16 +315,14 @@ export class HeliSynth {
       this._sources.push(src);
       onAttached(src, ctx.currentTime);
     } catch {
-      // Keep procedural/silent fallback active
+      if (onFailed && this.engine.ctx === ctx && this._nodes) onFailed();
     }
   }
 
   async _decodeOneShot(ctx, url, onDecoded) {
     try {
-      const arrayBuf = await this.engine.fetchBytes(url);
-      if (!arrayBuf || this.engine.ctx !== ctx) return;
-      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-      if (this.engine.ctx !== ctx) return;
+      const decoded = await this.engine.decodeSample(url, ctx);
+      if (!decoded || this.engine.ctx !== ctx) return;
       onDecoded(decoded);
     } catch {
       // Keep synth fallback active
@@ -683,8 +579,11 @@ export class HeliSynth {
 
     if (!this.engine.muted) {
       const bladePassHz = Math.max(0.5, (rpm / 60) * 2) * (1 + unloadAmount * 0.05);
-      nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, 0.04);
-      nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, 0.04);
+      if (Math.abs(bladePassHz - this._lastBladeHz) > 0.05) {
+        this._lastBladeHz = bladePassHz;
+        nodes.bladeLfo1.frequency.setTargetAtTime(bladePassHz, now, 0.04);
+        nodes.bladeLfo2.frequency.setTargetAtTime(bladePassHz * 2, now, 0.04);
+      }
     }
 
     if (this._lairLoaded) {
@@ -786,8 +685,11 @@ export class HeliSynth {
           this._lastExtRate = targetExtRate;
           this._extSource.playbackRate.setTargetAtTime(targetExtRate, now, 0.06);
         }
-        nodes.extBladeModGain1.gain.setTargetAtTime(extSlapMod, now, 0.06);
-        nodes.extBladeModGain2.gain.setTargetAtTime(extSlapMod * 0.38, now, 0.06);
+        if (Math.abs(extSlapMod - this._lastExtSlapMod) > 0.004) {
+          this._lastExtSlapMod = extSlapMod;
+          nodes.extBladeModGain1.gain.setTargetAtTime(extSlapMod, now, 0.06);
+          nodes.extBladeModGain2.gain.setTargetAtTime(extSlapMod * 0.38, now, 0.06);
+        }
         if (Math.abs(targetExtShelfGain - this._lastExtShelfGain) > 0.1) {
           this._lastExtShelfGain = targetExtShelfGain;
           nodes.externalHoverLowShelf.gain.setTargetAtTime(targetExtShelfGain, now, 0.08);
@@ -899,98 +801,29 @@ export class HeliSynth {
             now,
             tau
           );
-        } else {
-          nodes.rotorLPF.frequency.setTargetAtTime(
-            clamp(
-              85 +
-                rpmRatio * 125 +
-                collectiveLoad * 35 +
-                bladeThumpLoad * 115 +
-                diveExcess * 35 -
-                unloadAmount * 25,
-              65,
-              460
-            ),
-            now,
-            tau
-          );
-          nodes.rotorLPF.Q.setTargetAtTime(
-            clamp(2.2 + bladeThumpLoad * 0.85 - unloadAmount * 0.9, 1.0, 3.6),
-            now,
-            tau
-          );
-          const thumpBase =
-            (0.24 + collectiveLoad * 0.05 + bladeThumpLoad * 0.09 + (inGroundEffect ? 0.06 : 0)) *
-            (1 - unloadAmount * 0.58) *
-            rpmEnvelope;
-          const thumpMod1 =
-            (0.17 + collectiveLoad * 0.06 + bladeThumpLoad * 0.14) *
-            (1 - unloadAmount * 0.72) *
-            rpmEnvelope;
-          nodes.rotorThumpVca.gain.setTargetAtTime(thumpBase, now, tau);
-          nodes.bladeModGain1.gain.setTargetAtTime(thumpMod1, now, tau);
-          nodes.bladeModGain2.gain.setTargetAtTime(thumpMod1 * 0.35, now, tau);
-
-          nodes.drumOsc.frequency.setTargetAtTime(
-            Math.max(12, 58.6 * rpmRatio * (1 + unloadAmount * 0.05)),
-            now,
-            tau
-          );
-          nodes.drumVca.gain.setTargetAtTime(
-            (0.2 + (inGroundEffect ? 0.05 : 0) + bladeThumpLoad * 0.05) *
-              (1 - unloadAmount * 0.6) *
-              rpmEnvelope,
-            now,
-            tau
-          );
-          nodes.drumModGain.gain.setTargetAtTime(
-            (0.05 + bladeThumpLoad * 0.04) * (1 - unloadAmount * 0.7) * rpmEnvelope,
-            now,
-            tau
-          );
-
-          const modePitchScale = 1 + unloadAmount * 0.05;
-          nodes.mode145Osc.frequency.setTargetAtTime(
-            Math.max(20, 145 * rpmRatio * modePitchScale),
-            now,
-            tau
-          );
-          nodes.mode179Osc.frequency.setTargetAtTime(
-            Math.max(24, 179 * rpmRatio * modePitchScale),
-            now,
-            tau
-          );
-          nodes.mode249Osc.frequency.setTargetAtTime(
-            Math.max(30, 249 * rpmRatio * modePitchScale),
-            now,
-            tau
-          );
-          nodes.modesGain.gain.setTargetAtTime(
-            (0.085 + unloadAmount * 0.015) * rpmEnvelope,
-            now,
-            tau
-          );
-
-          const turbineScale = (0.45 + 0.55 * rpmRatio) * (1 + unloadAmount * 0.035);
-          nodes.gearboxOscA.frequency.setTargetAtTime(519 * turbineScale, now, tau);
-          nodes.gearboxOscB.frequency.setTargetAtTime(523 * turbineScale, now, tau);
-          nodes.gearboxBPF.frequency.setTargetAtTime(520 * turbineScale, now, tau);
-          nodes.gearboxGain.gain.setTargetAtTime(0.065 * rpmEnvelope, now, tau);
-
-          const invScale = (0.52 + 0.48 * rpmRatio) * (1 + unloadAmount * 0.03);
-          nodes.invOscA.frequency.setTargetAtTime(2775 * invScale, now, tau);
-          nodes.invOscB.frequency.setTargetAtTime(2783 * invScale, now, tau);
-          nodes.invGain.gain.setTargetAtTime(0.012 * rpmEnvelope, now, tau);
+        } else if (this._fallbackSynth) {
+          this._fallbackSynth.updateParams(now, tau, {
+            rpmRatio,
+            rpmEnvelope,
+            collectiveLoad,
+            bladeThumpLoad,
+            diveExcess,
+            unloadAmount,
+            inGroundEffect,
+          });
         }
 
-        const jl = this.jetLevel;
-        nodes.jetOscA.frequency.setTargetAtTime(620 + jl * 1240, now, tau);
-        nodes.jetOscB.frequency.setTargetAtTime(1040 + jl * 1880, now, tau);
-        nodes.jetWhineGain.gain.setTargetAtTime(jl * 0.048, now, tau);
-        nodes.jetRoarBPF.frequency.setTargetAtTime(240 + jl * 920, now, tau);
-        nodes.jetRoarGain.gain.setTargetAtTime(jl * 0.24, now, tau);
-        nodes.jetSubLPF.frequency.setTargetAtTime(110 + jl * 80, now, tau);
-        nodes.jetSubGain.gain.setTargetAtTime(jl * 0.28, now, tau);
+        const jl = this.jetLevel < 0.001 ? 0 : this.jetLevel;
+        if (jl !== this._lastJetLevel) {
+          this._lastJetLevel = jl;
+          nodes.jetOscA.frequency.setTargetAtTime(620 + jl * 1240, now, tau);
+          nodes.jetOscB.frequency.setTargetAtTime(1040 + jl * 1880, now, tau);
+          nodes.jetWhineGain.gain.setTargetAtTime(jl * 0.048, now, tau);
+          nodes.jetRoarBPF.frequency.setTargetAtTime(240 + jl * 920, now, tau);
+          nodes.jetRoarGain.gain.setTargetAtTime(jl * 0.24, now, tau);
+          nodes.jetSubLPF.frequency.setTargetAtTime(110 + jl * 80, now, tau);
+          nodes.jetSubGain.gain.setTargetAtTime(jl * 0.28, now, tau);
+        }
       }
 
       if (state.weaponsOut !== this.prevWeaponsOut) {
@@ -1049,6 +882,8 @@ export class HeliSynth {
     this.stopGearCycle(0.01);
     this._sources = [];
     this._cabinBedSources = [];
+    this._fallbackSynth = null;
+    this._fallbackLoading = false;
     this._nodes = null;
     this._sampleSource = null;
     this._sampleLoaded = false;

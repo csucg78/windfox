@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLSL_DAY_HORIZON_MIE } from './shaderChunks.js';
 
 /**
  * Shared uniform bundle for directional sun-scattering + height-based aerial
@@ -11,7 +12,18 @@ export function createAerialFogUniforms(sunDir, { night = false } = {}) {
     uAerialMix: { value: 1.0 },
     uNightMix: { value: night ? 1.0 : 0.0 },
     uSlasMix: { value: 0.0 },
+    uCamExpH0: { value: 1.0 },
   };
+}
+
+/**
+ * Updates per-frame camera-height exponential factor once on CPU instead of
+ * computing `exp(-min(cameraPosition.y * 0.022, 60.0))` in every fragment.
+ */
+export function updateAerialFogCamera(uniforms, cameraY) {
+  if (!uniforms || !uniforms.uCamExpH0) return;
+  const h0 = Math.max(cameraY, 0) * 0.022;
+  uniforms.uCamExpH0.value = Math.exp(-Math.min(h0, 60.0));
 }
 
 /**
@@ -21,35 +33,43 @@ export function createAerialFogUniforms(sunDir, { night = false } = {}) {
 export function buildAerialFogFragmentChunk(worldPosVar = 'vFogWorldPos') {
   return `#ifdef USE_FOG
   #ifdef FOG_EXP2
-    vec3 afViewVec = ${worldPosVar} - cameraPosition;
-    float afDist = length(afViewVec);
-    vec3 afViewDir = afViewVec / max(afDist, 0.0001);
+    float fogFactor;
+    vec3 afFinalFogColor = fogColor;
+    if (uAerialMix > 0.001) {
+      vec3 afViewVec = ${worldPosVar} - cameraPosition;
+      float afDist = length(afViewVec);
+      vec3 afViewDir = afViewVec / max(afDist, 0.0001);
 
-    // Analytic ray-integrated height decay (~45m dust scale height):
-    // dense warm desert dust pools in canyon basins while mesa tops and
-    // stratospheric views (up to 89,000 ft) stay crisp without NaNs.
-    float afH0 = max(cameraPosition.y, 0.0) * 0.022;
-    float afH1 = max(${worldPosVar}.y, 0.0) * 0.022;
-    float afDh = afH1 - afH0;
-    float afHeightAvg = abs(afDh) > 0.001
-      ? (exp(-min(afH0, 60.0)) - exp(-min(afH1, 60.0))) / afDh
-      : exp(-min(0.5 * (afH0 + afH1), 60.0));
-    float afHeightMod = mix(0.30, 1.18, clamp(afHeightAvg, 0.0, 1.0));
+      // Analytic ray-integrated height decay (~45m dust scale height):
+      // dense warm desert dust pools in canyon basins while mesa tops and
+      // stratospheric views (up to 89,000 ft) stay crisp without NaNs.
+      float afH0 = max(cameraPosition.y, 0.0) * 0.022;
+      float afH1 = max(${worldPosVar}.y, 0.0) * 0.022;
+      float afDh = afH1 - afH0;
+      float afExpH1 = exp(-min(afH1, 60.0));
+      float afHeightAvg = abs(afDh) > 0.001
+        ? (uCamExpH0 - afExpH1) / afDh
+        : 0.5 * (uCamExpH0 + afExpH1);
+      float afHeightMod = mix(0.30, 1.18, clamp(afHeightAvg, 0.0, 1.0));
 
-    float afEffDensity = fogDensity * mix(1.0, afHeightMod, uAerialMix);
-    float afFogDist = mix(vFogDepth, afDist, uAerialMix);
-    float fogFactor = 1.0 - exp(-afEffDensity * afEffDensity * afFogDist * afFogDist);
+      float afEffDensity = fogDensity * mix(1.0, afHeightMod, uAerialMix);
+      float afFogDist = mix(vFogDepth, afDist, uAerialMix);
+      float afTerm = afEffDensity * afFogDist;
+      fogFactor = 1.0 - exp(-afTerm * afTerm);
 
-    // Directional Mie sun-inscattering (golden-amber) vs cool twilight purple-rose (blended to midnight blue at night)
-    float afSunDot = dot(afViewDir, uSunDir);
-    float afSunCos = max(afSunDot, 0.0);
-    vec3 afTwilightFog = fogColor * vec3(0.68, 0.64, 1.08) + vec3(0.035, 0.020, 0.075);
-    vec3 afSunwardFog = fogColor * vec3(1.28, 1.06, 0.72);
-    vec3 afAerialDay = mix(afTwilightFog, afSunwardFog, smoothstep(-0.55, 0.75, afSunDot));
-    afAerialDay += vec3(0.42, 0.21, 0.06) * pow(afSunCos, 3.0) + vec3(0.45, 0.26, 0.08) * pow(afSunCos, 10.0);
-    vec3 afAerialNight = fogColor * mix(0.92, 1.18, smoothstep(-0.4, 0.8, afSunDot));
-    vec3 afAerialCol = mix(afAerialDay, afAerialNight, clamp(uNightMix, 0.0, 1.0));
-    vec3 afFinalFogColor = mix(fogColor, afAerialCol, uAerialMix);
+      // Directional Mie sun-inscattering (golden-amber) vs cool twilight / midnight blue
+      float afSunDot = dot(afViewDir, uSunDir);
+      vec3 afAerialCol;
+      if (uNightMix > 0.5) {
+        afAerialCol = fogColor * mix(0.92, 1.18, smoothstep(-0.4, 0.8, afSunDot));
+      } else {
+        afAerialCol = computeDayHorizonFog(fogColor, afSunDot, max(afSunDot, 0.0));
+      }
+      afFinalFogColor = mix(fogColor, afAerialCol, uAerialMix);
+    } else {
+      float afTerm = fogDensity * vFogDepth;
+      fogFactor = 1.0 - exp(-afTerm * afTerm);
+    }
   #else
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
     vec3 afFinalFogColor = fogColor;
@@ -77,6 +97,7 @@ export function patchAerialFogShader(shader, sharedUniforms, { worldPosVar = nul
   shader.uniforms.uAerialMix = sharedUniforms.uAerialMix;
   shader.uniforms.uNightMix = sharedUniforms.uNightMix || { value: 0.0 };
   shader.uniforms.uSlasMix = sharedUniforms.uSlasMix || { value: 0.0 };
+  shader.uniforms.uCamExpH0 = sharedUniforms.uCamExpH0 || { value: 1.0 };
 
   const posVar = worldPosVar || 'vFogWorldPos';
 
@@ -104,13 +125,17 @@ vFogWorldPos = afWp.xyz;`
 uniform vec3 uSunDir;
 uniform float uAerialMix;
 uniform float uNightMix;
-uniform float uSlasMix;`
+uniform float uSlasMix;
+uniform float uCamExpH0;
+${GLSL_DAY_HORIZON_MIE}`
     : `#include <common>
 uniform vec3 uSunDir;
 uniform float uAerialMix;
 uniform float uNightMix;
 uniform float uSlasMix;
-varying vec3 vFogWorldPos;`;
+uniform float uCamExpH0;
+varying vec3 vFogWorldPos;
+${GLSL_DAY_HORIZON_MIE}`;
 
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', fragHeader)
@@ -129,7 +154,7 @@ export function applyAerialPerspectiveFog(material, sharedUniforms, options = {}
   const prevCacheKey = hasPrevCacheKey ? material.customProgramCacheKey : null;
 
   material.customProgramCacheKey = () =>
-    `${prevCacheKey ? prevCacheKey.call(material) : 'std'}|aerial-fog-v3`;
+    `${prevCacheKey ? prevCacheKey.call(material) : 'std'}|aerial-fog-v4`;
 
   material.onBeforeCompile = (shader, renderer) => {
     if (prevOnBeforeCompile) {

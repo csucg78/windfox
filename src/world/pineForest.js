@@ -1,7 +1,30 @@
 import * as THREE from 'three';
 import { createRadialShadowTexture } from '../core/assets.js';
-import { patchAerialFogShader } from './aerialFog.js';
+import { applyAerialPerspectiveFog } from './aerialFog.js';
+import { createSpatialHash, packCellKey, testYawEllipsoid } from './collisionUtils.js';
 import { buildNormalMapFromHeightfield, fbm, hash2D, smoothstep, tileNoise } from './worldUtils.js';
+
+let _cachedForestTextures = null;
+
+function getForestTextures() {
+  if (_cachedForestTextures) return _cachedForestTextures;
+  _cachedForestTextures = {
+    bark: createPineBarkTextures(),
+    needle: createPineNeedleTextures(),
+    boulder: createGraniteBoulderTextures(),
+    treeShadow: createRadialShadowTexture({
+      size: 128,
+      innerRadius: 12,
+      outerRadius: 62,
+      stops: [
+        [0, 'rgba(6, 12, 7, 0.54)'],
+        [0.55, 'rgba(8, 14, 9, 0.28)'],
+        [1, 'rgba(8, 14, 9, 0.0)'],
+      ],
+    }),
+  };
+  return _cachedForestTextures;
+}
 
 /**
  * Tileable 256x256 Ponderosa & Jeffrey pine fissured bark texture + normal map.
@@ -383,26 +406,13 @@ export function buildAlpinePineForest(
     disposables.push(item);
     return item;
   };
-  const patchMatFog = (mat, key) => {
-    mat.customProgramCacheKey = () => key;
-    mat.onBeforeCompile = (shader) => {
-      patchAerialFogShader(shader, aerialFogUniforms);
-    };
-    return mat;
-  };
+  const patchMatFog = (mat) => applyAerialPerspectiveFog(mat, aerialFogUniforms);
 
-  // Procedural PBR textures & shared forest materials
-  const barkTex = createPineBarkTextures();
-  track(barkTex.map);
-  track(barkTex.normalMap);
-
-  const needleTex = createPineNeedleTextures();
-  track(needleTex.map);
-  track(needleTex.normalMap);
-
-  const boulderTex = createGraniteBoulderTextures();
-  track(boulderTex.map);
-  track(boulderTex.normalMap);
+  // Cached procedural PBR textures & shared forest materials
+  const forestTex = getForestTextures();
+  const barkTex = forestTex.bark;
+  const needleTex = forestTex.needle;
+  const boulderTex = forestTex.boulder;
 
   const trunkMat = patchMatFog(
     track(
@@ -414,8 +424,7 @@ export function buildAlpinePineForest(
         roughness: 0.94,
         metalness: 0.02,
       })
-    ),
-    'lake-pine-bark-v2'
+    )
   );
 
   const foliageMat = patchMatFog(
@@ -430,8 +439,7 @@ export function buildAlpinePineForest(
         metalness: 0.02,
         flatShading: false,
       })
-    ),
-    'lake-pine-foliage-v2'
+    )
   );
 
   const boulderMat = patchMatFog(
@@ -445,8 +453,7 @@ export function buildAlpinePineForest(
         metalness: 0.04,
         flatShading: false,
       })
-    ),
-    'lake-boulder-v2'
+    )
   );
 
   // Archetype A: Tall San Jacinto Ponderosa Pine (open lower trunk + 6 tiered bough whorls)
@@ -518,7 +525,7 @@ export function buildAlpinePineForest(
     return perp < 9.5;
   }
 
-  // Spatial hash grid for dense, non-overlapping grove placement
+  // Integer-keyed spatial hash grid for dense, non-overlapping grove placement
   const HASH_CELL = 6.5;
   const gridMap = new Map();
   function canPlaceWithSpacing(x, z, minSpacing) {
@@ -528,8 +535,7 @@ export function buildAlpinePineForest(
     const span = Math.ceil(minSpacing / HASH_CELL);
     for (let dz = -span; dz <= span; dz++) {
       for (let dx = -span; dx <= span; dx++) {
-        const key = `${cx + dx},${cz + dz}`;
-        const bucket = gridMap.get(key);
+        const bucket = gridMap.get(packCellKey(cx + dx, cz + dz));
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i += 2) {
           const ddx = x - bucket[i];
@@ -541,9 +547,7 @@ export function buildAlpinePineForest(
     return true;
   }
   function recordPlacement(x, z) {
-    const cx = Math.floor(x / HASH_CELL);
-    const cz = Math.floor(z / HASH_CELL);
-    const key = `${cx},${cz}`;
+    const key = packCellKey(Math.floor(x / HASH_CELL), Math.floor(z / HASH_CELL));
     let bucket = gridMap.get(key);
     if (!bucket) {
       bucket = [];
@@ -576,17 +580,9 @@ export function buildAlpinePineForest(
   const spruceColors = [];
   const treeShadowMatrices = [];
   const COL_CELL = 16;
-  const colHash = new Map();
+  const colHash = createSpatialHash(COL_CELL);
   function addCollider(entry) {
-    const cx = Math.floor(entry.x / COL_CELL);
-    const cz = Math.floor(entry.z / COL_CELL);
-    const key = `${cx},${cz}`;
-    let bucket = colHash.get(key);
-    if (!bucket) {
-      bucket = [];
-      colHash.set(key, bucket);
-    }
-    bucket.push(entry);
+    colHash.insertPoint(entry.x, entry.z, entry);
   }
   const dummy = new THREE.Object3D();
   const shadowObj = new THREE.Object3D();
@@ -761,8 +757,6 @@ export function buildAlpinePineForest(
     for (const inst of [trunkInst, canopyInst]) {
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-      inst.castShadow = true;
-      inst.receiveShadow = true;
       inst.matrixAutoUpdate = false;
       inst.updateMatrix();
       forestRoot.add(inst);
@@ -777,30 +771,17 @@ export function buildAlpinePineForest(
   if (treeShadowMatrices.length > 0) {
     const treeShadowGeo = track(new THREE.PlaneGeometry(7.2, 7.2));
     treeShadowGeo.rotateX(-Math.PI / 2);
-    const treeShadowTex = track(
-      createRadialShadowTexture({
-        size: 128,
-        innerRadius: 12,
-        outerRadius: 62,
-        stops: [
-          [0, 'rgba(6, 12, 7, 0.54)'],
-          [0.55, 'rgba(8, 14, 9, 0.28)'],
-          [1, 'rgba(8, 14, 9, 0.0)'],
-        ],
-      })
-    );
     const treeShadowMat = patchMatFog(
       track(
         new THREE.MeshBasicMaterial({
-          map: treeShadowTex,
+          map: forestTex.treeShadow,
           transparent: true,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -2,
           polygonOffsetUnits: -2,
         })
-      ),
-      'lake-pine-shadow-v1'
+      )
     );
     const treeShadowInst = track(
       new THREE.InstancedMesh(treeShadowGeo, treeShadowMat, treeShadowMatrices.length)
@@ -864,18 +845,16 @@ export function buildAlpinePineForest(
   }
   boulderInst.instanceMatrix.needsUpdate = true;
   if (boulderInst.instanceColor) boulderInst.instanceColor.needsUpdate = true;
-  boulderInst.castShadow = true;
-  boulderInst.receiveShadow = true;
   boulderInst.matrixAutoUpdate = false;
   boulderInst.updateMatrix();
   forestRoot.add(boulderInst);
 
   function checkCollision(x, y, z, radius, outHit) {
-    const cx = Math.floor(x / COL_CELL);
-    const cz = Math.floor(z / COL_CELL);
+    const cx = Math.floor(x * colHash.invCell);
+    const cz = Math.floor(z * colHash.invCell);
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const bucket = colHash.get(`${cx + dx},${cz + dz}`);
+        const bucket = colHash.getCell(cx + dx, cz + dz);
         if (!bucket) continue;
         for (let i = 0; i < bucket.length; i++) {
           const c = bucket[i];
@@ -909,34 +888,10 @@ export function buildAlpinePineForest(
               }
               return true;
             }
-          } else {
-            const rx = c.rx + radius;
-            const ry = c.ry + radius;
-            const rz = c.rz + radius;
-            const bx = x - c.x;
-            const by = y - c.y;
-            const bz = z - c.z;
-            const ex = bx / rx;
-            const ey = by / ry;
-            const ez = bz / rz;
-            if (ex * ex + ey * ey + ez * ez < 1.0) {
-              const gx = bx / (rx * rx);
-              const gy = by / (ry * ry);
-              const gz = bz / (rz * rz);
-              const gLen = Math.hypot(gx, gy, gz);
-              outHit.hit = true;
-              outHit.reason = 'BOULDER IMPACT';
-              if (gLen > 1e-4) {
-                outHit.nx = gx / gLen;
-                outHit.ny = gy / gLen;
-                outHit.nz = gz / gLen;
-              } else {
-                outHit.nx = 0;
-                outHit.ny = 1;
-                outHit.nz = 0;
-              }
-              return true;
-            }
+          } else if (testYawEllipsoid(c, x, y, z, radius, outHit)) {
+            outHit.hit = true;
+            outHit.reason = 'BOULDER IMPACT';
+            return true;
           }
         }
       }

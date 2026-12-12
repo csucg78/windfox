@@ -35,6 +35,8 @@ export class SlasOverlay {
     this.warmupTimer = 0;
     this.smoothedVsiNorm = 0;
     this.hasCleared = true;
+    this._bgCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    this._bgCtx = this._bgCanvas ? this._bgCanvas.getContext('2d') : null;
 
     if (width > 0 && height > 0) {
       this.resize(width, height);
@@ -60,6 +62,39 @@ export class SlasOverlay {
       if (this.ctx) {
         this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
+    }
+    this._rebuildStaticBackdrop();
+  }
+
+  _rebuildStaticBackdrop() {
+    if (!this._bgCanvas || !this._bgCtx) return;
+    const w = this.width;
+    const h = this.height;
+    const dpr = this.dpr;
+    if (w <= 0 || h <= 0) return;
+
+    const targetW = Math.round(w * dpr);
+    const targetH = Math.round(h * dpr);
+    if (this._bgCanvas.width !== targetW) this._bgCanvas.width = targetW;
+    if (this._bgCanvas.height !== targetH) this._bgCanvas.height = targetH;
+
+    const bctx = this._bgCtx;
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bctx.clearRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const outerR = Math.hypot(cx, cy);
+    const vig = bctx.createRadialGradient(cx, cy, outerR * 0.48, cx, cy, outerR);
+    vig.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(0.76, 'rgba(2, 12, 6, 0.16)');
+    vig.addColorStop(1.0, 'rgba(0, 4, 2, 0.62)');
+    bctx.fillStyle = vig;
+    bctx.fillRect(0, 0, w, h);
+
+    bctx.fillStyle = 'rgba(10, 26, 14, 0.14)';
+    for (let y = 0; y < h; y += 3) {
+      bctx.fillRect(0, y, w, 1);
     }
   }
 
@@ -101,21 +136,11 @@ export class SlasOverlay {
       this.warmupTimer = Math.max(0, this.warmupTimer - stepDt);
     }
 
-    // 1. Subtle curved CRT corner vignette
+    // 1 & 2. Pre-rendered curved CRT vignette + faint phosphor horizontal scanlines
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const outerR = Math.hypot(cx, cy);
-    const vig = ctx.createRadialGradient(cx, cy, outerR * 0.48, cx, cy, outerR);
-    vig.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(0.76, 'rgba(2, 12, 6, 0.16)');
-    vig.addColorStop(1.0, 'rgba(0, 4, 2, 0.62)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, w, h);
-
-    // 2. Faint phosphor horizontal scanlines
-    ctx.fillStyle = 'rgba(10, 26, 14, 0.14)';
-    for (let y = 0; y < h; y += 3) {
-      ctx.fillRect(0, y, w, 1);
+    if (this._bgCanvas && this._bgCanvas.width > 0 && this._bgCanvas.height > 0) {
+      ctx.drawImage(this._bgCanvas, 0, 0, w, h);
     }
 
     // Brief phosphor ignition bloom on activation

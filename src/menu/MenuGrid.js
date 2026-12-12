@@ -45,6 +45,9 @@ export class MenuGrid {
     this._logoSprite = null;
     this._logoW = 800;
     this._logoH = 150;
+    this._dockRect = null;
+    this._gridTilePattern = null;
+    this._gridTileSize = 0;
 
     this._loadLogo();
 
@@ -94,7 +97,65 @@ export class MenuGrid {
   _setPhase(nextPhase) {
     if (this.phase === nextPhase) return;
     this.phase = nextPhase;
+    if (nextPhase === 'dock') {
+      this._refreshDockRect();
+    }
     if (this.onPhaseChange) this.onPhaseChange(nextPhase);
+  }
+
+  _refreshDockRect() {
+    if (!this.dockTargetEl) {
+      this._dockRect = null;
+      return;
+    }
+    const rect = this.dockTargetEl.getBoundingClientRect();
+    this._dockRect =
+      rect.width > 0 && rect.height > 0
+        ? { x: rect.left + rect.width * 0.5, y: rect.top + rect.height * 0.5, w: rect.width }
+        : null;
+  }
+
+  _ensureGridTilePattern(cellSize) {
+    const rounded = Math.max(32, Math.round(cellSize));
+    if (this._gridTilePattern && this._gridTileSize === rounded) {
+      return this._gridTilePattern;
+    }
+    if (typeof document === 'undefined' || !this.ctx) return null;
+    const tile = document.createElement('canvas');
+    tile.width = rounded;
+    tile.height = rounded;
+    const tctx = tile.getContext('2d');
+    if (!tctx) return null;
+
+    tctx.globalCompositeOperation = 'lighter';
+    tctx.beginPath();
+    // Draw horizontal & vertical lines on both edges of the tile so glow wraps seamlessly
+    for (const edge of [0, rounded]) {
+      tctx.moveTo(edge, 0);
+      tctx.lineTo(edge, rounded);
+      tctx.moveTo(0, edge);
+      tctx.lineTo(rounded, edge);
+    }
+
+    tctx.strokeStyle = 'rgba(42, 156, 188, 0.08)';
+    tctx.lineWidth = 11.5;
+    tctx.stroke();
+
+    tctx.strokeStyle = 'rgba(58, 178, 210, 0.15)';
+    tctx.lineWidth = 6.2;
+    tctx.stroke();
+
+    tctx.strokeStyle = 'rgba(82, 198, 224, 0.28)';
+    tctx.lineWidth = 2.8;
+    tctx.stroke();
+
+    tctx.strokeStyle = 'rgba(128, 224, 242, 0.54)';
+    tctx.lineWidth = 1.4;
+    tctx.stroke();
+
+    this._gridTileSize = rounded;
+    this._gridTilePattern = this.ctx.createPattern(tile, 'repeat');
+    return this._gridTilePattern;
   }
 
   playIntro() {
@@ -143,6 +204,9 @@ export class MenuGrid {
     grad.addColorStop(0.62, '#080b0e');
     grad.addColorStop(1, '#050709');
     this._bgGradient = grad;
+    this._gridTilePattern = null;
+    this._gridTileSize = 0;
+    this._refreshDockRect();
   }
 
   update(dt = 0) {
@@ -224,31 +288,46 @@ export class MenuGrid {
     ctx.rotate(gridAngle);
     ctx.globalCompositeOperation = 'lighter';
 
-    ctx.beginPath();
-    for (let x = startX; x <= endX; x += effectiveCell) {
-      ctx.moveTo(x, -halfSpanY);
-      ctx.lineTo(x, halfSpanY);
+    // In settled state (zoomScale === 1), stamp a pre-baked CRT phosphor cell pattern in 1 fill
+    const tilePattern = this.phase === 'settled' ? this._ensureGridTilePattern(effectiveCell) : null;
+    if (tilePattern) {
+      ctx.save();
+      ctx.translate(this.driftX, this.driftY);
+      ctx.fillStyle = tilePattern;
+      ctx.fillRect(
+        -halfSpanX - effectiveCell,
+        -halfSpanY - effectiveCell,
+        (halfSpanX + effectiveCell) * 2,
+        (halfSpanY + effectiveCell) * 2
+      );
+      ctx.restore();
+    } else {
+      ctx.beginPath();
+      for (let x = startX; x <= endX; x += effectiveCell) {
+        ctx.moveTo(x, -halfSpanY);
+        ctx.lineTo(x, halfSpanY);
+      }
+      for (let y = startY; y <= endY; y += effectiveCell) {
+        ctx.moveTo(-halfSpanX, y);
+        ctx.lineTo(halfSpanX, y);
+      }
+
+      ctx.strokeStyle = 'rgba(42, 156, 188, 0.08)';
+      ctx.lineWidth = 11.5 * lineScale;
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(58, 178, 210, 0.15)';
+      ctx.lineWidth = 6.2 * lineScale;
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(82, 198, 224, 0.28)';
+      ctx.lineWidth = 2.8 * lineScale;
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(128, 224, 242, 0.54)';
+      ctx.lineWidth = 1.4 * lineScale;
+      ctx.stroke();
     }
-    for (let y = startY; y <= endY; y += effectiveCell) {
-      ctx.moveTo(-halfSpanX, y);
-      ctx.lineTo(halfSpanX, y);
-    }
-
-    ctx.strokeStyle = 'rgba(42, 156, 188, 0.08)';
-    ctx.lineWidth = 11.5 * lineScale;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(58, 178, 210, 0.15)';
-    ctx.lineWidth = 6.2 * lineScale;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(82, 198, 224, 0.28)';
-    ctx.lineWidth = 2.8 * lineScale;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(128, 224, 242, 0.54)';
-    ctx.lineWidth = 1.4 * lineScale;
-    ctx.stroke();
 
     let sweepPos = null;
     if (this.phase === 'hold') {
@@ -319,13 +398,10 @@ export class MenuGrid {
         let targetY = Math.max(72, h * 0.14);
         let targetW = Math.min(420, w * 0.76);
 
-        if (this.dockTargetEl) {
-          const rect = this.dockTargetEl.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            targetX = rect.left + rect.width * 0.5;
-            targetY = rect.top + rect.height * 0.5;
-            targetW = rect.width;
-          }
+        if (this._dockRect) {
+          targetX = this._dockRect.x;
+          targetY = this._dockRect.y;
+          targetW = this._dockRect.w;
         }
 
         drawX = cx + (targetX - cx) * dockU;
@@ -355,5 +431,7 @@ export class MenuGrid {
     this._logoSprite = null;
     this._logoImg = null;
     this._bgGradient = null;
+    this._gridTilePattern = null;
+    this._dockRect = null;
   }
 }

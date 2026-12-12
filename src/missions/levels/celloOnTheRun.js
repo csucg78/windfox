@@ -25,6 +25,13 @@ export const config = {
     "CELLO THIEF FLEEING ALONG LAKE ROAD — FIRE WARNING SHOTS AROUND TRUCK (DON'T HIT IT!), THEN BLOCK ROAD",
 };
 
+function formatThiefLabel(target, distM, showStopping) {
+  if (target.phase === 'abandoning') return 'BAILING OUT!';
+  if (showStopping && target.phase === 'blocking') return `STOPPING! ${distM}M`;
+  if (target.intimidation >= 0.75) return `BLOCK ROAD! ${distM}M`;
+  return `THIEF ${Math.round(target.intimidation * 100)}% · ${distM}M`;
+}
+
 export async function createController(ctx) {
   const { createCelloThiefEntity } = await import('../entities/celloThief.js');
   const celloThief = createCelloThiefEntity(ctx.missionRoot, ctx.getGroundHeight);
@@ -157,15 +164,10 @@ export async function createController(ctx) {
       }
     },
     formatOnScreenLabel(target, distM) {
-      if (target.phase === 'abandoning') return 'BAILING OUT!';
-      if (target.phase === 'blocking') return `STOPPING! ${distM}M`;
-      if (target.intimidation >= 0.75) return `BLOCK ROAD! ${distM}M`;
-      return `THIEF ${Math.round(target.intimidation * 100)}% · ${distM}M`;
+      return formatThiefLabel(target, distM, true);
     },
     formatOffScreenLabel(_groupKey, target, distM) {
-      if (target.phase === 'abandoning') return 'BAILING OUT!';
-      if (target.intimidation >= 0.75) return `BLOCK ROAD! ${distM}M`;
-      return `THIEF ${Math.round(target.intimidation * 100)}% · ${distM}M`;
+      return formatThiefLabel(target, distM, false);
     },
     fillHudMetrics(out, { state, formatTime }) {
       const ct = celloThief.state;

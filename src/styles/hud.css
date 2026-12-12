@@ -755,6 +755,7 @@
   height: 100%;
   width: 100%;
   background: #76b900;
+  transform-origin: left center;
 }
 
 .hud.is-crashed .hud-telemetry,

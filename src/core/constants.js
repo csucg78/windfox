@@ -25,8 +25,8 @@ export const CELL_SIZE = CHUNK_SIZE / CHUNK_SEGMENTS;
 export const VIEW_RADIUS = 4; // 9x9 grid = 2880m x 2880m around player
 export const MAX_CHUNKS_PER_FRAME = 2;
 
-// Upper bound covering both terrain mesas (~94m) and 3D Monument Valley formations (~155m)
-export const MAX_TERRAIN_OBSTACLE_Y = 175;
+// Upper bound covering Monument Valley formations (~155m) and San Jacinto alpine peaks (~305m)
+export const MAX_TERRAIN_OBSTACLE_Y = 320;
 
 // --- Airwolf Lair ---
 export const LAIR_SCALE = 1.35;

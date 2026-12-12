@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ASSETS, LAIR_OUTER_RADIUS, LAIR_RIM_Y, LAIR_SCALE } from '../core/constants.js';
 import { cloneGltfSceneWithMaterials, disposeObject3D, loadGltfCached } from '../core/assets.js';
+import { testYawEllipsoid } from './collisionUtils.js';
 import { SUN_DIRECTION } from './sky.js';
 import {
   applyMonumentAtmosphericShader,
@@ -128,7 +130,10 @@ function addLairTalusApronAndOutcrops(lairGroup, exteriorMat, sampleDesertHeight
   ];
 
   const v = new THREE.Vector3();
-  const createdGeometries = [apronGeo];
+  const boulderGeos = [];
+  const rotMat = new THREE.Matrix4();
+  const transMat = new THREE.Matrix4();
+  const xformMat = new THREE.Matrix4();
   for (let i = 0; i < boulderSpecs.length; i++) {
     const spec = boulderSpecs[i];
     const wx = Math.cos(spec.angle) * spec.dist;
@@ -153,17 +158,14 @@ function addLairTalusApronAndOutcrops(lairGroup, exteriorMat, sampleDesertHeight
       bCols[j * 3 + 2] = c.b * bAo;
     }
     bGeo.setAttribute('color', new THREE.BufferAttribute(bCols, 3));
-    bGeo.computeVertexNormals();
-    createdGeometries.push(bGeo);
-
-    const boulder = new THREE.Mesh(bGeo, exteriorMat);
     const by = gy + spec.sy * 0.22;
     const yaw = spec.angle * 1.7 + i;
-    boulder.position.set(wx, by, wz);
-    boulder.rotation.y = yaw;
-    boulder.matrixAutoUpdate = false;
-    boulder.updateMatrix();
-    lairGroup.add(boulder);
+    transMat.makeTranslation(wx, by, wz);
+    rotMat.makeRotationY(yaw);
+    xformMat.multiplyMatrices(transMat, rotMat);
+    bGeo.applyMatrix4(xformMat);
+    bGeo.computeVertexNormals();
+    boulderGeos.push(bGeo);
 
     if (outcropColliders) {
       outcropColliders.push({
@@ -175,10 +177,23 @@ function addLairTalusApronAndOutcrops(lairGroup, exteriorMat, sampleDesertHeight
         rz: spec.sz * 0.92,
         cosY: Math.cos(yaw),
         sinY: Math.sin(yaw),
+        label: 'ROCK OUTCROP IMPACT',
       });
     }
   }
   outcropBaseGeo.dispose();
+
+  const mergedBouldersGeo = mergeGeometries(boulderGeos, false);
+  for (let i = 0; i < boulderGeos.length; i++) boulderGeos[i].dispose();
+
+  const createdGeometries = [apronGeo];
+  if (mergedBouldersGeo) {
+    const bouldersMesh = new THREE.Mesh(mergedBouldersGeo, exteriorMat);
+    bouldersMesh.matrixAutoUpdate = false;
+    bouldersMesh.updateMatrix();
+    lairGroup.add(bouldersMesh);
+    createdGeometries.push(mergedBouldersGeo);
+  }
   return createdGeometries;
 }
 
@@ -266,27 +281,37 @@ export function createAirwolfLair(
   });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.position.y = 0.06;
-  ring.receiveShadow = true;
   ring.matrixAutoUpdate = false;
   ring.updateMatrix();
   lairGroup.add(ring);
 
-  const tickGeo = new THREE.BoxGeometry(0.42, 0.03, 1.3);
+  const tickBaseGeo = new THREE.BoxGeometry(0.42, 0.03, 1.3);
+  const tickGeos = [];
+  const tickRot = new THREE.Matrix4();
+  const tickTrans = new THREE.Matrix4();
+  const tickXform = new THREE.Matrix4();
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    const g = tickBaseGeo.clone();
+    tickTrans.makeTranslation(Math.sin(a) * 6.5, 0.05, Math.cos(a) * 6.5);
+    tickRot.makeRotationY(a);
+    tickXform.multiplyMatrices(tickTrans, tickRot);
+    g.applyMatrix4(tickXform);
+    tickGeos.push(g);
+  }
+  tickBaseGeo.dispose();
+  const tickGeo = mergeGeometries(tickGeos, false);
+  for (let i = 0; i < tickGeos.length; i++) tickGeos[i].dispose();
+
   const tickMat = new THREE.MeshStandardMaterial({
     color: 0x6f7a72,
     roughness: 0.95,
     metalness: 0.0,
   });
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2;
-    const tick = new THREE.Mesh(tickGeo, tickMat);
-    tick.position.set(Math.sin(a) * 6.5, 0.05, Math.cos(a) * 6.5);
-    tick.rotation.y = a;
-    tick.receiveShadow = true;
-    tick.matrixAutoUpdate = false;
-    tick.updateMatrix();
-    lairGroup.add(tick);
-  }
+  const ticksMesh = new THREE.Mesh(tickGeo, tickMat);
+  ticksMesh.matrixAutoUpdate = false;
+  ticksMesh.updateMatrix();
+  lairGroup.add(ticksMesh);
 
   const spotTarget = new THREE.Object3D();
   spotTarget.position.set(0, 0, 0);
@@ -295,12 +320,7 @@ export function createAirwolfLair(
   const spotLight = new THREE.SpotLight(0xffefd6, 108, 60, 0.34, 0.58, 1.0);
   spotLight.position.set(0, 34, 0);
   spotLight.target = spotTarget;
-  spotLight.castShadow = true;
-  spotLight.shadow.mapSize.set(1024, 1024);
-  spotLight.shadow.camera.near = 12;
-  spotLight.shadow.camera.far = 42;
-  spotLight.shadow.bias = -0.0004;
-  spotLight.shadow.normalBias = 0.03;
+  spotLight.castShadow = false;
   lairGroup.add(spotLight);
 
   const mistTarget = new THREE.Object3D();
@@ -367,36 +387,9 @@ export function createAirwolfLair(
       if (rSq < 56 * 56 || rSq > 118 * 118) return false;
 
       for (let i = 0; i < outcropColliders.length; i++) {
-        const b = outcropColliders[i];
-        const dx = x - b.x;
-        const dy = y - b.y;
-        const dz = z - b.z;
-        const lx = dx * b.cosY - dz * b.sinY;
-        const lz = dx * b.sinY + dz * b.cosY;
-        const rx = b.rx + radius;
-        const ry = b.ry + radius;
-        const rz = b.rz + radius;
-        const ex = lx / rx;
-        const ey = dy / ry;
-        const ez = lz / rz;
-        if (ex * ex + ey * ey + ez * ez < 1.0) {
-          const glx = lx / (rx * rx);
-          const gly = dy / (ry * ry);
-          const glz = lz / (rz * rz);
-          const wnx = glx * b.cosY + glz * b.sinY;
-          const wnz = -glx * b.sinY + glz * b.cosY;
-          const gLen = Math.hypot(wnx, gly, wnz);
+        if (testYawEllipsoid(outcropColliders[i], x, y, z, radius, outHit)) {
           outHit.hit = true;
           outHit.reason = 'ROCK OUTCROP IMPACT';
-          if (gLen > 1e-4) {
-            outHit.nx = wnx / gLen;
-            outHit.ny = gly / gLen;
-            outHit.nz = wnz / gLen;
-          } else {
-            outHit.nx = 0;
-            outHit.ny = 1;
-            outHit.nz = 0;
-          }
           return true;
         }
       }
@@ -409,7 +402,6 @@ export function createAirwolfLair(
     setLightingBlend(lairWeight, timeSeconds) {
       const w = Math.max(0, Math.min(1, lairWeight));
       spotLight.intensity = 108 * w;
-      spotLight.castShadow = w > 0.05;
       mistLight.intensity = 28 * w;
       beamMat.uniforms.uTime.value = timeSeconds;
       beamMat.uniforms.uIntensity.value = w;
@@ -431,6 +423,8 @@ export function createAirwolfLair(
         });
         loadedModel = null;
       }
+      spotLight.dispose();
+      mistLight.dispose();
       ringMat.dispose();
       tickMat.dispose();
       beamMat.dispose();
@@ -450,6 +444,8 @@ export function createAirwolfLair(
         if (!child.isMesh) return;
 
         if (child.name === 'Lair_Chimney_Sunbeam_Volume') {
+          const oldMats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of oldMats) m?.dispose?.();
           child.material = beamMat;
           child.renderOrder = 2;
           return;
@@ -459,6 +455,8 @@ export function createAirwolfLair(
           child.name === 'Lair_Exterior_Mesa_Cliff' ||
           child.name === 'Lair_Mesa_Chimney_Rim'
         ) {
+          const oldMats = Array.isArray(child.material) ? child.material : [child.material];
+          for (const m of oldMats) m?.dispose?.();
           applyMonumentValleyExteriorStyle(child, exteriorSandstoneMat);
           clonedExteriorGeometries.push(child.geometry);
           return;
@@ -466,7 +464,6 @@ export function createAirwolfLair(
 
         if (child.name === 'Lair_Cavern_Floor_Disc') {
           child.scale.set(0.84, 1, 0.84);
-          child.receiveShadow = true;
           const mats = Array.isArray(child.material) ? child.material : [child.material];
           for (const m of mats) {
             if (m) {
@@ -477,15 +474,6 @@ export function createAirwolfLair(
             }
           }
           return;
-        }
-
-        if (
-          child.name === 'Lair_Cavern_Interior_Shell' ||
-          child.name === 'Lair_Cavern_Talus_Scree' ||
-          child.name.startsWith('Lair_V2_Photoscanned_WallRock_') ||
-          child.name.startsWith('Lair_V8_Arch_BaseBoulder_')
-        ) {
-          child.receiveShadow = true;
         }
 
         const mats = Array.isArray(child.material) ? child.material : [child.material];
